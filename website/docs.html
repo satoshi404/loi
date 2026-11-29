@@ -1599,9 +1599,15 @@ flow count(... xs: i32) =&gt; u64 {
 
           <p>The server answers hover, definition, signature help, references, rename,
             document symbols, semantic tokens, inlay hints, folding ranges and code actions,
-            advertised in <code>initialize</code>. It converts LSP's 0-based positions and
-            calls <code>loi lsp-info FILE --kind KIND [--line N --column N] [--uri URI]
-            [--new-name NAME]</code> over the cached editor buffer. File URIs are
+            advertised in <code>initialize</code>. It converts LSP's 0-based positions.
+            Completion, hover, definition and signature help call
+            <code>loi semantic-info FILE --kind KIND --line N --column N [--buffer FILE]
+            [--uri URI] [--lib-dir DIR]...</code>, which resolves imports with the
+            compiler and reads unsaved text from the cache; the other kinds call
+            <code>loi lsp-info FILE --kind KIND [--line N --column N] [--uri URI]
+            [--new-name NAME]</code>. Qualified completion only offers <code>open</code>
+            exports, hover includes <code>///</code> docs, definition opens the exporting
+            file, and signature help reports <code>activeParameter</code>. File URIs are
             normalized to forward slashes, <code>%XX</code> escapes are decoded and
             the extra slash before a Windows drive is removed before the compiler
             opens the path. The edited text stays in the server's cache, and the
@@ -1962,6 +1968,7 @@ python3 -m http.server -d web 8000   # abra http://localhost:8000</code></pre>
               <tr><td><code>loi check FILE</code></td><td>Runs the checker and ownership analysis; no output on success.</td></tr>
               <tr><td><code>loi complete FILE --line N --column N</code></td><td>Prints JSON completion candidates from the raw buffer at a 1-based position.</td></tr>
               <tr><td><code>loi lsp-info FILE --kind KIND [--line N --column N] [--uri URI] [--new-name NAME]</code></td><td>Prints one LSP result (hover, definition, signature, references, rename, documentSymbol, semanticTokens, inlayHint, foldingRange) for a source position or document.</td></tr>
+              <tr><td><code>loi semantic-info FILE --kind completion|hover|definition|signature --line N --column N [--buffer FILE] [--uri URI] [--lib-dir DIR]...</code></td><td>Prints compiler-resolved completion, hover, definition or signature help; <code>--buffer</code> supplies unsaved text while imports stay anchored to <code>FILE</code>.</td></tr>
               <tr><td><code>loi gen FILE [-o out.c]</code></td><td>Prints or writes the generated C11 translation unit.</td></tr>
               <tr><td><code>loi gen FILE --emit-llvm-ir FILE.ll</code></td><td>Writes real LLVM textual IR for the supported scalar subset; can be combined with <code>-o out.c</code>.</td></tr>
               <tr><td><code>loi build FILE... [-o out]</code></td><td>Checks, generates C, invokes <code>cc</code> and links the output. With <code>--backend llvm</code>, compiles scalar IR with <code>clang</code> instead.</td></tr>

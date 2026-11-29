@@ -150,7 +150,7 @@ summary and `development/PROGRESS.md` for the phase evidence and limitations.
 | Pure math | `math.loi` | `math/const.loi`, `math/generic.loi`, `math/float.loi`, `math/integer.loi` | none |
 | Operating system | `os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | `os_shim.c` |
 | Networking | `net.loi` | `net/address.loi`, `net/socket.loi`, `net/tcp.loi`, `net/udp.loi` | `net_shim.c` |
-| Encodings | `encoding.loi` | `encoding/json.loi`, `encoding/jsonrpc.loi` | `stdio_shim.c` only for JSON-RPC I/O |
+| Encodings | `encoding.loi` | `encoding/base64.loi`, `encoding/json.loi`, `encoding/jsonrpc.loi` | `stdio_shim.c` only for JSON-RPC I/O |
 | LSP helpers | `lsp.loi` | `lsp/protocol.loi`, `lsp/shim.loi` | `lsp_shim.c`, plus stdio via JSON-RPC |
 
 `std/fmt.loi` exposes short aliases `label`, `line` and `parens` next to the
@@ -177,6 +177,14 @@ Dependencies point one way: `core` imports none of the other packages; `std`
 may use `core`; `runtime` is independent; `os` may use `core`/`runtime`; `net`
 may use `core`/`os`; `encoding` uses `std` and `os/stdio`; `lsp` uses `encoding`
 and `std`. Vendored bindings under `../vendor/` are separate packages.
+
+`encoding/base64.loi` adds RFC 4648 encoding and decoding in pure Loi. Both
+flows allocate their result in the caller's `protect` region; decoding rejects
+non-alphabet bytes, misplaced padding and lengths that are not a multiple of
+four. `base64_encode` / `base64_decode` work from the broad package, while
+`base64::encode` / `base64::decode` are the short aliases after a narrow
+import. It needs no C shim; see `../tests/base64.rs` for round-trip tests over
+every padding length.
 
 Flat paths such as `lib/vec.loi` and `lib/json.loi` remain as compatibility
 facades. They use `open import` with an explicit alias and resolve to the same

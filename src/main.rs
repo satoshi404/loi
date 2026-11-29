@@ -10,7 +10,7 @@ use std::collections::{HashMap, HashSet};
 use loi::modules::{ModuleExport, ModuleView, ResolutionContext};
 use loi::{ColorChoice, ErrorFormat};
 
-const USAGE: &str = "usage:\n  loi <lex|parse|fmt> <file.loi>\n  loi check <file.loi> [--lib-dir DIR]...\n  loi complete <file.loi> --line N --column N\n  loi lsp-info <file.loi> --kind hover|definition|signature --line N --column N\n                          [--uri file:///path/to/file.loi]\n  loi gen <file.loi> [-o output.c] [--emit-h header.h] [--source-map map.json]\n                    [--emit-llvm-ir file.ll] [--lib-dir DIR]...\n  loi build <file.loi> [-o output] [--emit exe|obj|lib]\n                    [--debug|--release] [--rebuild] [--emit-c file.c] [--emit-h header.h]\n                    [--arena-size BYTES] [--source-map map.json] [--cc-flag FLAG]...\n                    [--c-source FILE]... [--auto-c-source] [--backend c|llvm]\n                    [--lib-dir DIR]... [--obj-dir DIR]\n  loi clean <file.loi> [-o output]\n  loi init NAME\n  loi make\n\n'gen', 'build' and 'clean' accept -o/--output.\n'init' creates a project with src/, build.loi, .gitignore and output/. 'make'\ncompiles and runs build.loi from the current project; it takes no file.\n'--emit', '--debug', '--release', '--rebuild', '--emit-c', '--emit-h', '--arena-size', '--source-map', '--cc-flag', '--c-source' and '--auto-c-source'\nare only supported by 'build'. '--c-source' compiles an extra C file (a vendored\nFFI shim) and links it into an executable or library; it is rejected with '--emit obj'.\n'--auto-c-source' links shim files discovered from imported packages; it is also\nrejected with '--emit obj' and by the LLVM backend.\n'--obj-dir DIR' writes intermediate objects and headers to DIR instead of beside\nthe sources; it is supported by 'build' and forces the multi-object pipeline.\n'--lib-dir DIR' adds a library root for logical imports, checked after any\nnearer project lib/ and in the order given; repeatable. It is supported by\n'check', 'gen' and 'build' and never uses the process cwd.\n'--emit-h', '--source-map' and '--emit-llvm-ir' are also supported by 'gen'.\n'--line' and '--column' are supported by 'complete' and 'lsp-info'; positions are\n1-based. 'complete' prints candidates, while 'lsp-info' prints a ready-to-use\nLSP hover, definition or signature-help result.\n'--backend' selects the LLVM opt-in backend (C11 is the default); it supports\nonly single-file executables and rejects C-only build options.\nWith '--emit obj' the default output is '<input stem>.o'; with '--emit lib'\nit is 'lib<input stem>.a'; otherwise it is './a.out'.\n'build' invokes 'cc' and 'ar'; set 'CC'/'AR' to override them. Those values\nmay contain arguments, split like a POSIX shell command line ('...' quotes,\n\"...\" quotes and backslash escapes).\nWithout -o, 'clean' removes ./a.out, <input stem>.o and lib<input stem>.a\nwhen their .loi-stamp files exist; with -o it removes exactly that output\nand its stamp. Both forms also remove generated C retained for that output\nthrough 'build --emit-c'. It does not read or check the source.\n\noptions:\n  -h, --help     show this help\n  -V, --version  show the compiler version\n  -g, --debug    compile with debug info (-g)\n      --release  compile with optimizations (-O2)\n      --rebuild  force recompilation, ignoring the incremental stamp\n      --arena-size BYTES  set the protect arena size (default 67108864 = 64 MiB)\n      --source-map FILE  write source map JSON Lines to FILE\n      --error-format FMT  diagnostic format: human, short or json (default human)\n      --color WHEN   colorize diagnostics: auto, always or never (default auto)\n      --line N      1-based line for 'complete' (LSP line + 1)\n      --column N    1-based column for 'complete' (LSP character + 1)";
+const USAGE: &str = "usage:\n  loi <lex|parse|fmt> <file.loi>\n  loi check <file.loi> [--lib-dir DIR]...\n  loi complete <file.loi> --line N --column N\n  loi lsp-info <file.loi> --kind hover|definition|signature --line N --column N\n                          [--uri file:///path/to/file.loi]\n  loi semantic-info <file.loi> --kind completion|hover|definition|signature --line N --column N\n                               [--buffer FILE] [--uri file:///path/to/file.loi] [--lib-dir DIR]...\n  loi gen <file.loi> [-o output.c] [--emit-h header.h] [--source-map map.json]\n                    [--emit-llvm-ir file.ll] [--lib-dir DIR]...\n  loi build <file.loi> [-o output] [--emit exe|obj|lib]\n                    [--debug|--release] [--rebuild] [--emit-c file.c] [--emit-h header.h]\n                    [--arena-size BYTES] [--source-map map.json] [--cc-flag FLAG]...\n                    [--c-source FILE]... [--auto-c-source] [--backend c|llvm]\n                    [--lib-dir DIR]... [--obj-dir DIR]\n  loi clean <file.loi> [-o output]\n  loi init NAME\n  loi make\n\n'gen', 'build' and 'clean' accept -o/--output.\n'init' creates a project with src/, build.loi, .gitignore and output/. 'make'\ncompiles and runs build.loi from the current project; it takes no file.\n'--emit', '--debug', '--release', '--rebuild', '--emit-c', '--emit-h', '--arena-size', '--source-map', '--cc-flag', '--c-source' and '--auto-c-source'\nare only supported by 'build'. '--c-source' compiles an extra C file (a vendored\nFFI shim) and links it into an executable or library; it is rejected with '--emit obj'.\n'--auto-c-source' links shim files discovered from imported packages; it is also\nrejected with '--emit obj' and by the LLVM backend.\n'--obj-dir DIR' writes intermediate objects and headers to DIR instead of beside\nthe sources; it is supported by 'build' and forces the multi-object pipeline.\n'--lib-dir DIR' adds a library root for logical imports, checked after any\nnearer project lib/ and in the order given; repeatable. It is supported by\n'check', 'gen' and 'build' and never uses the process cwd.\n'--emit-h', '--source-map' and '--emit-llvm-ir' are also supported by 'gen'.\n'--line' and '--column' are supported by 'complete' and 'lsp-info'; positions are\n1-based. 'complete' prints candidates, while 'lsp-info' prints a ready-to-use\nLSP hover, definition or signature-help result.\n'--backend' selects the LLVM opt-in backend (C11 is the default); it supports\nonly single-file executables and rejects C-only build options.\nWith '--emit obj' the default output is '<input stem>.o'; with '--emit lib'\nit is 'lib<input stem>.a'; otherwise it is './a.out'.\n'build' invokes 'cc' and 'ar'; set 'CC'/'AR' to override them. Those values\nmay contain arguments, split like a POSIX shell command line ('...' quotes,\n\"...\" quotes and backslash escapes).\nWithout -o, 'clean' removes ./a.out, <input stem>.o and lib<input stem>.a\nwhen their .loi-stamp files exist; with -o it removes exactly that output\nand its stamp. Both forms also remove generated C retained for that output\nthrough 'build --emit-c'. It does not read or check the source.\n\noptions:\n  -h, --help     show this help\n  -V, --version  show the compiler version\n  -g, --debug    compile with debug info (-g)\n      --release  compile with optimizations (-O2)\n      --rebuild  force recompilation, ignoring the incremental stamp\n      --arena-size BYTES  set the protect arena size (default 67108864 = 64 MiB)\n      --source-map FILE  write source map JSON Lines to FILE\n      --error-format FMT  diagnostic format: human, short or json (default human)\n      --color WHEN   colorize diagnostics: auto, always or never (default auto)\n      --line N      1-based line for 'complete' (LSP line + 1)\n      --column N    1-based column for 'complete' (LSP character + 1)";
 
 fn main() {
     let options = Options::parse();
@@ -73,6 +73,16 @@ fn main() {
                 .expect("'--kind' is validated for 'lsp-info'"),
             options.new_name.as_deref().unwrap_or(""),
         ),
+        "semantic-info" => semantic_info_source(
+            primary_path,
+            options.buffer.as_deref(),
+            options.line.unwrap_or(1),
+            options.column.unwrap_or(1),
+            options.uri.as_deref().unwrap_or(""),
+            options.kind.as_deref().expect("'--kind' is required"),
+            options.new_name.as_deref().unwrap_or(""),
+            &options.lib_dirs,
+        ),
         "gen" => gen_source(
             &source,
             primary_path,
@@ -107,7 +117,7 @@ fn main() {
         ),
         other => {
             eprintln!(
-                "loi: unknown mode '{other}' (expected 'lex', 'parse', 'fmt', 'check', 'complete', 'lsp-info', 'gen', 'build', 'clean', 'init' or 'make')"
+                "loi: unknown mode '{other}' (expected 'lex', 'parse', 'fmt', 'check', 'complete', 'lsp-info', 'semantic-info', 'gen', 'build', 'clean', 'init' or 'make')"
             );
             process::exit(2);
         }
@@ -294,6 +304,7 @@ struct Options {
     kind: Option<String>,
     uri: Option<String>,
     new_name: Option<String>,
+    buffer: Option<PathBuf>,
 }
 
 impl Options {
@@ -342,6 +353,7 @@ impl Options {
         let mut kind = None;
         let mut uri = None;
         let mut new_name = None;
+        let mut buffer = None;
         let mut index = 1;
 
         while index < args.len() {
@@ -559,9 +571,9 @@ impl Options {
                         eprintln!("loi: '--kind' requires an LSP info kind");
                         process::exit(2);
                     };
-                    if loi::InfoKind::parse(value).is_none() {
+                    if value != "completion" && loi::InfoKind::parse(value).is_none() {
                         eprintln!(
-                            "loi: unknown info kind '{value}' (expected hover, definition, signature, references, prepareRename, rename, documentSymbol, semanticTokens, inlayHint or foldingRange)"
+                            "loi: unknown info kind '{value}' (expected completion, hover, definition, signature, references, prepareRename, rename, documentSymbol, semanticTokens, inlayHint or foldingRange)"
                         );
                         process::exit(2);
                     }
@@ -578,6 +590,17 @@ impl Options {
                     };
                     if uri.replace(value.clone()).is_some() {
                         eprintln!("loi: '--uri' specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--buffer" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--buffer' requires a path");
+                        process::exit(2);
+                    };
+                    if buffer.replace(PathBuf::from(value)).is_some() {
+                        eprintln!("loi: '--buffer' specified more than once");
                         process::exit(2);
                     }
                 }
@@ -730,14 +753,19 @@ impl Options {
             eprintln!("loi: '--auto-c-source' is only supported by 'build'");
             process::exit(2);
         }
-        if !lib_dirs.is_empty() && !matches!(mode.as_str(), "check" | "gen" | "build") {
-            eprintln!("loi: '--lib-dir' is only supported by 'check', 'gen' and 'build'");
-            process::exit(2);
-        }
-        if (line.is_some() || column.is_some()) && !matches!(mode.as_str(), "complete" | "lsp-info")
+        if !lib_dirs.is_empty()
+            && !matches!(mode.as_str(), "check" | "gen" | "build" | "semantic-info")
         {
             eprintln!(
-                "loi: '--line' and '--column' are only supported by 'complete' and 'lsp-info'"
+                "loi: '--lib-dir' is only supported by 'check', 'gen', 'build' and 'semantic-info'"
+            );
+            process::exit(2);
+        }
+        if (line.is_some() || column.is_some())
+            && !matches!(mode.as_str(), "complete" | "lsp-info" | "semantic-info")
+        {
+            eprintln!(
+                "loi: '--line' and '--column' are only supported by 'complete', 'lsp-info' and 'semantic-info'"
             );
             process::exit(2);
         }
@@ -745,40 +773,54 @@ impl Options {
             eprintln!("loi: 'complete' requires both '--line' and '--column'");
             process::exit(2);
         }
-        if kind.is_some() && mode != "lsp-info" {
-            eprintln!("loi: '--kind' is only supported by 'lsp-info'");
+        if kind.is_some() && !matches!(mode.as_str(), "lsp-info" | "semantic-info") {
+            eprintln!("loi: '--kind' is only supported by 'lsp-info' and 'semantic-info'");
             process::exit(2);
         }
-        if uri.is_some() && mode != "lsp-info" {
-            eprintln!("loi: '--uri' is only supported by 'lsp-info'");
+        if uri.is_some() && !matches!(mode.as_str(), "lsp-info" | "semantic-info") {
+            eprintln!("loi: '--uri' is only supported by 'lsp-info' and 'semantic-info'");
+            process::exit(2);
+        }
+        if buffer.is_some() && mode != "semantic-info" {
+            eprintln!("loi: '--buffer' is only supported by 'semantic-info'");
             process::exit(2);
         }
         if new_name.is_some() && mode != "lsp-info" {
             eprintln!("loi: '--new-name' is only supported by 'lsp-info'");
             process::exit(2);
         }
-        if mode == "lsp-info" {
+        if matches!(mode.as_str(), "lsp-info" | "semantic-info") {
             let Some(kind_value) = kind.as_deref() else {
-                eprintln!("loi: 'lsp-info' requires '--kind'");
+                eprintln!("loi: '{mode}' requires '--kind'");
                 process::exit(2);
             };
-            let parsed_kind = loi::InfoKind::parse(kind_value).unwrap_or(loi::InfoKind::Hover);
-            let needs_position = !matches!(
-                parsed_kind,
-                loi::InfoKind::DocumentSymbol
-                    | loi::InfoKind::SemanticTokens
-                    | loi::InfoKind::FoldingRange
-                    | loi::InfoKind::InlayHint
-            );
-            if needs_position && (line.is_none() || column.is_none()) {
-                eprintln!(
-                    "loi: 'lsp-info --kind {kind_value}' requires both '--line' and '--column'"
+            if mode == "semantic-info" && kind_value == "completion" {
+                if line.is_none() || column.is_none() {
+                    eprintln!(
+                        "loi: 'semantic-info --kind completion' requires both '--line' and '--column'"
+                    );
+                    process::exit(2);
+                }
+            } else {
+                let parsed_kind = loi::InfoKind::parse(kind_value).unwrap_or(loi::InfoKind::Hover);
+                let needs_position = !matches!(
+                    parsed_kind,
+                    loi::InfoKind::DocumentSymbol
+                        | loi::InfoKind::SemanticTokens
+                        | loi::InfoKind::FoldingRange
+                        | loi::InfoKind::InlayHint
+                        | loi::InfoKind::CodeLens
                 );
-                process::exit(2);
-            }
-            if matches!(parsed_kind, loi::InfoKind::Rename) && new_name.is_none() {
-                eprintln!("loi: 'lsp-info --kind rename' requires '--new-name'");
-                process::exit(2);
+                if needs_position && (line.is_none() || column.is_none()) {
+                    eprintln!(
+                        "loi: '{mode} --kind {kind_value}' requires both '--line' and '--column'"
+                    );
+                    process::exit(2);
+                }
+                if matches!(parsed_kind, loi::InfoKind::Rename) && new_name.is_none() {
+                    eprintln!("loi: '{mode} --kind rename' requires '--new-name'");
+                    process::exit(2);
+                }
             }
         }
 
@@ -815,6 +857,7 @@ impl Options {
             kind,
             uri,
             new_name,
+            buffer,
         }
     }
 }
@@ -1076,7 +1119,7 @@ fn format_source(source: &str, path: &Path, diagnostics: DiagnosticOptions) {
 }
 
 fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_dirs: &[PathBuf]) {
-    let (program, primary) = load_program_with_imports(source, path, diagnostics, lib_dirs);
+    let (program, primary) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
     report_diagnostics(
         path,
         source,
@@ -1120,6 +1163,690 @@ fn lsp_info_source(
     let _ = std::io::stdout().flush();
 }
 
+#[derive(Clone)]
+struct SemanticCompletion {
+    label: String,
+    kind: u8,
+    detail: String,
+    documentation: String,
+    insert_text: String,
+    source: String,
+    signature: String,
+}
+
+fn json_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            character if character.is_control() => {
+                out.push_str(&format!("\\u{:04x}", character as u32));
+            }
+            character => out.push(character),
+        }
+    }
+    out
+}
+
+fn json_string(value: &str) -> String {
+    format!("\"{}\"", json_escape(value))
+}
+
+fn source_line(source: &str, line: usize) -> &str {
+    source.lines().nth(line.saturating_sub(1)).unwrap_or("")
+}
+
+fn prefix_to_column(line: &str, column: usize) -> String {
+    let chars = line.chars().collect::<Vec<_>>();
+    let end = column.saturating_sub(1).min(chars.len());
+    chars[..end].iter().collect()
+}
+
+fn is_ident_char(ch: char) -> bool {
+    ch == '_' || ch.is_ascii_alphanumeric()
+}
+
+fn word_before(text: &str) -> String {
+    let chars = text.chars().collect::<Vec<_>>();
+    let mut start = chars.len();
+    while start > 0 && is_ident_char(chars[start - 1]) {
+        start -= 1;
+    }
+    chars[start..].iter().collect()
+}
+
+/// Return `(alias, prefix)` for `alias::prefix` immediately before the cursor.
+fn qualified_before(text: &str) -> Option<(String, String)> {
+    if let Some(head) = text.strip_suffix("::") {
+        let alias = word_before(head);
+        if alias.is_empty() {
+            return None;
+        }
+        return Some((alias, String::new()));
+    }
+    let item = word_before(text);
+    if item.is_empty() {
+        return None;
+    }
+    let head = &text[..text.len() - item.len()];
+    let alias_head = head.strip_suffix("::")?;
+    let alias = word_before(alias_head);
+    if alias.is_empty() {
+        return None;
+    }
+    Some((alias, item))
+}
+
+/// Like `qualified_before`, but resolves the full identifier under the cursor
+/// instead of only the prefix typed so far.
+fn qualified_at(text: &str, column: usize) -> Option<(String, String)> {
+    let chars = text.chars().collect::<Vec<_>>();
+    let index = column.saturating_sub(1).min(chars.len());
+    let mut start = index;
+    while start > 0 && is_ident_char(chars[start - 1]) {
+        start -= 1;
+    }
+    let mut end = index;
+    while end < chars.len() && is_ident_char(chars[end]) {
+        end += 1;
+    }
+    if start == end {
+        return qualified_before(text);
+    }
+    let name = chars[start..end].iter().collect::<String>();
+    let byte_start = chars[..start].iter().map(|ch| ch.len_utf8()).sum::<usize>();
+    let head = text.get(..byte_start)?;
+    let alias_head = head.strip_suffix("::")?;
+    let alias = word_before(alias_head);
+    if alias.is_empty() {
+        return None;
+    }
+    Some((alias, name))
+}
+
+/// Return the import base segments and current item prefix while the user is
+/// typing `import pkg::`, `import pkg::pre`, or a grouped import.
+fn import_context(text: &str) -> Option<(Vec<String>, String)> {
+    let trimmed = text.trim_start();
+    let rest = trimmed.strip_prefix("import")?.trim_start();
+    if let Some(open_brace) = rest.rfind('{') {
+        let base = rest[..open_brace].trim().trim_end_matches("::");
+        let inside = rest[open_brace + 1..].split('}').next().unwrap_or("");
+        let last = inside.rsplit(',').next().unwrap_or("").trim();
+        let name = last.split_whitespace().next().unwrap_or("").to_string();
+        let segments = base
+            .split("::")
+            .map(str::trim)
+            .filter(|part| !part.is_empty())
+            .map(str::to_string)
+            .collect::<Vec<_>>();
+        if segments.is_empty() {
+            return None;
+        }
+        return Some((segments, name));
+    }
+    let (base, name) = rest.rsplit_once("::")?;
+    let name = name.split_whitespace().next().unwrap_or("").to_string();
+    let segments = base
+        .trim()
+        .split("::")
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    if segments.is_empty() {
+        return None;
+    }
+    Some((segments, name))
+}
+
+/// Complete an unfinished import line by appending a placeholder segment. The
+/// tolerant loader skips the import because that file does not exist, while the
+/// rest of the module graph stays real.
+fn patch_incomplete_imports(source: &str, path: &Path) -> String {
+    if parse_source_program(source, path).is_ok() {
+        return source.to_string();
+    }
+    let mut out = String::with_capacity(source.len() + 32);
+    for segment in source.split_inclusive('\n') {
+        let line = segment.trim_end_matches(['\n', '\r']);
+        let trailing = &segment[line.len()..];
+        let trimmed = line.trim_start();
+        let is_import = trimmed.starts_with("import ") || trimmed.starts_with("open import ");
+        if is_import && line.trim_end().ends_with("::") {
+            out.push_str(line);
+            out.push_str("__loi_editor_incomplete__");
+            out.push_str(trailing);
+        } else {
+            out.push_str(segment);
+        }
+    }
+    out
+}
+
+fn item_kind(item: &loi::Item) -> u8 {
+    match item {
+        loi::Item::Function(_) => 3,
+        loi::Item::Global(_) => 5,
+        loi::Item::Interface(_) | loi::Item::Opaque(_) => 7,
+        loi::Item::Mark(_) | loi::Item::Choice(_) => 12,
+        loi::Item::Import(_) => 8,
+    }
+}
+
+fn doc_comments(source: &str, line: usize) -> String {
+    let lines = source.lines().collect::<Vec<_>>();
+    let end = line.saturating_sub(1).min(lines.len());
+    let mut start = end;
+    while start > 0 && lines[start - 1].trim_start().starts_with("///") {
+        start -= 1;
+    }
+    let mut docs = Vec::new();
+    for text in &lines[start..end] {
+        if let Some(rest) = text.trim_start().strip_prefix("///") {
+            docs.push(rest.trim().to_string());
+        }
+    }
+    docs.join("\n")
+}
+
+fn type_text(ty: &loi::Type) -> String {
+    loi::pretty::format_type(ty)
+}
+
+fn direction_text(direction: loi::Direction) -> &'static str {
+    match direction {
+        loi::Direction::In => "<-",
+        loi::Direction::Out => "->",
+        loi::Direction::Inout => "<->",
+    }
+}
+
+fn function_detail(decl: &loi::FunctionDecl) -> (String, String, Vec<String>) {
+    let visibility = if decl.visibility == loi::Visibility::Visible {
+        "open"
+    } else {
+        "sealed"
+    };
+    let type_params = decl
+        .type_params
+        .iter()
+        .map(|param| param.name.clone())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let suffix = if type_params.is_empty() {
+        String::new()
+    } else {
+        format!("<{type_params}>")
+    };
+    let mut detail = format!("{visibility} flow {}{}", decl.name, suffix);
+    let mut params = Vec::new();
+    let mut signature_params = Vec::new();
+    for param in &decl.params {
+        let rendered = format!(
+            "{} {}: {}{}",
+            direction_text(param.direction),
+            param.name,
+            type_text(&param.ty),
+            if param.variadic { "..." } else { "" }
+        );
+        detail.push('\n');
+        detail.push_str("    ");
+        detail.push_str(&rendered);
+        params.push(rendered);
+        signature_params.push(format!(
+            "{} {}: {}",
+            direction_text(param.direction),
+            param.name,
+            type_text(&param.ty)
+        ));
+    }
+    let result = decl.return_type.as_ref().map(type_text);
+    if let Some(result) = &result {
+        detail.push_str("\n    => ");
+        detail.push_str(result);
+    }
+    let signature = format!(
+        "{}({}){}",
+        decl.name,
+        signature_params.join(", "),
+        result
+            .map(|value| format!(" => {value}"))
+            .unwrap_or_default()
+    );
+    (detail, signature, params)
+}
+
+fn item_detail(item: &loi::Item) -> (String, String, Vec<String>) {
+    match item {
+        loi::Item::Function(decl) => function_detail(decl),
+        _ => {
+            let visibility = if item.visibility() == loi::Visibility::Visible {
+                "open"
+            } else {
+                "sealed"
+            };
+            let name = item.declared_name().unwrap_or("");
+            let detail = match item {
+                loi::Item::Global(decl) => match &decl.ty {
+                    Some(ty) => format!("{visibility} let {name}: {}", type_text(ty)),
+                    None => format!("{visibility} let {name}"),
+                },
+                _ => format!("{visibility} {name}"),
+            };
+            (detail.clone(), detail, Vec::new())
+        }
+    }
+}
+
+fn lookup_export(
+    primary: usize,
+    views: &[ModuleView],
+    context: &ResolutionContext,
+    alias: &str,
+    name: &str,
+) -> Option<ModuleExport> {
+    let target = *views.get(primary)?.aliases.get(alias)?;
+    let mut candidates = context
+        .exports
+        .get(name)?
+        .iter()
+        .filter(|entry| entry.module == target && entry.visibility == loi::Visibility::Visible)
+        .cloned()
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|entry| entry.owner);
+    candidates.dedup_by(|a, b| a.owner == b.owner && a.name == b.name);
+    candidates.into_iter().next()
+}
+
+fn completion_json(items: &[SemanticCompletion]) -> String {
+    let mut out = String::from("[");
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"label\":");
+        out.push_str(&json_string(&item.label));
+        out.push_str(",\"kind\":");
+        out.push_str(&item.kind.to_string());
+        out.push_str(",\"detail\":");
+        out.push_str(&json_string(&item.detail));
+        out.push_str(",\"documentation\":");
+        out.push_str(&json_string(&item.documentation));
+        out.push_str(",\"insertText\":");
+        out.push_str(&json_string(&item.insert_text));
+        out.push_str(",\"source\":");
+        out.push_str(&json_string(&item.source));
+        out.push_str(",\"signature\":");
+        out.push_str(&json_string(&item.signature));
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
+/// Library roots supplied by the editor plus the compiler installation root.
+/// This keeps semantic queries independent of the document's directory while
+/// still using the resolver's ordinary root precedence.
+fn semantic_lib_dirs(lib_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots = lib_dirs.to_vec();
+    let mut candidates = Vec::new();
+    if let Ok(dir) = env::var("LOI_LIB_DIR")
+        && !dir.is_empty()
+    {
+        candidates.push(PathBuf::from(dir));
+    }
+    if let Ok(exe) = env::current_exe()
+        && let Some(parent) = exe.parent()
+    {
+        candidates.push(parent.join("../../lib"));
+        candidates.push(parent.join("../lib"));
+        candidates.push(parent.join("lib"));
+    }
+    for candidate in candidates {
+        if candidate.is_dir() && !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    }
+    roots
+}
+
+fn package_completions(
+    path: &Path,
+    segments: &[String],
+    prefix: &str,
+    lib_dirs: &[PathBuf],
+) -> Vec<SemanticCompletion> {
+    let Some(root) = loi::imports::library_root(path, &segments[0], lib_dirs) else {
+        return Vec::new();
+    };
+    let mut dir = root.join(&segments[0]);
+    for segment in &segments[1..] {
+        dir.push(segment);
+    }
+    let mut items = Vec::new();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return items;
+    };
+    for entry in entries.flatten() {
+        let file = entry.path();
+        if !file.is_file() || file.extension().and_then(|ext| ext.to_str()) != Some("loi") {
+            continue;
+        }
+        let Some(name) = file.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        items.push(SemanticCompletion {
+            label: name.to_string(),
+            kind: 8,
+            detail: "module".to_string(),
+            documentation: String::new(),
+            insert_text: name.to_string(),
+            source: file.display().to_string(),
+            signature: String::new(),
+        });
+    }
+    items.sort_by(|a, b| a.label.cmp(&b.label));
+    items
+}
+
+/// Complete `import module::` by loading the module the resolver finds and by
+/// listing its visible exports. No module or function table is hardcoded.
+fn module_completions(
+    path: &Path,
+    segments: &[String],
+    prefix: &str,
+    lib_dirs: &[PathBuf],
+) -> Vec<SemanticCompletion> {
+    let file = if segments.len() == 1 {
+        loi::imports::module_file(path, &segments[0], lib_dirs)
+    } else {
+        loi::imports::logical_module_file(path, segments, lib_dirs)
+    };
+    let Some(file) = file else {
+        return Vec::new();
+    };
+    let Ok(source) = fs::read_to_string(&file) else {
+        return Vec::new();
+    };
+    let diagnostics = DiagnosticOptions {
+        format: ErrorFormat::Human,
+        color: ColorChoice::Never,
+    };
+    let mut registry = ModuleRegistry::default();
+    let module = load_module(
+        &source,
+        &file,
+        diagnostics,
+        lib_dirs,
+        &mut registry,
+        &mut Vec::new(),
+        true,
+    );
+    let (_, context) = build_resolution_context(&registry);
+    export_completions(&registry, &context, module, prefix)
+}
+
+/// Build editor items from everything a module exports visibly.
+fn export_completions(
+    registry: &ModuleRegistry,
+    context: &ResolutionContext,
+    target: usize,
+    prefix: &str,
+) -> Vec<SemanticCompletion> {
+    let mut names = context
+        .exports
+        .values()
+        .flatten()
+        .filter(|entry| entry.module == target && entry.visibility == loi::Visibility::Visible)
+        .map(|entry| entry.name.clone())
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    let mut items = Vec::new();
+    for name in names {
+        if !name.starts_with(prefix) {
+            continue;
+        }
+        let export = context
+            .exports
+            .get(&name)
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry.module == target && entry.visibility == loi::Visibility::Visible)
+            .min_by_key(|entry| entry.owner);
+        let Some(export) = export else {
+            continue;
+        };
+        let Some(item) = registry.modules.get(export.owner).and_then(|module| {
+            module
+                .items
+                .iter()
+                .find(|item| item.declared_name() == Some(&name))
+        }) else {
+            continue;
+        };
+        let source = &registry.modules[export.owner].source;
+        let (detail, signature, _) = item_detail(item);
+        items.push(SemanticCompletion {
+            label: name.clone(),
+            kind: item_kind(item),
+            detail,
+            documentation: doc_comments(source, item.span().line),
+            insert_text: name,
+            source: registry.modules[export.owner].path.display().to_string(),
+            signature,
+        });
+    }
+    items
+}
+
+fn semantic_completions(
+    registry: &ModuleRegistry,
+    primary: usize,
+    views: &[ModuleView],
+    context: &ResolutionContext,
+    prefix_line: &str,
+    path: &Path,
+    lib_dirs: &[PathBuf],
+) -> Vec<SemanticCompletion> {
+    if let Some((segments, name)) = import_context(prefix_line) {
+        let items = package_completions(path, &segments, &name, lib_dirs);
+        if !items.is_empty() {
+            return items;
+        }
+        return module_completions(path, &segments, &name, lib_dirs);
+    }
+    let Some((alias, name_prefix)) = qualified_before(prefix_line) else {
+        return Vec::new();
+    };
+    let Some(target) = views.get(primary).and_then(|view| view.aliases.get(&alias)) else {
+        return Vec::new();
+    };
+    export_completions(registry, context, *target, &name_prefix)
+}
+
+fn active_argument(text: &str) -> usize {
+    let mut depth = 0usize;
+    let mut active = 0usize;
+    for ch in text.chars() {
+        match ch {
+            '(' => depth += 1,
+            ')' => depth = depth.saturating_sub(1),
+            ',' if depth == 1 => active += 1,
+            _ => {}
+        }
+    }
+    active
+}
+
+fn location_json(path: &Path, span: loi::Span) -> String {
+    let uri = format!("file://{}", path.display());
+    let line = span.line.saturating_sub(1);
+    let character = span.column.saturating_sub(1);
+    format!(
+        "{{\"uri\":{},\"range\":{{\"start\":{{\"line\":{line},\"character\":{character}}},\"end\":{{\"line\":{line},\"character\":{character}}}}}}}",
+        json_string(&uri)
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn semantic_info_source(
+    path: &Path,
+    buffer: Option<&Path>,
+    line: usize,
+    column: usize,
+    uri: &str,
+    kind: &str,
+    new_name: &str,
+    lib_dirs: &[PathBuf],
+) {
+    let source = match buffer {
+        Some(buffer) => match fs::read_to_string(buffer) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", buffer.display());
+                process::exit(1);
+            }
+        },
+        None => match fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", path.display());
+                process::exit(1);
+            }
+        },
+    };
+    let parsed = if kind == "completion" {
+        None
+    } else {
+        Some(loi::InfoKind::parse(kind).unwrap_or(loi::InfoKind::Hover))
+    };
+    if parsed.is_some_and(|value| {
+        !matches!(
+            value,
+            loi::InfoKind::Hover | loi::InfoKind::Definition | loi::InfoKind::Signature
+        )
+    }) {
+        lsp_info_source(&source, path, line, column, uri, parsed.unwrap(), new_name);
+        return;
+    }
+
+    let roots = semantic_lib_dirs(lib_dirs);
+    let patched = patch_incomplete_imports(&source, path);
+    let diagnostics = DiagnosticOptions {
+        format: ErrorFormat::Human,
+        color: ColorChoice::Never,
+    };
+    let mut registry = ModuleRegistry::default();
+    let primary = load_module(
+        &patched,
+        path,
+        diagnostics,
+        &roots,
+        &mut registry,
+        &mut Vec::new(),
+        true,
+    );
+    let (views, context) = build_resolution_context(&registry);
+    let prefix_line = prefix_to_column(source_line(&source, line), column);
+
+    if kind == "completion" {
+        let items = semantic_completions(
+            &registry,
+            primary,
+            &views,
+            &context,
+            &prefix_line,
+            path,
+            &roots,
+        );
+        println!("{}", completion_json(&items));
+        return;
+    }
+
+    let info_kind = parsed.unwrap();
+    let call_prefix = prefix_line
+        .rfind('(')
+        .map(|index| prefix_line[..index].to_string());
+    let full_line = source_line(&source, line);
+    let qualified = qualified_at(full_line, column)
+        .or_else(|| qualified_at(&prefix_line, column))
+        .or_else(|| qualified_before(&prefix_line))
+        .or_else(|| call_prefix.as_deref().and_then(qualified_before));
+    let export = qualified
+        .as_ref()
+        .and_then(|(alias, name)| lookup_export(primary, &views, &context, alias, name));
+    let Some(export) = export else {
+        lsp_info_source(&source, path, line, column, uri, info_kind, new_name);
+        return;
+    };
+    let owner = &registry.modules[export.owner];
+    let Some(item) = owner
+        .items
+        .iter()
+        .find(|item| item.declared_name() == Some(export.name.as_str()))
+    else {
+        lsp_info_source(&source, path, line, column, uri, info_kind, new_name);
+        return;
+    };
+    let (detail, signature, params) = item_detail(item);
+    let docs = doc_comments(&owner.source, item.span().line);
+    match info_kind {
+        loi::InfoKind::Hover => {
+            let mut value = format!("**{}**\n\n```loi\n{detail}\n```", export.name);
+            if !docs.is_empty() {
+                value.push_str("\n\n");
+                value.push_str(&docs);
+            }
+            let start_line = line.saturating_sub(1);
+            let start_col = column.saturating_sub(1);
+            println!(
+                "{{\"contents\":{{\"kind\":\"markdown\",\"value\":{}}},\"range\":{{\"start\":{{\"line\":{start_line},\"character\":{start_col}}},\"end\":{{\"line\":{start_line},\"character\":{start_col}}}}}}}",
+                json_string(&value)
+            );
+        }
+        loi::InfoKind::Definition => {
+            println!("{}", location_json(&owner.path, item.span()));
+        }
+        loi::InfoKind::Signature => {
+            let active = active_argument(&prefix_line);
+            let mut parameters = String::from("[");
+            for (index, param) in params.iter().enumerate() {
+                if index > 0 {
+                    parameters.push(',');
+                }
+                parameters.push_str("{\"label\":");
+                parameters.push_str(&json_string(param));
+                parameters.push('}');
+            }
+            parameters.push(']');
+            if docs.is_empty() {
+                println!(
+                    "{{\"signatures\":[{{\"label\":{},\"parameters\":{}}}],\"activeSignature\":0,\"activeParameter\":{active}}}",
+                    json_string(&signature),
+                    parameters
+                );
+            } else {
+                println!(
+                    "{{\"signatures\":[{{\"label\":{},\"documentation\":{},\"parameters\":{}}}],\"activeSignature\":0,\"activeParameter\":{active}}}",
+                    json_string(&signature),
+                    json_string(&docs),
+                    parameters
+                );
+            }
+        }
+        _ => unreachable!(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn gen_source(
     source: &str,
@@ -1132,7 +1859,7 @@ fn gen_source(
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
 ) {
-    let (program, primary) = load_program_with_imports(source, path, diagnostics, lib_dirs);
+    let (program, primary) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
     let c_source =
         generate_checked_program(&program, &primary, path, source, source_map, diagnostics);
     match output {
@@ -1316,7 +2043,7 @@ fn build_llvm_source(
     }
 
     let (program, primary) =
-        load_program_with_imports(source, input_path, diagnostics, &options.lib_dirs);
+        load_program_with_imports(source, input_path, diagnostics, &options.lib_dirs, false);
     report_diagnostics(
         input_path,
         source,
@@ -1416,7 +2143,7 @@ fn build_source(
         };
 
         let (program, primary) =
-            load_program_with_imports(&source, input_path, diagnostics, lib_dirs);
+            load_program_with_imports(&source, input_path, diagnostics, lib_dirs, false);
         let c_source = generate_checked_program(
             &program,
             &primary,
@@ -1617,6 +2344,7 @@ fn build_source(
             lib_dirs,
             &mut registry,
             &mut Vec::new(),
+            false,
         );
         // Only the unit that first loaded a module defines its symbols. Later
         // roots see the same module as an external prototype, as before.
@@ -2785,6 +3513,33 @@ fn module_name(path: &Path) -> String {
         .to_string()
 }
 
+/// Keep only import declarations for a tolerant parse of a half-typed buffer.
+/// Line numbers are preserved so diagnostics and editor positions still line up,
+/// and the declarations themselves are parsed by the real parser below.
+fn import_only_source(source: &str) -> String {
+    let mut out = String::with_capacity(source.len());
+    let mut in_group = false;
+    for segment in source.split_inclusive('\n') {
+        let line = segment.trim_end_matches(['\n', '\r']);
+        let trimmed = line.trim_start();
+        let keep =
+            in_group || trimmed.starts_with("import ") || trimmed.starts_with("open import ");
+        if keep {
+            out.push_str(segment);
+            let opens = line.matches('{').count();
+            let closes = line.matches('}').count();
+            if opens > closes {
+                in_group = true;
+            } else if closes >= opens {
+                in_group = false;
+            }
+        } else if segment.ends_with('\n') {
+            out.push('\n');
+        }
+    }
+    out
+}
+
 /// Parse one file and recursively load its imports, registering each file once
 /// by canonical path. `stack` holds the files currently being expanded, so a
 /// re-import from an ancestor is reported as a cycle rather than deduplicated.
@@ -2795,12 +3550,20 @@ fn load_module(
     lib_dirs: &[PathBuf],
     registry: &mut ModuleRegistry,
     stack: &mut Vec<PathBuf>,
+    tolerant: bool,
 ) -> usize {
     let key = canonical_key(path);
     if let Some(&id) = registry.by_path.get(&key) {
         return id;
     }
-    let program = load_program(source, path, diagnostics);
+    let program = if tolerant {
+        parse_source_program(source, path).unwrap_or_else(|_| {
+            let imports = import_only_source(source);
+            parse_source_program(&imports, path).unwrap_or(loi::Program { items: Vec::new() })
+        })
+    } else {
+        load_program(source, path, diagnostics)
+    };
     let id = registry.modules.len();
     registry.by_path.insert(key.clone(), id);
     registry.modules.push(LoadedModule {
@@ -2824,12 +3587,20 @@ fn load_module(
     for import in imports {
         let targets = match loi::imports::resolve_import_with(&import, path, lib_dirs) {
             Ok(targets) => targets,
-            Err(error) => report_one_diagnostic(path, source, error.into_diagnostic(), diagnostics),
+            Err(error) => {
+                if tolerant {
+                    continue;
+                }
+                report_one_diagnostic(path, source, error.into_diagnostic(), diagnostics)
+            }
         };
         for target in targets {
             let child = target.path;
             let child_key = canonical_key(&child);
             if stack.contains(&child_key) {
+                if tolerant {
+                    continue;
+                }
                 report_one_diagnostic(
                     path,
                     source,
@@ -2844,6 +3615,9 @@ fn load_module(
             let child_source = match fs::read_to_string(&child) {
                 Ok(source) => source,
                 Err(error) => {
+                    if tolerant {
+                        continue;
+                    }
                     eprintln!("loi: {}: {error}", child.display());
                     process::exit(1);
                 }
@@ -2856,10 +3630,12 @@ fn load_module(
                 lib_dirs,
                 registry,
                 stack,
+                tolerant,
             );
             stack.pop();
             if let Some(&existing) = aliases.get(&target.alias)
                 && existing != module
+                && !tolerant
             {
                 report_one_diagnostic(
                     path,
@@ -3024,6 +3800,7 @@ fn load_program_with_imports(
     path: &Path,
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
+    tolerant: bool,
 ) -> (loi::Program, loi::Program) {
     let mut registry = ModuleRegistry::default();
     let primary_id = load_module(
@@ -3033,6 +3810,7 @@ fn load_program_with_imports(
         lib_dirs,
         &mut registry,
         &mut Vec::new(),
+        tolerant,
     );
     let (items, _) = resolve_and_flatten(&registry, diagnostics);
     let primary = loi::Program {

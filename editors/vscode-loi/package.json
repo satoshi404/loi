@@ -58,6 +58,28 @@
         "path": "./icons/loi-file-icon-theme.json"
       }
     ],
+    "commands": [
+      {
+        "command": "loi.restart",
+        "title": "Loi: Restart Language Server"
+      },
+      {
+        "command": "loi.showOutput",
+        "title": "Loi: Show Language Server Output"
+      },
+      {
+        "command": "loi.showReferences",
+        "title": "Loi: Show References"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "loi.showReferences",
+          "when": "false"
+        }
+      ]
+    },
     "configuration": {
       "title": "Loi",
       "properties": {

@@ -2989,3 +2989,172 @@ fn make_cache_tracks_profile_overrides() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn semantic_info_completes_qualified_exports() {
+    let dir = test_dir("semantic-qualified");
+    let input = dir.join("main.loi");
+    fs::write(
+        &input,
+        "import std::convert as conv\n\nopen flow main\n    => i32\n{\n    => conv::u64_to_bytes(42)[0]\n}\n",
+    )
+    .expect("input should be writable");
+
+    let output = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&input)
+        .args(["--kind", "completion", "--line", "6", "--column", "17"])
+        .output()
+        .expect("loi should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        output.status.success(),
+        "semantic-info failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = String::from_utf8(output.stdout).expect("completion should be UTF-8");
+    assert!(json.contains("\"label\":\"u64_to_bytes\""), "{json}");
+    assert!(json.contains("Decimal bytes for `value`"), "{json}");
+    assert!(
+        json.contains("u64_to_bytes(<- value: u64) => [u8]"),
+        "{json}"
+    );
+}
+
+#[test]
+fn semantic_info_completes_import_paths_and_modules() {
+    let dir = test_dir("semantic-imports");
+    let std = dir.join("std.loi");
+    fs::write(&std, "import std::\n").expect("input should be writable");
+    let module = dir.join("module.loi");
+    fs::write(&module, "import fmt::f\n").expect("input should be writable");
+
+    let std_output = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&std)
+        .args(["--kind", "completion", "--line", "1", "--column", "13"])
+        .output()
+        .expect("loi should run");
+    let module_output = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&module)
+        .args(["--kind", "completion", "--line", "1", "--column", "13"])
+        .output()
+        .expect("loi should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(std_output.status.success());
+    assert!(module_output.status.success());
+    let std_json = String::from_utf8_lossy(&std_output.stdout);
+    assert!(std_json.contains("\"label\":\"convert\""), "{std_json}");
+    assert!(std_json.contains("\"label\":\"slice\""), "{std_json}");
+    let module_json = String::from_utf8_lossy(&module_output.stdout);
+    assert!(
+        module_json.contains("\"label\":\"fmt_label\""),
+        "{module_json}"
+    );
+}
+
+#[test]
+fn semantic_info_answers_cross_module_hover_definition_and_signature() {
+    let dir = test_dir("semantic-info");
+    let input = dir.join("main.loi");
+    fs::write(
+        &input,
+        "import std::convert as conv\n\nopen flow main\n    => i32\n{\n    => conv::u64_to_bytes(42)[0]\n}\n",
+    )
+    .expect("input should be writable");
+
+    let hover = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&input)
+        .args(["--kind", "hover", "--line", "6", "--column", "17"])
+        .output()
+        .expect("loi should run");
+    let definition = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&input)
+        .args(["--kind", "definition", "--line", "6", "--column", "17"])
+        .output()
+        .expect("loi should run");
+    let signature = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&input)
+        .args(["--kind", "signature", "--line", "6", "--column", "27"])
+        .output()
+        .expect("loi should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    for output in [&hover, &definition, &signature] {
+        assert!(output.status.success());
+    }
+    let hover_json = String::from_utf8_lossy(&hover.stdout);
+    assert!(hover_json.contains("**u64_to_bytes**"), "{hover_json}");
+    assert!(
+        hover_json.contains("Decimal bytes for `value`"),
+        "{hover_json}"
+    );
+    let definition_json = String::from_utf8_lossy(&definition.stdout);
+    assert!(definition_json.contains("convert.loi"), "{definition_json}");
+    let signature_json = String::from_utf8_lossy(&signature.stdout);
+    assert!(
+        signature_json.contains("\"activeParameter\":0"),
+        "{signature_json}"
+    );
+    assert!(signature_json.contains("<- value: u64"), "{signature_json}");
+}
+
+#[test]
+fn semantic_info_hides_sealed_exports() {
+    let dir = test_dir("semantic-visibility");
+    let module = dir.join("mod.loi");
+    fs::write(
+        &module,
+        "open flow shown\n    => i32\n{\n    => 1\n}\n\nflow secret\n    => i32\n{\n    => 2\n}\n",
+    )
+    .expect("module should be writable");
+    let input = dir.join("main.loi");
+    fs::write(&input, "import \"mod.loi\" as m\nm::\n").expect("input should be writable");
+
+    let output = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&input)
+        .args(["--kind", "completion", "--line", "2", "--column", "4"])
+        .output()
+        .expect("loi should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(output.status.success());
+    let json = String::from_utf8_lossy(&output.stdout);
+    assert!(json.contains("\"label\":\"shown\""), "{json}");
+    assert!(!json.contains("\"label\":\"secret\""), "{json}");
+}
+
+#[test]
+fn semantic_info_reads_the_unsaved_buffer() {
+    let dir = test_dir("semantic-buffer");
+    let input = dir.join("document.loi");
+    fs::write(&input, "open flow main\n    => i32\n{\n    => 0\n}\n")
+        .expect("document should be writable");
+    let buffer = dir.join("buffer.loi");
+    fs::write(
+        &buffer,
+        "import std::convert as conv\n\nopen flow main\n    => i32\n{\n    => conv::u64_\n}\n",
+    )
+    .expect("buffer should be writable");
+
+    let output = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&input)
+        .args(["--kind", "completion", "--line", "6", "--column", "15"])
+        .arg("--buffer")
+        .arg(&buffer)
+        .output()
+        .expect("loi should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(output.status.success());
+    let json = String::from_utf8_lossy(&output.stdout);
+    assert!(json.contains("\"label\":\"u64_to_bytes\""), "{json}");
+}

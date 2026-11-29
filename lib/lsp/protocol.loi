@@ -111,9 +111,25 @@ open flow lsp_publish_diagnostics
     jsonrpc_send_notification("textDocument/publishDiagnostics", json_stringify(out))
 }
 
-/// Convert `loi complete` JSON into a `textDocument/completion` response. The
-/// compiler owns the candidate list; this flow only translates the wire shape
-/// and fills the `isIncomplete` flag. Requires the caller's `protect` region.
+/// Copy one optional string field from a compiler completion item into the LSP
+/// item. Missing fields stay absent instead of becoming empty strings.
+flow lsp_copy_completion_string
+    <-> out: JsonDoc
+    <- item: i64
+    <- compiler_doc: JsonDoc
+    <- compiler_item: i64
+    <- key: [u8]
+{
+    node <- json_object_get(compiler_doc, compiler_item, key)
+    if node >= 0 {
+        value <- json_new_string(<-> out, json_string(compiler_doc, node))
+        json_object_set(<-> out, item, key, value)
+    }
+}
+
+/// Convert completion JSON from `loi complete` or `loi semantic-info` into a
+/// `textDocument/completion` response. The compiler owns the candidate list;
+/// this flow only translates the wire shape and fills `isIncomplete`.
 open flow lsp_send_completion
     <- id: i64
     <- completion_json: [u8]
@@ -141,6 +157,12 @@ open flow lsp_send_completion
             detail <- json_string(doc, json_object_get(doc, compiler_item, "detail"))
             detail_value <- json_new_string(<-> out, detail)
             json_object_set(<-> out, item, "detail", detail_value)
+            lsp_copy_completion_string(<-> out, item, doc, compiler_item, "documentation")
+            lsp_copy_completion_string(<-> out, item, doc, compiler_item, "insertText")
+            lsp_copy_completion_string(<-> out, item, doc, compiler_item, "filterText")
+            lsp_copy_completion_string(<-> out, item, doc, compiler_item, "sortText")
+            lsp_copy_completion_string(<-> out, item, doc, compiler_item, "source")
+            lsp_copy_completion_string(<-> out, item, doc, compiler_item, "signature")
             json_array_push(<-> out, items, item)
         }
     }

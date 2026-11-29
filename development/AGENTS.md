@@ -43,6 +43,8 @@ surface disagree, fix the compiler or record the change explicitly.
 - `loi <lex|parse|fmt> FILE`
 - `loi check FILE [--lib-dir DIR]...`
 - `loi complete FILE --line N --column N`
+- `loi lsp-info FILE --kind hover|definition|signature --line N --column N [--uri URI]`
+- `loi semantic-info FILE --kind completion|hover|definition|signature --line N --column N [--buffer FILE] [--uri URI] [--lib-dir DIR]...`
 - `loi gen FILE [-o out.c] [--emit-h header.h] [--emit-ir ir] [--source-map map.json] [--lib-dir DIR]...`
 - `loi build FILE... [-o out] [--emit exe|obj|lib] [--debug|--release] [--rebuild]`
   `[--emit-c c] [--emit-h header.h] [--emit-ir ir] [--emit-llvm-ir ir]`

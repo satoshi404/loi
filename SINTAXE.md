@@ -1332,6 +1332,16 @@ rename returns a workspace edit, documentSymbol/semanticTokens/inlayHint/folding
 return their respective arrays/objects. Unknown or unresolved positions return
 valid empty results rather than an error.
 
+`loi semantic-info FILE --kind KIND --line N --column N [--buffer FILE] [--uri URI]
+[--lib-dir DIR]...` answers `completion`, `hover`, `definition` and `signature`
+from the compiler's module resolver instead of the raw token stream. `FILE` is
+the document path, so relative imports keep their original anchor even when
+`--buffer FILE` supplies unsaved editor text; `--lib-dir` adds logical import
+roots. Valid imports are preserved while the rest of the buffer is incomplete,
+and only `open` exports are offered for qualified names. Hover includes `///`
+docs, definition points at the real exporting file, and signature help reports
+`activeParameter`. Other kinds are forwarded to `lsp-info`.
+
 The language server adds one to LSP's 0-based positions before calling the CLI.
 It decodes `%XX` escapes from `file://` URIs and removes the extra slash before a
 Windows drive. The server never writes to the client's path; it runs checks on a

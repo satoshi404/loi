@@ -276,12 +276,13 @@ flow complete_for
     }
     line <- json_number_i64(request.doc, json_object_get(request.doc, position, "line")) + 1
     character <- json_number_i64(request.doc, json_object_get(request.doc, position, "character")) + 1
+    document <- document_path(uri)
     cache <- completion_cache_path(uri)
     mut source: [u8] <- lsp_read_document(cache)
-    mut checked_path: [u8] <- give(cache)
+    mut source_path: [u8] <- give(cache)
     if source.len == 0 {
-        checked_path = document_path(uri)
-        source = lsp_read_document(checked_path)
+        source_path = clone(document)
+        source = lsp_read_document(source_path)
     }
     if source.len == 0 {
         =>
@@ -290,10 +291,47 @@ flow complete_for
     if compiler.len == 0 {
         compiler = "loi"
     }
+
+    // The semantic query is the primary source for namespace and qualified
+    // completions. It anchors imports at the real document while reading the
+    // unsaved buffer through --buffer. An empty answer means the position is
+    // not semantic, so the lexical completion below remains the fallback.
+    mut semantic_args: Vec<[u8]>
+    vec_new<[u8]>(-> semantic_args)
+    vec_push<[u8]>(<-> semantic_args, "semantic-info")
+    vec_push<[u8]>(<-> semantic_args, document)
+    vec_push<[u8]>(<-> semantic_args, "--kind")
+    vec_push<[u8]>(<-> semantic_args, "completion")
+    vec_push<[u8]>(<-> semantic_args, "--line")
+    vec_push<[u8]>(<-> semantic_args, i64_to_bytes(line))
+    vec_push<[u8]>(<-> semantic_args, "--column")
+    vec_push<[u8]>(<-> semantic_args, i64_to_bytes(character))
+    vec_push<[u8]>(<-> semantic_args, "--buffer")
+    vec_push<[u8]>(<-> semantic_args, source_path)
+    vec_push<[u8]>(<-> semantic_args, "--uri")
+    vec_push<[u8]>(<-> semantic_args, uri)
+    guard child <- process_spawn_args(compiler, vec_view<[u8]>(semantic_args, 0, semantic_args.len)) {
+        semantic <- process_stdout(child)
+        mut length: u64 <- semantic.len
+        if length > 0 and semantic[length - 1] == 10 {
+            length = length - 1
+            if length > 0 and semantic[length - 1] == 13 {
+                length = length - 1
+            }
+        }
+        if length > 2 {
+            candidate <- view(semantic, 0, length)
+            if not str_eq(candidate, "[]") {
+                lsp_send_completion(request.id, candidate)
+                =>
+            }
+        }
+    }
+
     mut args: Vec<[u8]>
     vec_new<[u8]>(-> args)
     vec_push<[u8]>(<-> args, "complete")
-    vec_push<[u8]>(<-> args, checked_path)
+    vec_push<[u8]>(<-> args, source_path)
     vec_push<[u8]>(<-> args, "--line")
     vec_push<[u8]>(<-> args, i64_to_bytes(line))
     vec_push<[u8]>(<-> args, "--column")
@@ -304,9 +342,10 @@ flow complete_for
     }
 }
 
-/// Answer hover, definition and signature help with the same cached buffer
-/// used by completion. The compiler returns a complete LSP result, so the
-/// server only has to forward it; no half-typed file is ever checked here.
+/// Answer hover, definition, signature help and prepare-call-hierarchy with
+/// the same cached buffer used by completion. The compiler returns a complete
+/// LSP result, so the server only has to forward it; no half-typed file is
+/// ever checked here.
 flow info_for
     <- request: JsonRpcRequest
     <- kind: [u8]
@@ -326,12 +365,62 @@ flow info_for
     }
     line <- json_number_i64(request.doc, json_object_get(request.doc, position, "line")) + 1
     character <- json_number_i64(request.doc, json_object_get(request.doc, position, "character")) + 1
+    run_semantic_info(request, kind, uri, line, character)
+}
+
+/// Incoming/outgoing call-hierarchy requests carry a `CallHierarchyItem`
+/// instead of `textDocument`/`position`; both forms end up at the same cached
+/// buffer and compiler query.
+flow info_for_call_item
+    <- request: JsonRpcRequest
+    <- kind: [u8]
+{
+    root <- json_root(request.doc)
+    params <- json_object_get(request.doc, root, "params")
+    if params < 0 or json_kind(request.doc, params) != JsonKind.Object {
+        =>
+    }
+    item <- json_object_get(request.doc, params, "item")
+    if item < 0 or json_kind(request.doc, item) != JsonKind.Object {
+        =>
+    }
+    uri_node <- json_object_get(request.doc, item, "uri")
+    if uri_node < 0 {
+        =>
+    }
+    uri <- json_string(request.doc, uri_node)
+    mut range: i64 <- json_object_get(request.doc, item, "selectionRange")
+    if range < 0 {
+        range = json_object_get(request.doc, item, "range")
+    }
+    if range < 0 or json_kind(request.doc, range) != JsonKind.Object {
+        =>
+    }
+    start <- json_object_get(request.doc, range, "start")
+    if start < 0 or json_kind(request.doc, start) != JsonKind.Object {
+        =>
+    }
+    line <- json_number_i64(request.doc, json_object_get(request.doc, start, "line")) + 1
+    character <- json_number_i64(request.doc, json_object_get(request.doc, start, "character")) + 1
+    run_semantic_info(request, kind, uri, line, character)
+}
+
+/// Shared tail of the semantic-info flows: resolve the buffer and ask the
+/// compiler for one LSP result object.
+flow run_semantic_info
+    <- request: JsonRpcRequest
+    <- kind: [u8]
+    <- uri: [u8]
+    <- line: i64
+    <- character: i64
+{
+    document <- document_path(uri)
     cache <- completion_cache_path(uri)
     mut source: [u8] <- lsp_read_document(cache)
-    mut checked_path: [u8] <- give(cache)
+    mut source_path: [u8] <- give(cache)
     if source.len == 0 {
-        checked_path = document_path(uri)
-        source = lsp_read_document(checked_path)
+        source_path = clone(document)
+        source = lsp_read_document(source_path)
     }
     if source.len == 0 {
         =>
@@ -342,14 +431,16 @@ flow info_for
     }
     mut args: Vec<[u8]>
     vec_new<[u8]>(-> args)
-    vec_push<[u8]>(<-> args, "lsp-info")
-    vec_push<[u8]>(<-> args, checked_path)
+    vec_push<[u8]>(<-> args, "semantic-info")
+    vec_push<[u8]>(<-> args, document)
     vec_push<[u8]>(<-> args, "--kind")
     vec_push<[u8]>(<-> args, kind)
     vec_push<[u8]>(<-> args, "--line")
     vec_push<[u8]>(<-> args, i64_to_bytes(line))
     vec_push<[u8]>(<-> args, "--column")
     vec_push<[u8]>(<-> args, i64_to_bytes(character))
+    vec_push<[u8]>(<-> args, "--buffer")
+    vec_push<[u8]>(<-> args, source_path)
     vec_push<[u8]>(<-> args, "--uri")
     vec_push<[u8]>(<-> args, uri)
     guard child <- process_spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
@@ -481,7 +572,7 @@ open flow dispatch
     => bool
 {
     if str_eq(request.method, "initialize") {
-        jsonrpc_send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
+        jsonrpc_send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
         => true
     }
     if str_eq(request.method, "shutdown") {
@@ -541,6 +632,22 @@ open flow dispatch
     }
     if str_eq(request.method, "textDocument/documentSymbol") {
         info_for_doc(request, "documentSymbol")
+        => true
+    }
+    if str_eq(request.method, "textDocument/codeLens") {
+        info_for_doc(request, "codeLens")
+        => true
+    }
+    if str_eq(request.method, "textDocument/prepareCallHierarchy") {
+        info_for(request, "callHierarchyPrepare")
+        => true
+    }
+    if str_eq(request.method, "callHierarchy/incomingCalls") {
+        info_for_call_item(request, "callHierarchyIncomingCalls")
+        => true
+    }
+    if str_eq(request.method, "callHierarchy/outgoingCalls") {
+        info_for_call_item(request, "callHierarchyOutgoingCalls")
         => true
     }
     if str_eq(request.method, "textDocument/semanticTokens/full") {

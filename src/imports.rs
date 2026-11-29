@@ -277,6 +277,79 @@ fn absolute_dir(from: &Path) -> PathBuf {
     absolute.parent().unwrap_or(&absolute).to_path_buf()
 }
 
+/// The library root a logical import would use, without requiring a particular
+/// module to exist. Editor queries use it to enumerate the modules of a package
+/// through the same resolver that loads imports.
+pub fn library_root(from: &Path, package: &str, extra_roots: &[PathBuf]) -> Option<PathBuf> {
+    find_library_root(
+        from,
+        &ImportName {
+            span: Span::default(),
+            name: package.to_string(),
+        },
+        extra_roots,
+    )
+    .ok()
+}
+
+/// Locate a single module file by its logical name. Editor completions use it
+/// for an unfinished `import module::` line; it follows the same ancestor and
+/// extra-root search as `library_root`, but does not require a package
+/// directory with that name.
+pub fn module_file(from: &Path, name: &str, extra_roots: &[PathBuf]) -> Option<PathBuf> {
+    let file = format!("{name}.loi");
+    let mut dir = absolute_dir(from);
+    loop {
+        let lib = dir.join("lib");
+        for candidate in [lib.join(&file), lib.join("std").join(&file)] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        let Some(parent) = dir.parent() else {
+            break;
+        };
+        if parent == dir {
+            break;
+        }
+        dir = parent.to_path_buf();
+    }
+    for root in extra_roots {
+        for candidate in [root.join(&file), root.join("std").join(&file)] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Resolve a logical import path such as `std::convert` to its module file.
+/// This is the file form of the path built by `logical_file`, exposed for
+/// editor completions on an unfinished `import std::convert::` line.
+pub fn logical_module_file(
+    from: &Path,
+    segments: &[String],
+    extra_roots: &[PathBuf],
+) -> Option<PathBuf> {
+    let first = segments.first()?;
+    let root = find_library_root(
+        from,
+        &ImportName {
+            span: Span::default(),
+            name: first.clone(),
+        },
+        extra_roots,
+    )
+    .ok()?;
+    let mut file = root.join(first);
+    for segment in &segments[1..segments.len() - 1] {
+        file.push(segment);
+    }
+    file.push(format!("{}.loi", segments.last()?));
+    file.is_file().then_some(file)
+}
+
 fn find_library_root(
     from: &Path,
     package: &ImportName,

@@ -91,6 +91,8 @@ cd demo
 loi <lex|parse|fmt|check> FILE
 loi complete FILE --line N --column N
 loi lsp-info FILE --kind KIND [--line N --column N] [--uri URI] [--new-name NAME]
+loi semantic-info FILE --kind completion|hover|definition|signature --line N --column N
+          [--buffer FILE] [--uri URI] [--lib-dir DIR]...
 loi gen FILE [-o out.c] [--emit-h header.h] [--emit-ir ir] [--source-map map.json]
 loi build FILE... [-o out] [--emit exe|obj|lib] [--debug|--release] [--rebuild]
           [--emit-c c] [--emit-h header.h] [--emit-ir ir]
@@ -147,11 +149,20 @@ compiler next to it for `loi check`. Set `LOI_COMPILER` to override that
 compiler, or `LOI_LSP_CACHE_DIR` to move the cached server. `initialize`
 advertises full-document sync, diagnostics, completion, hover, definition,
 references, rename, document symbols, semantic tokens, inlay hints, folding
-ranges, code actions and signature help; warnings arrive as severity 2,
+ranges, code actions, signature help, code lenses and call hierarchy; warnings
+arrive as severity 2,
 compiler suggestions are appended to diagnostic messages, and editor requests
-are answered from a cache of the editor buffer. Editor requests are forwarded to
+are answered from a cache of the editor buffer. Completion, hover, definition
+and signature help are forwarded to
+`loi semantic-info FILE --kind ... [--line N --column N] [--buffer FILE] [--uri URI]`,
+which resolves imports through the compiler and accepts unsaved editor text via
+`--buffer`; the remaining kinds use
 `loi lsp-info FILE --kind ... [--line N --column N] [--uri URI] [--new-name NAME]`.
-`loi complete FILE --line N --column N` is the same source-level completion for
+The extra editor kinds are `codeLens` (a reference count above each flow) and
+`callHierarchyPrepare` / `callHierarchyIncomingCalls` /
+`callHierarchyOutgoingCalls`, all resolved from the same buffer; the code lens
+runs the extension's `loi.showReferences` command.
+`loi complete FILE --line N --column N` remains the raw-token completion for
 direct editor use. File URIs are normalized to forward slashes, percent escapes
 are decoded and the extra slash before a Windows drive is removed before the
 compiler opens the path.
@@ -163,7 +174,9 @@ uses a real PNG icon in the Extensions view. It discovers `loi-lsp` on PATH and
 in the workspace's `target/debug` / `target/release` folders, pairs it with the
 `loi` binary next to it, and reports a specific error if neither is found. Set
 `loi.lsp.command`, `loi.compiler` or `loi.lsp.cacheDir` when those defaults do
-not fit your setup.
+not fit your setup. A status-bar item shows the live number of Loi errors and
+warnings (and opens Problems when clicked); **Loi: Restart Language Server**
+and **Loi: Show Language Server Output** are in the Command Palette.
 
 Every mode accepts `--error-format human|short|json` (default `human`) and
 `--color auto|always|never` (default `auto`). Human diagnostics show the source

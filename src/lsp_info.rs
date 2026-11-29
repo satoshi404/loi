@@ -22,6 +22,10 @@ pub enum InfoKind {
     SemanticTokens,
     InlayHint,
     FoldingRange,
+    CodeLens,
+    CallHierarchyPrepare,
+    CallHierarchyIncoming,
+    CallHierarchyOutgoing,
 }
 
 impl InfoKind {
@@ -37,6 +41,16 @@ impl InfoKind {
             "semanticTokens" | "semantic-tokens" => Some(Self::SemanticTokens),
             "inlayHint" | "inlay-hint" => Some(Self::InlayHint),
             "foldingRange" | "folding-range" => Some(Self::FoldingRange),
+            "codeLens" | "code-lens" => Some(Self::CodeLens),
+            "callHierarchyPrepare" | "call-hierarchy-prepare" => {
+                Some(Self::CallHierarchyPrepare)
+            }
+            "callHierarchyIncomingCalls" | "call-hierarchy-incoming" => {
+                Some(Self::CallHierarchyIncoming)
+            }
+            "callHierarchyOutgoingCalls" | "call-hierarchy-outgoing" => {
+                Some(Self::CallHierarchyOutgoing)
+            }
             _ => None,
         }
     }
@@ -70,6 +84,14 @@ pub fn info_json(
         InfoKind::SemanticTokens => semantic_tokens_json(&tokens, &comments),
         InfoKind::InlayHint => inlay_hint_json(&tokens),
         InfoKind::FoldingRange => folding_range_json(&tokens, &comments),
+        InfoKind::CodeLens => code_lens_json(&tokens, uri),
+        InfoKind::CallHierarchyPrepare => call_hierarchy_prepare_json(&tokens, line, column, uri),
+        InfoKind::CallHierarchyIncoming => {
+            call_hierarchy_calls_json(&tokens, line, column, uri, true)
+        }
+        InfoKind::CallHierarchyOutgoing => {
+            call_hierarchy_calls_json(&tokens, line, column, uri, false)
+        }
     }
 }
 
@@ -82,7 +104,10 @@ fn empty_result(kind: InfoKind) -> String {
         | InfoKind::DocumentSymbol
         | InfoKind::SemanticTokens
         | InfoKind::InlayHint
-        | InfoKind::FoldingRange => "[]".to_string(),
+        | InfoKind::FoldingRange
+        | InfoKind::CodeLens
+        | InfoKind::CallHierarchyIncoming
+        | InfoKind::CallHierarchyOutgoing => "[]".to_string(),
         _ => "null".to_string(),
     }
 }
@@ -784,6 +809,171 @@ fn folding_range_json(tokens: &[Token], comments: &[Comment]) -> String {
     format!("[{}]", ranges.join(","))
 }
 
+/// True for the name of a `flow` declaration (including `open`/`sealed`).
+fn is_flow_declaration(tokens: &[Token], index: usize) -> bool {
+    tokens[index].kind == TokenKind::Identifier
+        && is_declaration(tokens, index)
+        && declaration_kind(tokens, index) == "flow"
+}
+
+/// Token indices of the braces enclosing a flow's body, after its name.
+fn flow_body(tokens: &[Token], declaration: usize) -> Option<(usize, usize)> {
+    let open = (declaration + 1..tokens.len()).find(|&i| tokens[i].kind == TokenKind::LBrace)?;
+    let mut depth = 0usize;
+    for i in open..tokens.len() {
+        match tokens[i].kind {
+            TokenKind::LBrace => depth += 1,
+            TokenKind::RBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some((open, i));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Declaration index of the flow whose body contains `index`, when there is one.
+fn enclosing_flow(tokens: &[Token], index: usize) -> Option<usize> {
+    (0..tokens.len())
+        .filter(|&i| is_flow_declaration(tokens, i))
+        .find(|&i| {
+            flow_body(tokens, i).is_some_and(|(open, close)| index > open && index < close)
+        })
+}
+
+fn lsp_position(token: &Token) -> String {
+    format!(
+        "{{\"line\":{},\"character\":{}}}",
+        token.line.saturating_sub(1),
+        token.column.saturating_sub(1)
+    )
+}
+
+fn location_json(tokens: &[Token], index: usize, uri: &str) -> String {
+    format!(
+        "{{\"uri\":{},\"range\":{}}}",
+        quote(uri),
+        lsp_range(&tokens[index])
+    )
+}
+
+fn call_hierarchy_item(tokens: &[Token], index: usize, uri: &str) -> String {
+    let name = quote(&tokens[index].lexeme);
+    let range = lsp_range(&tokens[index]);
+    format!(
+        "{{\"name\":{name},\"kind\":12,\"uri\":{uri},\"range\":{range},\"selectionRange\":{range},\"detail\":\"flow\"}}"
+    )
+}
+
+/// Code lenses above every flow: its reference count, with a command that
+/// opens those references in the editor. Goose shows instantiation counts
+/// above generics; Loi's token index has no instantiations, so references are
+/// the equivalent useful count.
+fn code_lens_json(tokens: &[Token], uri: &str) -> String {
+    let mut lenses = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if !is_flow_declaration(tokens, index) {
+            continue;
+        }
+        let mut locations = Vec::new();
+        for (i, other) in tokens.iter().enumerate() {
+            if i != index
+                && other.kind == TokenKind::Identifier
+                && other.lexeme == token.lexeme
+                && meaningful(tokens, i)
+            {
+                locations.push(location_json(tokens, i, uri));
+            }
+        }
+        let title = format!("{} references", locations.len());
+        lenses.push(format!(
+            "{{\"range\":{},\"title\":{},\"command\":{{\"title\":\"Show references\",\"command\":\"loi.showReferences\",\"arguments\":[{},{},[{}]]}}}}",
+            lsp_range(token),
+            quote(&title),
+            quote(uri),
+            lsp_position(token),
+            locations.join(",")
+        ));
+    }
+    format!("[{}]", lenses.join(","))
+}
+
+fn call_hierarchy_prepare_json(tokens: &[Token], line: usize, column: usize, uri: &str) -> String {
+    let Some(index) = target_token(tokens, line, column) else {
+        return "null".to_string();
+    };
+    if tokens[index].kind != TokenKind::Identifier {
+        return "null".to_string();
+    }
+    let declaration = find_declaration(tokens, &tokens[index].lexeme, index);
+    let item_index = declaration.filter(|&i| is_flow_declaration(tokens, i)).unwrap_or(index);
+    call_hierarchy_item(tokens, item_index, uri)
+}
+
+/// `incoming` lists the flows that call the flow at the cursor; `outgoing`
+/// lists the flows called from its body. Call sites are identifiers followed
+/// by `(`, grouped by the enclosing flow, like Goose's call hierarchy.
+fn call_hierarchy_calls_json(
+    tokens: &[Token],
+    line: usize,
+    column: usize,
+    uri: &str,
+    incoming: bool,
+) -> String {
+    let Some(index) = target_token(tokens, line, column) else {
+        return "[]".to_string();
+    };
+    let name = tokens[index].lexeme.as_str();
+    let target = find_declaration(tokens, name, index)
+        .filter(|&i| is_flow_declaration(tokens, i))
+        .or_else(|| {
+            (0..tokens.len()).find(|&i| is_flow_declaration(tokens, i) && tokens[i].lexeme == name)
+        });
+    let Some(target) = target else {
+        return "[]".to_string();
+    };
+    let mut groups: Vec<(usize, Vec<String>)> = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        let call = token.kind == TokenKind::Identifier
+            && meaningful(tokens, i)
+            && next(tokens, i).is_some_and(|n| tokens[n].kind == TokenKind::LParen);
+        if !call {
+            continue;
+        }
+        let owner = if incoming {
+            if token.lexeme != name || i == target {
+                continue;
+            }
+            enclosing_flow(tokens, i).filter(|&owner| owner != target)
+        } else {
+            flow_body(tokens, target).and_then(|(open, close)| (i > open && i < close).then_some(i))
+                .and_then(|i| find_declaration(tokens, &tokens[i].lexeme, i))
+                .filter(|&owner| is_flow_declaration(tokens, owner))
+        };
+        let key = owner.unwrap_or(i);
+        let range = lsp_range(token);
+        if let Some(group) = groups.iter_mut().find(|(item, _)| *item == key) {
+            group.1.push(range);
+        } else {
+            groups.push((key, vec![range]));
+        }
+    }
+    let calls: Vec<String> = groups
+        .into_iter()
+        .map(|(key, ranges)| {
+            format!(
+                "{{\"from\":{},\"fromRanges\":[{}]}}",
+                call_hierarchy_item(tokens, key, uri),
+                ranges.join(",")
+            )
+        })
+        .collect();
+    format!("[{}]", calls.join(","))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -892,6 +1082,75 @@ flow main => i32 {
         );
         assert!(ren.contains("\"newText\":\"sum\""), "{ren}");
         assert!(ren.contains("\"changes\""), "{ren}");
+    }
+
+    const CALLS_SOURCE: &str = r#"open flow helper
+    => i32
+{
+    => 1
+}
+
+open flow add
+    <- left: i32
+    => i32
+{
+    => helper() + left
+}
+
+open flow main => i32 {
+    => add(helper(), 2)
+}
+"#;
+
+    #[test]
+    fn code_lens_counts_references_and_offers_a_show_command() {
+        let lenses = info_json(
+            CALLS_SOURCE,
+            "calls.loi",
+            1,
+            1,
+            "file:///calls.loi",
+            InfoKind::CodeLens,
+            "",
+        );
+        assert!(lenses.contains("\"title\":\"2 references\""), "{lenses}");
+        assert!(lenses.contains("\"command\":\"loi.showReferences\""), "{lenses}");
+    }
+
+    #[test]
+    fn call_hierarchy_reports_prepare_incoming_and_outgoing_calls() {
+        let owner = "file:///calls.loi";
+        let prepared = info_json(
+            CALLS_SOURCE,
+            "calls.loi",
+            15,
+            8,
+            owner,
+            InfoKind::CallHierarchyPrepare,
+            "",
+        );
+        assert!(prepared.contains("\"name\":\"add\""), "{prepared}");
+        let incoming = info_json(
+            CALLS_SOURCE,
+            "calls.loi",
+            15,
+            8,
+            owner,
+            InfoKind::CallHierarchyIncoming,
+            "",
+        );
+        assert!(incoming.contains("\"from\":{\"name\":\"main\""), "{incoming}");
+        assert!(incoming.contains("\"fromRanges\":["), "{incoming}");
+        let outgoing = info_json(
+            CALLS_SOURCE,
+            "calls.loi",
+            7,
+            11,
+            owner,
+            InfoKind::CallHierarchyOutgoing,
+            "",
+        );
+        assert!(outgoing.contains("\"from\":{\"name\":\"helper\""), "{outgoing}");
     }
 
     #[test]

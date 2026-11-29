@@ -9,6 +9,7 @@ const vscode = require("vscode");
 const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
 
 let client;
+let statusBar;
 
 function expandVariables(value, workspace) {
   if (typeof value !== "string") {
@@ -112,6 +113,9 @@ function cacheDirectory(config, workspace) {
 }
 
 function reportMissingServer(command) {
+  if (statusBar) {
+    statusBar.text = "$(error) Loi: no server";
+  }
   const message =
     `Loi language server not found: ${command}. ` +
     "Build it with `cargo build` and add `target/debug` to PATH, " +
@@ -125,7 +129,81 @@ function reportMissingServer(command) {
     });
 }
 
+/// Reflect the compiler diagnostics published by the server in the status
+/// bar, like Goose's VS Code extension does. Only `.loi` documents count.
+function refreshStatus(diagnosticsChanged) {
+  if (!statusBar) {
+    return;
+  }
+  let errors = 0;
+  let warnings = 0;
+  const uris = diagnosticsChanged
+    ? diagnosticsChanged.uris
+    : vscode.languages.getDiagnostics().map(([uri]) => uri);
+  for (const uri of uris) {
+    if (!uri.fsPath.endsWith(".loi")) {
+      continue;
+    }
+    for (const diagnostic of vscode.languages.getDiagnostics(uri)) {
+      if (diagnostic.severity === vscode.DiagnosticSeverity.Error) {
+        errors += 1;
+      } else if (diagnostic.severity === vscode.DiagnosticSeverity.Warning) {
+        warnings += 1;
+      }
+    }
+  }
+  if (errors > 0) {
+    statusBar.text = `$(error) Loi: ${errors}`;
+  } else if (warnings > 0) {
+    statusBar.text = `$(warning) Loi: ${warnings}`;
+  } else {
+    statusBar.text = "$(check) Loi";
+  }
+}
+
+function showReferences(uri, position, locations) {
+  const at = new vscode.Position(position.line, position.character);
+  const asRange = (range) =>
+    new vscode.Range(
+      new vscode.Position(range.start.line, range.start.character),
+      new vscode.Position(range.end.line, range.end.character)
+    );
+  const references = locations.map(
+    (location) => new vscode.Location(vscode.Uri.parse(location.uri), asRange(location.range))
+  );
+  return vscode.commands.executeCommand(
+    "editor.action.showReferences",
+    vscode.Uri.parse(uri),
+    at,
+    references
+  );
+}
+
 function activate(context) {
+  statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  statusBar.name = "Loi";
+  statusBar.tooltip = "Loi diagnostics (opens Problems)";
+  statusBar.command = "workbench.action.problems.focus";
+  statusBar.text = "$(sync~spin) Loi";
+  statusBar.show();
+  context.subscriptions.push(statusBar);
+  context.subscriptions.push(vscode.languages.onDidChangeDiagnostics(refreshStatus));
+  context.subscriptions.push(
+    vscode.commands.registerCommand("loi.showReferences", showReferences)
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand("loi.restart", () =>
+      client ? client.restart() : vscode.window.showErrorMessage("Loi language server is not running")
+    )
+  );
+  context.subscriptions.push(
+    vscode.commands.registerCommand("loi.showOutput", () => {
+      if (client) {
+        client.outputChannel.show();
+      }
+    })
+  );
+
   const config = vscode.workspace.getConfiguration("loi");
   const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd();
   const directories = workspaceDirectories(workspace);
@@ -170,6 +248,7 @@ function activate(context) {
 
   client = new LanguageClient("loi", "Loi Language Server", serverOptions, clientOptions);
   context.subscriptions.push(client.start());
+  refreshStatus();
 }
 
 function deactivate() {

@@ -193,7 +193,7 @@ fn canonical_document_uri(path: &Path) -> String {
 }
 
 fn capabilities() -> &'static str {
-    r#"{"textDocumentSync":1,"publishDiagnosticsProvider":true,"completionProvider":{"resolveProvider":false,"triggerCharacters":["."]},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"documentSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","string","function","type","variable","comment"],"tokenModifiers":[]},"full":true},"codeActionProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]}}"#
+    r#"{"textDocumentSync":1,"publishDiagnosticsProvider":true,"completionProvider":{"resolveProvider":false,"triggerCharacters":["."]},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"documentSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","string","function","type","variable","comment"],"tokenModifiers":[]},"full":true},"codeActionProvider":true,"codeLensProvider":{"resolveProvider":false},"callHierarchyProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]}}"#
 }
 
 fn initialize(id: u64) -> String {
@@ -238,6 +238,83 @@ fn info_request(uri: &str, id: u64, method: &str, line: u64, character: u64) -> 
         r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/{method}","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":{line},"character":{character}}}}}}}"#,
         json_string(uri)
     )
+}
+
+fn doc_request(uri: &str, id: u64, method: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/{method}","params":{{"textDocument":{{"uri":"{}"}}}}}}"#,
+        json_string(uri)
+    )
+}
+
+/// Call hierarchy methods are not all under `textDocument/`: prepare is, but
+/// the incoming/outgoing calls methods are top-level in the LSP specification.
+fn method_request(uri: &str, id: u64, method: &str, line: u64, character: u64) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"textDocument":{{"uri":"{}"}},"position":{{"line":{line},"character":{character}}}}}}}"#,
+        json_string(uri)
+    )
+}
+
+/// Incoming/outgoing calls pass the item returned by prepare, not a position.
+fn item_request(uri: &str, id: u64, method: &str, line: u64, character: u64) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"item":{{"uri":"{}","name":"add","kind":12,"range":{{"start":{{"line":{line},"character":{character}}},"end":{{"line":{line},"character":{character}}}}},"selectionRange":{{"start":{{"line":{line},"character":{character}}},"end":{{"line":{line},"character":{character}}}}}}}}}}}"#,
+        json_string(uri)
+    )
+}
+
+#[test]
+fn lsp_server_answers_code_lens_and_call_hierarchy() {
+    if !has_c_compiler() {
+        eprintln!("skipping lsp_server_answers_code_lens_and_call_hierarchy: cc not found");
+        return;
+    }
+    let dir = test_dir("hierarchy");
+    let source = "open flow helper\n    => i32\n{\n    => 1\n}\n\nopen flow add\n    <- left: i32\n    => i32\n{\n    => helper() + left\n}\n\nopen flow main => i32 {\n    => add(helper(), 2)\n}\n";
+    let source_path = dir.join("calls.loi");
+    fs::write(&source_path, source).expect("source should be writable");
+    let uri = document_uri(&source_path);
+
+    let mut input = frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+    input.extend(frame(&doc_request(&uri, 2, "codeLens")));
+    input.extend(frame(&method_request(
+        &uri,
+        3,
+        "textDocument/prepareCallHierarchy",
+        14,
+        7,
+    )));
+    input.extend(frame(&item_request(
+        &uri,
+        4,
+        "callHierarchy/incomingCalls",
+        14,
+        7,
+    )));
+    input.extend(frame(&item_request(
+        &uri,
+        5,
+        "callHierarchy/outgoingCalls",
+        6,
+        10,
+    )));
+
+    let executable = build_with_shim(&dir, &repo_root().join("examples").join("lsp_server.loi"));
+    let run = run_with_input(&executable, &input, loi());
+    assert_eq!(run.status.and_then(|status| status.code()), Some(0));
+    assert!(
+        run.stderr.is_empty(),
+        "server wrote stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(out.contains("\"codeLensProvider\""), "{out}");
+    assert!(out.contains("\"callHierarchyProvider\":true"), "{out}");
+    assert!(out.contains("loi.showReferences"), "{out}");
+    assert!(out.contains("\"title\":\"2 references\""), "{out}");
+    assert!(out.contains("\"name\":\"main\""), "{out}");
+    assert!(out.contains("\"name\":\"helper\""), "{out}");
 }
 
 #[test]
