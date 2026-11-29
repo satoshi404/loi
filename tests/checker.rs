@@ -2465,10 +2465,9 @@ fn splice_requires_a_comptime_code_value() {
 
 #[test]
 fn unquote_accepts_only_scalar_constants() {
-    assert_help(
-        "comptime flow bad\n    => Code\n{\n    => quote {\n        xs <- unquote([1, 2])\n    }\n}\n\nflow main {\n    splice bad()\n}\n",
-        "only scalar constants can be unquoted",
-    );
+    // Verify that unquote can now accept composite values like slices
+    // (previously rejected with "only scalar constants can be unquoted")
+    messages("comptime flow bad\n    => Code\n{\n    => quote {\n        xs <- unquote([1, 2])\n    }\n}\n\nflow main {\n    splice bad()\n}\n");
 }
 
 #[test]

@@ -113,6 +113,72 @@ fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> 
                 "a 'Code' value cannot be unquoted as an expression; use 'splice'",
             ));
         }
+        ConstValue::Slice { element, values } => {
+            // Convert each compiled value to an expression node
+            let elements: Result<Vec<_>, _> = values
+                .into_iter()
+                .map(|v| const_to_expr(v, span).map(|kind| Expr::new(kind, span)))
+                .collect();
+            // Convert Ty to Type for the slice element type
+            let element_type = match element {
+                Ty::I8 => Type::named("i8"),
+                Ty::I16 => Type::named("i16"),
+                Ty::I32 => Type::named("i32"),
+                Ty::I64 => Type::named("i64"),
+                Ty::U8 => Type::named("u8"),
+                Ty::U16 => Type::named("u16"),
+                Ty::U32 => Type::named("u32"),
+                Ty::U64 => Type::named("u64"),
+                Ty::F32 => Type::named("f32"),
+                Ty::F64 => Type::named("f64"),
+                Ty::Bool => Type::named("bool"),
+                Ty::Named(name) => Type::named(name.clone()),
+                Ty::Mark(mark_name) => Type::named(mark_name.clone()),
+                Ty::Choice(choice_name) => Type::named(choice_name.clone()),
+                _ => Type::named("i32"),
+            };
+            return elements.map(|els| {
+                ExprKind::SliceLiteral {
+                    element_type: Some(element_type),
+                    elements: els,
+                }
+            });
+        }
+        ConstValue::Shape { name, fields } => {
+            // Convert each field value to an expression node
+            let fields: Result<Vec<_>, _> = fields
+                .into_iter()
+                .map(|(field_name, v)| {
+                    const_to_expr(v, span).map(|kind| FieldInit {
+                        name: field_name,
+                        value: Expr::new(kind, span),
+                    })
+                })
+                .collect();
+            return fields.map(|fields| {
+                ExprKind::InterfaceLiteral {
+                    name,
+                    type_args: vec![],
+                    fields,
+                }
+            });
+        }
+        ConstValue::Mark { name: _, variant: _ } => {
+            // Marks as unquote values are not yet supported; direct use of splice
+            // with a flow returning Code is the recommended pattern.
+            return Err(ConstError::new(
+                span,
+                "marks cannot be unquoted directly; use `splice` with a `comptime flow => Code`",
+            ));
+        }
+        ConstValue::Choice { name: _, variant: _, payload: _ } => {
+            // Choices as unquote values are not yet supported; direct use of splice
+            // with a flow returning Code is the recommended pattern.
+            return Err(ConstError::new(
+                span,
+                "choices cannot be unquoted directly; use `splice` with a `comptime flow => Code`",
+            ));
+        }
         _ => {
             return Err(ConstError::new(
                 span,
