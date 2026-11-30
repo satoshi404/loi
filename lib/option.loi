@@ -1,4 +1,0 @@
-//! Compatibility facade for `lib/core/option.loi`.
-//!
-//! New code should prefer `import "lib/core.loi"` or the narrow path below.
-open import "core/option.loi" as option_api

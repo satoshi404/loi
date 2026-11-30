@@ -1,4 +1,4 @@
-import "../lib/map.loi"
+import "../stdlib/map.loi"
 
 // Eight byte-string keys with 100,000 get/set pairs through linear scans.
 open flow main

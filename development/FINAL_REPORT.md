@@ -72,11 +72,11 @@ then run the Loi binary to check the exact flow-naming message.
 
 | Library | New runnable test cases | Strict C11 | UBSan run | ASan+UBSan build |
 |---|---:|---|---|---|
-| `lib/vec.loi`, `lib/slice.loi` | 8 | clean | clean, output checked | success, not run |
-| `lib/string.loi`, `lib/hash.loi` | 5 | clean | clean, output checked | success, not run |
-| `lib/crc32.loi` | 3 | clean | clean, output checked | success, not run |
-| `lib/map.loi` | 5 | clean | clean, output checked | success, not run |
-| `lib/random.loi` | 4 | clean | clean, output checked | success, not run |
+| `stdlib/vec.loi`, `stdlib/slice.loi` | 8 | clean | clean, output checked | success, not run |
+| `stdlib/string.loi`, `stdlib/hash.loi` | 5 | clean | clean, output checked | success, not run |
+| `stdlib/crc32.loi` | 3 | clean | clean, output checked | success, not run |
+| `stdlib/map.loi` | 5 | clean | clean, output checked | success, not run |
+| `stdlib/random.loi` | 4 | clean | clean, output checked | success, not run |
 
 Every new library is also imported twice in one program and imported from two
 separate library files. Seeded property tests compare sort/find against a naive
@@ -131,7 +131,7 @@ This list mirrors `development/FRICTION.md`. Each item records the attempted
 design, the measured diagnostic where one was produced, the language
 requirement, and the workaround that was actually implemented.
 
-### Phase 1 — `lib/vec.loi`
+### Phase 1 — `stdlib/vec.loi`
 
 1. **Slice-containing element types cannot be moved or cloned through a
    vector.** An attempt to support `Vec<[u8]>` used `give(...)` while growing
@@ -165,7 +165,7 @@ requirement, and the workaround that was actually implemented.
    the time: document ordering/search/sort flows as numeric-only. Resolved
    later by structural `Eq` and the `Ord` bound; see `development/FRICTION.md`.
 
-### Phase 2 — `lib/string.loi`, `lib/hash.loi`
+### Phase 2 — `stdlib/string.loi`, `stdlib/hash.loi`
 
 5. **Character literals do not exist.** `c: u8 <- 'n'` produced `error:
    unexpected character '''`. Requirement: a `u8` character-literal form with
@@ -174,7 +174,7 @@ requirement, and the workaround that was actually implemented.
    `str_repeat` checks overflow before allocating and aborts with a
    flow-naming message; `hash_*` flows are pure.
 
-### Phase 3 — `lib/crc32.loi`
+### Phase 3 — `stdlib/crc32.loi`
 
 6. **Comptime flows cannot assign to shape fields.** An uninitialized local
    shape produced `comptime flow bindings require an initializer`; giving it a
@@ -191,7 +191,7 @@ requirement, and the workaround that was actually implemented.
    `u64`, generated entirely by `comptime` flows and verified against a
    bitwise reference.
 
-### Phase 4 — `lib/map.loi`
+### Phase 4 — `stdlib/map.loi`
 
 8. **Slice keys are stored in a contiguous buffer.** The attempted
    `StrMap<V>` shape used `keys: [[u8]]`; this is the Phase 1
@@ -201,7 +201,7 @@ requirement, and the workaround that was actually implemented.
    `keys: [u8]` arena buffer plus `starts` and `lengths` arrays. No other
    Phase 4 design was blocked; maps are generic only over values.
 
-### Phase 5 — `lib/random.loi`
+### Phase 5 — `stdlib/random.loi`
 
 9. **No design was blocked.** `Rng` is one `u64` inout state; xorshift64*,
    bounded draws, picking and Fisher–Yates shuffling fit in pure Loi without
@@ -222,7 +222,7 @@ requirement, and the workaround that was actually implemented.
   warm/cold cache state was measured.
 - Property tests use fixed seeds and finite sample sizes; they are regression
   evidence, not exhaustive proofs.
-- `lib/random.loi` was not evaluated for cryptographic security; it is
+- `stdlib/random.loi` was not evaluated for cryptographic security; it is
   explicitly documented as unsuitable for that purpose.
 - No generated-C cause ranking was produced because no measured Loi/C ratio
   exceeded 1.5×.

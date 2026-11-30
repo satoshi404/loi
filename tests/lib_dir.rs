@@ -7,7 +7,7 @@ fn loi() -> &'static str {
 }
 
 fn repo_lib() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib")
 }
 
 fn test_dir(name: &str) -> PathBuf {
@@ -181,7 +181,7 @@ fn lib_dir_falls_back_to_a_later_root_when_the_first_has_no_package() {
 fn a_project_lib_still_takes_precedence_over_lib_dir() {
     let dir = test_dir("precedence");
     write(&dir, "main.loi", MAIN_PKG);
-    let project = fake_root(&dir, "lib", 7);
+    let project = fake_root(&dir, "stdlib", 7);
     let external = fake_root(&dir, "external", 42);
     let output = run_in(
         &dir,

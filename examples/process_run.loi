@@ -5,14 +5,14 @@
 //
 // Build:
 //   loi build examples/process_run.loi -o process_run \
-//       --c-source lib/process_shim.c --c-source lib/os_shim.c
+//       --c-source stdlib/process_shim.c --c-source stdlib/os_shim.c
 // Run:
 //   LOI_PROGRAM=/bin/echo ./process_run
-import "../lib/os.loi"
+import "../stdlib/os.loi"
 
-import "../lib/process.loi"
+import "../stdlib/process.loi"
 
-import "../lib/vec.loi"
+import "../stdlib/vec.loi"
 
 open flow main
     => i32

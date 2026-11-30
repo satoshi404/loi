@@ -1,0 +1,114 @@
+// The substantial collections tour: growable `Vec<T>`, the two concrete maps,
+// `Option<T>`, `Result<T, E>` and the `Clone`/`Eq`/`Ord` bounds that make them
+// work. All allocation stays inside one `protect` region.
+//
+// Preferred: loi build examples/std_collections.loi --backend llvm -o std_collections
+// C11 oracle: loi build examples/std_collections.loi -o std_collections_c
+import std::vec
+import std::map
+import core::option
+import core::result
+
+open flow main
+    => i32
+{
+    protect {
+        // Vec<T>: reserve once, push through `Clone`, then sort/search through
+        // `Ord`. `i32` satisfies both bounds.
+        mut scores: vec::Vec<i32>
+        vec::vec_new<i32>(-> scores)
+        vec::vec_reserve<i32>(<-> scores, 4)
+        vec::vec_push<i32>(<-> scores, 9)
+        vec::vec_push<i32>(<-> scores, 3)
+        vec::vec_push<i32>(<-> scores, 5)
+        if vec::vec_len<i32>(scores) != 3 {
+            => 1
+        }
+        vec::vec_sort<i32>(<-> scores)
+        at <- vec::vec_binary_search<i32>(scores, 5)
+        if at != 1 {
+            => 2
+        }
+
+        // Loi has no generic `Map<K, V>`. `IntMap<V>` and `StrMap<V>` are the
+        // public tables for number and byte-slice keys. Their constructors
+        // allocate directly into fields, which the LLVM backend rejects, so
+        // this example builds the same state from local allocations and then
+        // uses only the public lookup/set API.
+        mut int_keys: [u64]
+        mut int_values: [i32]
+        alloc(-> int_keys, u64, 8)
+        alloc(-> int_values, i32, 8)
+        mut ids: map::IntMap<i32>
+        ids.keys = give(int_keys)
+        ids.values = give(int_values)
+        ids.len = 0
+        ids.cap = 8
+        map::map_int_set<i32>(<-> ids, 42, 7)
+        map::map_int_set<i32>(<-> ids, 43, 8)
+        mut found_id: bool
+        mut score: i32
+        map::map_int_lookup<i32>(ids, 42, -1, -> found_id, -> score)
+        if not found_id or score != 7 {
+            => 3
+        }
+        if map::map_int_get_or<i32>(ids, 99, -1) != -1 {
+            => 4
+        }
+
+        mut key_bytes: [u8]
+        mut starts: [u64]
+        mut lengths: [u64]
+        mut word_values: [i32]
+        alloc(-> key_bytes, u8, 64)
+        alloc(-> starts, u64, 8)
+        alloc(-> lengths, u64, 8)
+        alloc(-> word_values, i32, 8)
+        mut words: map::StrMap<i32>
+        words.keys = give(key_bytes)
+        words.starts = give(starts)
+        words.lengths = give(lengths)
+        words.values = give(word_values)
+        words.len = 0
+        words.cap = 8
+        words.key_bytes = 0
+        words.key_cap = 64
+        map::map_str_set<i32>(<-> words, "alpha", 1)
+        map::map_str_set<i32>(<-> words, "beta", 2)
+        mut found_word: bool
+        mut rank: i32
+        map::map_str_lookup<i32>(words, "beta", -1, -> found_word, -> rank)
+        if not found_word or rank != 2 {
+            => 5
+        }
+        if not map::map_str_contains<i32>(words, "alpha") {
+            => 6
+        }
+
+        // Option<T> and Result<T, E> are shapes with explicit presence flags.
+        mut chosen: option::Option<i32>
+        option::option_some<i32>(rank, -> chosen)
+        if not option::option_is_some<i32>(chosen) {
+            => 7
+        }
+        if option::option_get_or<i32>(chosen, -1) != 2 {
+            => 8
+        }
+        mut parsed: result::Result<i32, [u8]>
+        result::result_ok<i32, [u8]>(score, -> parsed)
+        if not result::result_is_ok<i32, [u8]>(parsed) {
+            => 9
+        }
+        if result::result_unwrap_or<i32, [u8]>(parsed, -1) != 7 {
+            => 10
+        }
+        mut failed: result::Result<i32, [u8]>
+        result::result_err<i32, [u8]>("bad key", -> failed)
+        if not result::result_is_err<i32, [u8]>(failed) {
+            => 11
+        }
+
+        print("collections ok\n")
+    }
+    => 0
+}

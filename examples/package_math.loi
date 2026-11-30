@@ -5,7 +5,7 @@
 //! loi build examples/package_math.loi -o package_math && ./package_math
 //! ```
 
-import "../lib/math.loi"
+import "../stdlib/math.loi"
 
 open flow main
     => i32

@@ -35,9 +35,11 @@ pub use diagnostic::{ColorChoice, Diagnostic, ErrorFormat, Severity};
 pub use expand::expand_program;
 pub use ir::{IrBuilder, IrModule};
 pub use lexer::{Comment, LexError, Lexer, tokenize, tokenize_with_comments};
-pub use llvm::generate_llvm_ir;
+pub use llvm::{generate_llvm_ir, generate_llvm_ir_with, helper_symbols_in_c_sources};
 pub use lsp_info::{InfoKind, info_json as lsp_info_json};
-pub use monomorphize::{instantiation_name, monomorphize, monomorphize_for_check};
+pub use monomorphize::{
+    instantiation_name, monomorphize, monomorphize_for_check, monomorphize_with_instances,
+};
 pub use parser::{ParseError, Parser, parse};
 pub use pretty::{format_expr, format_program, format_program_with_comments, format_type};
 pub use token::{Token, TokenKind};

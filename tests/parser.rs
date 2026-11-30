@@ -180,7 +180,7 @@ fn parses_opaque_and_extern_flow_declarations() {
 #[test]
 fn parses_imports_globals_strings_and_slice_literals() {
     let program = parse_source(
-        "import \"lib/std.loi\"\n\
+        "import \"stdlib/std.loi\"\n\
          GREETING: [u8] <- \"hi\\n\"\n\
          mut COUNT <- 2\n\
          flow main\n\
@@ -203,7 +203,7 @@ fn parses_imports_globals_strings_and_slice_literals() {
     let loi::ImportKind::Path { path, .. } = &import.kind else {
         panic!("expected path import");
     };
-    assert_eq!(path, "lib/std.loi");
+    assert_eq!(path, "stdlib/std.loi");
 
     let global = program
         .items
@@ -1045,7 +1045,7 @@ fn parses_variant_reference_constructor_and_is() {
 
 #[test]
 fn parses_open_import_reexports() {
-    let program = parse_source("open import \"lib/core/option.loi\" as core\n");
+    let program = parse_source("open import \"stdlib/core/option.loi\" as core\n");
     let Item::Import(import) = &program.items[0] else {
         panic!("expected an import");
     };
@@ -1053,7 +1053,7 @@ fn parses_open_import_reexports() {
     let loi::ImportKind::Path { path, alias, .. } = &import.kind else {
         panic!("expected path import");
     };
-    assert_eq!(path, "lib/core/option.loi");
+    assert_eq!(path, "stdlib/core/option.loi");
     assert_eq!(alias.as_ref().map(|name| name.name.as_str()), Some("core"));
 }
 
@@ -1194,8 +1194,8 @@ fn rejects_malformed_grouped_imports() {
 #[test]
 fn parses_import_aliases_and_qualified_names() {
     let program = parse_source(
-        r#"import "lib/math.loi" as m
-import "lib/geo.loi"
+        r#"import "stdlib/math.loi" as m
+import "stdlib/geo.loi"
 
 flow main
     <- p: m::Point
@@ -1215,7 +1215,7 @@ flow main
     let loi::ImportKind::Path { path, alias, .. } = &first.kind else {
         panic!("expected path import");
     };
-    assert_eq!(path, "lib/math.loi");
+    assert_eq!(path, "stdlib/math.loi");
     assert_eq!(alias.as_ref().map(|name| name.name.as_str()), Some("m"));
 
     let Item::Import(second) = &program.items[1] else {
@@ -1224,7 +1224,7 @@ flow main
     let loi::ImportKind::Path { path, alias, .. } = &second.kind else {
         panic!("expected path import");
     };
-    assert_eq!(path, "lib/geo.loi");
+    assert_eq!(path, "stdlib/geo.loi");
     assert_eq!(alias, &None);
 
     let Item::Function(main) = &program.items[2] else {

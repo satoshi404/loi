@@ -1,0 +1,19 @@
+//! Operating-system package: environment, clock, files and paths.
+//!
+//! ```loi
+//! import "stdlib/os.loi"            // broad package import
+//! import "stdlib/os/time.loi"       // fine-grained import
+//!
+//! now <- os::os_unix_time()
+//! ```
+//!
+//! The C shim stays at this boundary for env, files and build-cache helpers;
+//! clock flows are compiler intrinsics and need no shim. Process launching and
+//! stdio are separate facades over `stdlib/os/process.loi` and
+//! `stdlib/os/stdio.loi` so importing `os` alone does not link extra shims.
+//! `os` depends on `core` and `runtime` by convention, never on `net`.
+
+open import "os/env.loi"
+open import "os/time.loi"
+open import "os/file.loi"
+open import "os/path.loi"

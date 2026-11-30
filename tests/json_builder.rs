@@ -38,7 +38,7 @@ fn source(imports: &[&str], body: &str) -> String {
     for name in imports {
         text.push_str(&format!(
             "import \"{}\"\n",
-            repo_root().join("lib").join(name).display()
+            repo_root().join("stdlib").join(name).display()
         ));
     }
     text.push_str(body);

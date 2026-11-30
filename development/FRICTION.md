@@ -5,7 +5,7 @@ current Loi language/checker. It is updated in the phase where the friction is
 encountered. Each entry states what was attempted, the exact diagnostic, and
 the language requirement needed to implement the design without a workaround.
 
-## Phase 1 — `lib/vec.loi`
+## Phase 1 — `stdlib/vec.loi`
 
 ### Slice-containing element types cannot be moved or cloned through a vector
 
@@ -175,7 +175,7 @@ error: choice 'Option' variant 'Some' cannot hold [u8]; payloads must be scalars
 ```
 
 **Resolved by Block A6 with a documented shape-based representation.**
-`lib/option.loi` and `lib/result.loi` use generic shapes with a `bool` tag and
+`stdlib/option.loi` and `stdlib/result.loi` use generic shapes with a `bool` tag and
 typed payload fields, following the same `found`-plus-default pattern as
 `map_*_lookup`. The unselected field is zero-initialized and is only read by
 the library's guarded flows. This keeps the ABI and the closed `choice` rules
@@ -183,7 +183,7 @@ unchanged and lets `T` contain slices, at the cost of no exhaustive pattern
 match: callers test the tag explicitly. A future generic-choice design would
 need parser, monomorphizer and C-union changes and is not planned here.
 
-## Phase 2 — `lib/string.loi` and `lib/hash.loi`
+## Phase 2 — `stdlib/string.loi` and `stdlib/hash.loi`
 
 ### Character literals do not exist
 
@@ -213,9 +213,9 @@ library APIs themselves are not blocked; only the test spelling changed.
 No Phase 2 flow was blocked. `str_repeat` checks multiplication overflow before
 allocating and calls `panic` with a literal, flow-naming message; `hash_*` flows
 are pure. The `if false { panic(name) }` placeholder initially written into
-`lib/string.loi` was dead code and was removed after the tests passed.
+`stdlib/string.loi` was dead code and was removed after the tests passed.
 
-## Phase 3 — `lib/crc32.loi`
+## Phase 3 — `stdlib/crc32.loi`
 
 ### Comptime flows cannot assign to shape fields
 
@@ -260,7 +260,7 @@ reflected nibble table, pack two 32-bit entries per `u64`, and process two
 nibbles per input byte. It is still generated entirely by `comptime` flows and
 matches a bitwise reference on known vectors and seeded data.
 
-## Phase 4 — `lib/map.loi`
+## Phase 4 — `stdlib/map.loi`
 
 ### Slice keys are stored in a contiguous buffer
 
@@ -281,7 +281,7 @@ No other Phase 4 design was blocked. `IntMap<V>` and `StrMap<V>` are generic
 only over `V`, which must be cloneable (recursive deep clone now covers values
 that contain slices).
 
-## Phase 5 — `lib/random.loi`
+## Phase 5 — `stdlib/random.loi`
 
 No Phase 5 design was blocked. `Rng` is a single `u64` inout state; xorshift64*,
 bounded draws, picking and Fisher–Yates shuffling all fit in pure Loi without
@@ -362,7 +362,7 @@ field instead.
 long-lived file or socket handle library. A real program had to declare its own
 shape and release flow first; `examples/guard_resources.loi` still shows that
 pattern. Block B3 added OS-backed `File` and `TcpStream` handles to
-`lib/os.loi` and `lib/net.loi`.
+`stdlib/os.loi` and `stdlib/net.loi`.
 
 ## Block B3 — standard-library linear handles
 
@@ -488,8 +488,8 @@ The first LSP transport probe used `read_stdin()` for a `Content-Length` body.
 It blocked until the client closed stdin, so a request/response loop could never
 make progress with a live connection. `read_line()` reads headers incrementally,
 but there was no way to request exactly N body bytes. **Resolved by Block L1:**
-`lib/stdio.loi` exposes `stdio_read_exact(<-> data) => i64`, backed by repeated
-`fread` in `lib/stdio_shim.c`. It returns when the buffer is full, at EOF, or on
+`stdlib/stdio.loi` exposes `stdio_read_exact(<-> data) => i64`, backed by repeated
+`fread` in `stdlib/stdio_shim.c`. It returns when the buffer is full, at EOF, or on
 error; a short non-negative count is an EOF signal the caller must handle.
 
 ### stdout needed an explicit flush
@@ -503,7 +503,7 @@ does not depend on EOF.
 
 ### Mixing raw descriptors with stdio would reorder output
 
-`lib/os.loi` and `lib/net.loi` use file descriptors and `read`/`write`, while the
+`stdlib/os.loi` and `stdlib/net.loi` use file descriptors and `read`/`write`, while the
 print intrinsics and the new stdio flows use `FILE*`. Buffering makes their order
 unpredictable on the same stream. The contract is therefore explicit: use the
 stdio flows for stdin/stdout, keep raw descriptors for files and sockets, and
@@ -585,9 +585,9 @@ and `message` must not need escaping, which keeps the narrow contract honest.
 Attempted design: use the `print_int` intrinsic to write the response `id`
 into the output buffer. `print_int` only writes to stdout, which would put the
 number *before* the rest of the frame, and it returns no bytes. No conversion
-such as `i64_to_string` exists in `lib/std.loi` or `lib/string.loi` (verified by
-searching every `lib/*.loi`). Library requirement: an allocating
-`i64_to_bytes` / `u64_to_bytes` helper in `lib/std.loi` or `lib/string.loi`.
+such as `i64_to_string` exists in `stdlib/std.loi` or `stdlib/string.loi` (verified by
+searching every `stdlib/*.loi`). Library requirement: an allocating
+`i64_to_bytes` / `u64_to_bytes` helper in `stdlib/std.loi` or `stdlib/string.loi`.
 Workaround for L3: a private `jsonrpc_append_i64` flow handles the sign and
 builds decimal digits with `% 10` / `/ 10`, pushes them in reverse into a small
 `Vec<u8>`, then emits them in order. It also avoids `-(value + 1)` overflow for
@@ -600,14 +600,14 @@ the minimum `i64` by widening through `u64` before negating.
 Attempted design: handle `textDocument/didOpen` by running
 `loi check <uri> --error-format json` from the server and publishing the
 result. There is no spawn, exec, `system` or `popen` intrinsic — the closed list
-in `src/checker.rs` and every `lib/*_shim.c` were searched — and `lib/os.loi`
+in `src/checker.rs` and every `stdlib/*_shim.c` were searched — and `stdlib/os.loi`
 only exposes pid/time/sleep/environment/errno/exit. Language/library
 requirement: a process API with captured stdout/stderr and an exit status.
 Workaround for L4: the client (or test harness) writes the compiler's JSON to a
 file and names it in `params.diagnosticsPath`; the server uses the existing
 `read_file` intrinsic. This keeps the diagnostics genuinely compiler-produced,
 but it is a bridge, not in-process analysis. **Resolved in Block L5**:
-`lib/process.loi` and `lib/process_shim.c` now provide spawn with captured
+`stdlib/process.loi` and `stdlib/process_shim.c` now provide spawn with captured
 output, the server runs `loi check` itself, and `diagnosticsPath` is gone.
 
 ### A clean check emits no JSON at all
@@ -646,7 +646,7 @@ author's responsibility, and a raw C pointer would escape Loi's `protect`
 lifetime with no release flow. Language/library requirement: a linear resource
 plus a convention-named release flow, as `File` and `TcpStream` already use.
 Workaround for L5: the shim keeps captured buffers in a fixed C-side table and
-returns only a positive integer handle. `lib/process.loi` wraps it in a
+returns only a positive integer handle. `stdlib/process.loi` wraps it in a
 `Process` shape with `process_release`, so `guard` frees the buffers on every
 exit path. Output is copied into caller-owned `[u8]` buffers allocated inside
 `protect`, exactly as `file_read` and `stdio_read_exact` do.
@@ -677,9 +677,9 @@ rewound temporary files. A 200 KB capture test verifies the no-deadlock path.
 
 Attempted design: use the existing `os_env_i32` to locate the compiler named by
 `LOI_COMPILER`. It parses only integers and falls back on malformed input, so a
-path cannot be read. Workaround for L5: add `loi_os_getenv` to `lib/os_shim.c` —
+path cannot be read. Workaround for L5: add `loi_os_getenv` to `stdlib/os_shim.c` —
 it copies the value into a caller-owned byte buffer and returns its full length
-(or -1 when unset) — and expose `os_env(name: [u8]) => [u8]` in `lib/os.loi`,
+(or -1 when unset) — and expose `os_env(name: [u8]) => [u8]` in `stdlib/os.loi`,
 which allocates the result in the caller's `protect` region.
 
 ## Block L6 — JSON builder and integer conversion
@@ -705,7 +705,7 @@ Attempted design: reuse the digit loops from `jsonrpc_append_i64` and
 works only for code that already has a byte buffer and cannot produce a `[u8]`
 value for a number. Language/library requirement: a standard conversion from
 integers to byte strings, including the full `u64` range and `i64::MIN`.
-Workaround for L6: `i64_to_bytes` and `u64_to_bytes` in `lib/std.loi` count the
+Workaround for L6: `i64_to_bytes` and `u64_to_bytes` in `stdlib/std.loi` count the
 digits, allocate exactly that many bytes in `protect`, and fill them from the
 least significant digit; `i64::MIN` uses `(-(value + 1)) as u64 + 1` so no
 signed overflow occurs. `json_new_i64` / `json_new_u64` use them directly.
@@ -766,10 +766,16 @@ diagnostic for an out-of-bounds index. **Resolved for scalar callbacks:** plain
 `callback` and `callback(T, ...) => R` lower to opaque C function pointers when
 their components are LLVM scalars, and `callback(flow)` passes the flow symbol
 directly; callback slices and non-scalar or nested signatures remain rejected.
-`comptime`, shapes, marks, choices, opaque handles, globals and composites with
-slice elements still have no agreed ABI and remain rejected with an
-`LLVM backend does not support ...` diagnostic. C11 is still the production path
-and the semantic oracle.
+Shapes with scalar fields now lower to structs, and `->` / `<->` parameters use
+the C11 pointer ABI, so whole-value replacement and field writes are observable
+in both backends. The LLVM backend also defines the `stdio`, environment, file
+and TCP externs, so those packages need no C shim. `comptime`, marks, choices,
+opaque handles, globals, generic declarations, inherited `cstr` values and
+composites with slice elements still have no agreed ABI and remain rejected with
+an `LLVM backend does not support ...` diagnostic. `process`, `lsp`,
+`encoding/jsonrpc` and `build/cache` therefore still use their C shims on the
+C11 path. LLVM is the preferred path; C11 remains the default backend,
+compatibility path and semantic oracle.
 
 ## Block L7 — playground and LSP integration
 
@@ -777,7 +783,7 @@ and the semantic oracle.
 
 Attempted design: `didOpen` / `didChange` extract the document URI, strip
 `file://`, and pass the resulting `[u8]` directly to
-`file_open_write(path)` in `lib/os.loi`. A temporary probe with a `path: [u8]`
+`file_open_write(path)` in `stdlib/os.loi`. A temporary probe with a `path: [u8]`
 parameter failed at check time with:
 
 ```text
@@ -788,20 +794,20 @@ probe.loi:6:34: argument 'path' has type [u8], expected cstr
 but Loi has no checked way to promise that a runtime slice is terminated. A
 pure-Loi conversion would need either a language rule for `slice as cstr` with
 proof of termination or an owned C-string type. Workaround for L7: add
-`lib/lsp_shim.c` with `loi_lsp_write_document(path, text)`, whose C implementation
-copies both slices into NUL-terminated buffers; `lib/lsp.loi` exposes the narrow
+`stdlib/lsp_shim.c` with `loi_lsp_write_document(path, text)`, whose C implementation
+copies both slices into NUL-terminated buffers; `stdlib/lsp.loi` exposes the narrow
 `lsp_write_document` flow. The shim is linked only into the trusted server-side
 LSP build, not into browser-submitted playground programs.
 
 A first version wrote the editor buffer straight to the URI's path. That is
 safe for the playground's temporary document but destructive for a real editor:
 every `didChange` would overwrite the user's file. Resolved in the L7 follow-up:
-`lib/lsp.loi` also exposes `lsp_remove_document`, backed by
+`stdlib/lsp.loi` also exposes `lsp_remove_document`, backed by
 `loi_lsp_remove_document`, and `examples/lsp_server.loi` derives a hidden shadow
 path in the document's own directory (hash of the URI, `.loi-lsp-<hash>.loi`).
 It writes there, checks there, publishes diagnostics for the original URI and
 deletes the shadow immediately. Keeping the shadow beside the original avoids
-breaking relative imports such as `import "../lib/std.loi"`. A regression test
+breaking relative imports such as `import "../stdlib/std.loi"`. A regression test
 asserts that the client's file is byte-for-byte unchanged and that no shadow
 survives the notification.
 
@@ -838,7 +844,7 @@ back to compiling the example for compiler-only checkouts.
 
 Attempted design: run the unused-binding lint on the flattened `Program` passed
 to the checker, as `check_with_warnings` first did. Checking an empty main file
-that imports `lib/hash.loi`, `lib/json.loi`, `lib/jsonrpc.loi` and `lib/lsp.loi`
+that imports `stdlib/hash.loi`, `stdlib/json.loi`, `stdlib/jsonrpc.loi` and `stdlib/lsp.loi`
 produced, with the main file's path and line numbers:
 
 ```text
@@ -897,7 +903,7 @@ after the fix.
 
 The compiler attaches spelling suggestions as a `help` field on `Diagnostic`,
 which LSP clients never display. Rather than invent an extension the editors do
-not understand, `lib/lsp.loi` appends it to the human-readable message with a
+not understand, `stdlib/lsp.loi` appends it to the human-readable message with a
 colon: `unknown variable 'missng': did you mean 'missing'?`. The end-to-end test
 pins the exact string.
 
@@ -919,7 +925,7 @@ because the compiler no longer asks for brackets.
 
 The full gate inherited several expectation files that still described the
 pre-`1e3351c` sources: error corpus lines/columns, the reference program token
-count, the LSP `initialize` capability payload, and `lib/os.loi:20` for a linker
+count, the LSP `initialize` capability payload, and `stdlib/os.loi:20` for a linker
 diagnostic whose declaration had moved to line 19. Each failure was a test-only
 drift, not a compiler regression; the exact command output named the mismatched
 file and expected/actual value. The expectations were refreshed to the current
@@ -980,7 +986,7 @@ one path for all later phases.
 
 ### Compatibility facades needed distinct aliases
 
-A program importing both `lib/json.loi` and the new broad `lib/encoding.loi`
+A program importing both `stdlib/json.loi` and the new broad `stdlib/encoding.loi`
 reached `open import "encoding/json.loi"` through two paths and reported
 `duplicate module alias 'json'`. The resolver binds one name per import, so
 each facade now gives its re-export an explicit alias (`json_api`,
@@ -991,7 +997,7 @@ distinct.
 
 ### Sealed FFI helpers are not part of a package surface
 
-`lib/net/tcp.loi` first called `loi_net_close`, `loi_net_tcp_connect`,
+`stdlib/net/tcp.loi` first called `loi_net_close`, `loi_net_tcp_connect`,
 `loi_net_send` and `loi_net_recv` directly from `net/socket.loi` and failed with
 `is sealed in module 'socket'`. That was intentional: those raw bindings are
 the FFI edge. The higher-level file now calls the open wrappers
@@ -1000,10 +1006,10 @@ one boundary and ordinary code never needs the foreign names.
 
 ### Broad imports pull in every shim
 
-Importing the broad `lib/net.loi` also loads its TCP re-exports, so a program
-that only parses addresses must link `lib/net_shim.c` even when it never calls
+Importing the broad `stdlib/net.loi` also loads its TCP re-exports, so a program
+that only parses addresses must link `stdlib/net_shim.c` even when it never calls
 a socket. The fix is a narrow import such as
-`import "lib/net/address.loi"` and `import "lib/net/udp.loi"`; both live in the
+`import "stdlib/net/address.loi"` and `import "stdlib/net/udp.loi"`; both live in the
 pure layer. This is a property of textual imports, not a hidden search path,
 and is documented in `SINTAXE.md` alongside the package table. With opt-in
 `--auto-c-source`, the same imported declarations determine which shim files are
@@ -1012,8 +1018,8 @@ build.
 
 ### Library outside the project tree
 
-A source file outside the compiler repository has no `lib/` ancestor, so a
+A source file outside the compiler repository has no `stdlib/` ancestor, so a
 logical import such as `std::fmt` reports `unknown package`. The explicit fix is
 `--lib-dir /path/to/loi/lib` on `check`, `gen` or `build`; it is repeatable and
-checked after the project's own `lib/`. This was chosen over auto-detection from
+checked after the project's own `stdlib/`. This was chosen over auto-detection from
 the executable to keep the playground and LSP isolated (see `DECISIONS.md`).

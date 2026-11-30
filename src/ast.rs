@@ -273,7 +273,7 @@ pub struct ImportGroupItem {
 
 /// Import form.
 ///
-/// - `Path`: legacy/explicit file path import, e.g. `import "lib/std.loi"`.
+/// - `Path`: legacy/explicit file path import, e.g. `import "stdlib/std.loi"`.
 /// - `Logical`: logical namespace path, e.g. `import std::fmt`.
 /// - `Group`: grouped logical import, e.g. `import std::{fmt, vec as v}`.
 #[derive(Debug, Clone, PartialEq, Eq)]

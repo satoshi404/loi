@@ -1,4 +1,0 @@
-//! Compatibility facade for `lib/std/ctype.loi`.
-//!
-//! New code should prefer `import "lib/std.loi"` or the narrow path below.
-open import "std/ctype.loi" as ctype_api

@@ -55,12 +55,20 @@ fn labels(output: &Output) -> Vec<String> {
 fn completion_offers_keywords_intrinsics_and_declarations() {
     let source = "flow main => i32 {\n    mut alpha: i32 <- 1\n    \n}\n";
     let items = labels(&check(source, 3, 5));
-    for label in ["flow", "mut", "protect", "print_int", "alpha"] {
+    for label in ["flow", "mut", "print_int", "alpha"] {
         assert!(
             items.iter().any(|item| item == label),
             "missing {label}: {items:?}"
         );
     }
+    // The empty prefix is capped at 50 items; ask with a prefix to reach the
+    // tail of the canonical keyword set.
+    let source = "flow main => i32 {\n    => pro\n}\n";
+    let items = labels(&check(source, 2, 11));
+    assert!(
+        items.iter().any(|item| item == "protect"),
+        "missing protect: {items:?}"
+    );
 }
 
 #[test]
@@ -80,7 +88,7 @@ fn completion_filters_by_prefix_and_declaration_position() {
 
 #[test]
 fn completion_uses_an_import_alias_as_a_module_name() {
-    let source = "import \"lib/std.loi\" as standard\n\nflow main => i32 {\n    => sta\n}\n";
+    let source = "import \"stdlib/std.loi\" as standard\n\nflow main => i32 {\n    => sta\n}\n";
     let output = check(source, 4, 10);
     let json = String::from_utf8(output.stdout.clone()).expect("UTF-8 JSON");
     let items = labels(&output);

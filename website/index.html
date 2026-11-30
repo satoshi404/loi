@@ -116,8 +116,8 @@ open flow main
             <div class="stat-label">owner per value</div>
           </div>
           <div class="stat">
-            <div class="stat-value">C11</div>
-            <div class="stat-label">production backend</div>
+            <div class="stat-value">LLVM</div>
+            <div class="stat-label">preferred backend</div>
           </div>
         </div>
       </div>
@@ -187,7 +187,7 @@ open flow main
             <h3>A small, closed core</h3>
             <p>
               A fixed intrinsic set covers I/O, math and <code>len</code>. Everything else grows
-              in <code>lib/std.loi</code>, written in Loi itself.
+              in <code>stdlib/std.loi</code>, written in Loi itself.
             </p>
           </article>
 
@@ -304,9 +304,10 @@ open flow main
             <p class="section-kicker">No hidden runtime</p>
             <h2>Compile it, read the C, run the binary.</h2>
             <p>
-              Loi's production backend emits one C11 translation unit and invokes the system
-              C compiler. There is no VM, no package manager dependency and no runtime
-              framework.
+              LLVM is the preferred backend for new programs. C11 remains the default backend,
+              semantic reference and compatibility path: it emits one translation unit and
+              invokes the system C compiler. There is no VM, no package manager dependency and
+              no runtime framework.
             </p>
             <ul class="check-list">
               <li>
@@ -421,7 +422,7 @@ open flow main
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v16H5z"/><path d="M9 8h6M9 12h6M9 16h6"/></svg>
             </div>
             <h3>Standard library</h3>
-            <p>The closed intrinsic set and the explicitly imported <code>lib/std.loi</code>.</p>
+            <p>The closed intrinsic set and the explicitly imported <code>stdlib/std.loi</code>.</p>
           </a>
           <a class="feature-card reveal" href="docs.html#examples">
             <div class="feature-icon" aria-hidden="true">

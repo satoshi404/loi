@@ -1,4 +1,4 @@
-import "../lib/random.loi"
+import "../stdlib/random.loi"
 
 // One hundred million xorshift64* draws folded into a checksum.
 open flow main

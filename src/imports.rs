@@ -2,11 +2,11 @@
 //!
 //! The loader and the linker's `extern flow` collector both use this module, so
 //! a path import and a logical import cannot disagree about which file they
-//! name. Logical paths are anchored to the nearest `lib/` directory found by
+//! name. Logical paths are anchored to the nearest `stdlib/` directory found by
 //! walking ancestors of the *importing file*: no implicit cwd lookup, manifest,
 //! download or generated table. Callers may add explicit library roots, checked
 //! after those ancestors in a fixed order, so a compiler installation can ship
-//! its own `lib/` without making resolution depend on the process cwd.
+//! its own `stdlib/` without making resolution depend on the process cwd.
 //! `src/modules.rs` remains the only resolver of qualified names and
 //! visibility; this module only chooses source files and local module names.
 
@@ -60,10 +60,10 @@ impl ResolveError {
                     .join(", ");
                 Diagnostic::from_error(format!("unknown package '{name}'"), span)
                     .with_label(format!(
-                        "expected 'lib/{name}.loi' or 'lib/{name}/' near the importing file"
+                        "expected 'stdlib/{name}.loi' or 'stdlib/{name}/' near the importing file"
                     ))
                     .with_help(format!(
-                        "logical imports resolve from the nearest lib/ directory next to the importing file; searched: {searched}"
+                        "logical imports resolve from the nearest stdlib/ directory next to the importing file; searched: {searched}"
                     ))
             }
             Self::UnknownModule { path, span, file } => {
@@ -78,7 +78,7 @@ impl ResolveError {
 /// Map one import declaration to every source file it loads.
 ///
 /// A path import loads one file. A logical import loads either a package root
-/// (`import std` → `lib/std.loi`) or one narrow module file; a grouped import
+/// (`import std` → `stdlib/std.loi`) or one narrow module file; a grouped import
 /// loads one file per item. Aliases are explicit overrides of the last path
 /// segment.
 pub fn resolve_import(
@@ -90,7 +90,7 @@ pub fn resolve_import(
 
 /// [`resolve_import`] with extra library roots checked after the ancestors of
 /// `from`. Roots are directories that contain `<package>.loi` or `<package>/`,
-/// and are tried in the order given. Project-local `lib/` directories always
+/// and are tried in the order given. Project-local `stdlib/` directories always
 /// win, so adding a root can never shadow declarations already visible to the
 /// importing file. Nothing is searched implicitly.
 pub fn resolve_import_with(
@@ -167,12 +167,12 @@ fn resolve_path(from: &Path, requested: &str) -> PathBuf {
         path.to_path_buf()
     } else {
         // Keep the importing file's spelling for path imports so existing
-        // diagnostics still point at `lib/os/time.loi`, not an absolute path.
+        // diagnostics still point at `stdlib/os/time.loi`, not an absolute path.
         from.parent().unwrap_or_else(|| Path::new(".")).join(path)
     }
 }
 
-/// The nearest `lib/<package>` layout containing a source file.
+/// The nearest `stdlib/<package>` layout containing a source file.
 ///
 /// This is the filesystem counterpart of logical import resolution: native
 /// dependencies are discovered from the same package layout the loader uses,
@@ -185,16 +185,16 @@ pub struct PackageLayout {
     pub name: String,
 }
 
-/// Find the `lib/<package>` layout containing `path`, if any.
+/// Find the `stdlib/<package>` layout containing `path`, if any.
 pub fn package_layout(path: &Path) -> Option<PackageLayout> {
     let absolute = absolute_path(path);
     let mut dir = absolute.parent()?;
     loop {
-        let lib = dir.join("lib");
+        let lib = dir.join("stdlib");
         if let Ok(rest) = absolute.strip_prefix(&lib) {
             let mut components = rest.components();
             let package = components.next()?;
-            // A file directly inside `lib/` is a flat module, not a package.
+            // A file directly inside `stdlib/` is a flat module, not a package.
             if components.next().is_some()
                 && let Some(name) = package.as_os_str().to_str()
             {
@@ -215,7 +215,7 @@ pub fn package_layout(path: &Path) -> Option<PackageLayout> {
 /// C shim files that may provide an `extern flow` declared in `path`.
 ///
 /// The shim beside the declaring module wins; a package-root shim is the
-/// fallback. Candidates outside the nearest `lib/<package>` layout are not
+/// fallback. Candidates outside the nearest `stdlib/<package>` layout are not
 /// considered, so selecting a target can never depend on unrelated files.
 pub fn shim_candidates(path: &Path) -> Vec<PathBuf> {
     shim_candidates_with(path, &[])
@@ -300,7 +300,7 @@ pub fn module_file(from: &Path, name: &str, extra_roots: &[PathBuf]) -> Option<P
     let file = format!("{name}.loi");
     let mut dir = absolute_dir(from);
     loop {
-        let lib = dir.join("lib");
+        let lib = dir.join("stdlib");
         for candidate in [lib.join(&file), lib.join("std").join(&file)] {
             if candidate.is_file() {
                 return Some(candidate);
@@ -358,7 +358,7 @@ fn find_library_root(
     let mut searched = Vec::new();
     let mut dir = absolute_dir(from);
     loop {
-        let lib = dir.join("lib");
+        let lib = dir.join("stdlib");
         searched.push(lib.clone());
         if has_package(&lib, &package.name) {
             return Ok(lib);

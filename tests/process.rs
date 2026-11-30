@@ -26,7 +26,7 @@ fn has_c_compiler() -> bool {
 }
 
 fn c_source(name: &str) -> PathBuf {
-    repo_root().join("lib").join(name)
+    repo_root().join("stdlib").join(name)
 }
 
 fn check(program: &Path) -> Output {
@@ -48,7 +48,7 @@ fn build(program: &Path, output: &Path, shims: &[&str]) -> Output {
 
 fn run_program(dir: &Path, name: &str, source: &str, shims: &[&str]) -> Output {
     let program = dir.join("main.loi");
-    let checked_source = source.replace("{LIB}", &repo_root().join("lib").to_string_lossy());
+    let checked_source = source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy());
     fs::write(&program, checked_source).expect("program should be writable");
     let checked = check(&program);
     assert!(
@@ -163,7 +163,7 @@ open flow main
 }}
 "#
     )
-    .replace("{LIB}", &repo_root().join("lib").to_string_lossy());
+    .replace("{LIB}", &repo_root().join("stdlib").to_string_lossy());
     let program = dir.join("main.loi");
     fs::write(&program, source).expect("program should be writable");
     let checked = check(&program);
@@ -271,7 +271,7 @@ open flow main
     let program = dir.join("main.loi");
     fs::write(
         &program,
-        source.replace("{LIB}", &repo_root().join("lib").to_string_lossy()),
+        source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy()),
     )
     .expect("program should be writable");
     let checked = check(&program);
@@ -309,7 +309,7 @@ fn process_release_is_generated_by_guard() {
         &program,
         format!(
             "import \"{}/process.loi\"\n\nopen flow main\n    => i32\n{{\n    guard child <- process_spawn(\"true\") {{\n        print_int(process_exit_code(child))\n    }}\n    => 0\n}}\n",
-            repo_root().join("lib").to_string_lossy()
+            repo_root().join("stdlib").to_string_lossy()
         ),
     )
     .expect("program should be writable");

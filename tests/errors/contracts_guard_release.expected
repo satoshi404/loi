@@ -1,0 +1,2 @@
+tests/errors/contracts_guard_release.loi:15:9: cannot call 'contract_log_release' on guarded resource 'log'; it is released automatically by 'guard'
+tests/errors/contracts_guard_release.loi:15:34: cannot assign to immutable variable 'log'

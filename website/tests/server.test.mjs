@@ -115,7 +115,7 @@ test("run compiles and executes an ordinary program", async () => {
 
 test("run resolves every library module in the submitted program", async () => {
   const modules = ["std", "json", "jsonrpc", "lsp", "process", "os", "vec", "math", "ctype"];
-  const imports = modules.map((name) => `import "../lib/${name}.loi"`).join("\n");
+  const imports = modules.map((name) => `import "../stdlib/${name}.loi"`).join("\n");
   const result = await post("/api/check", {
     source: `${imports}\n\nopen flow main\n    => i32\n{\n    => 0\n}\n`,
   });
@@ -139,7 +139,7 @@ test("raylib programs are routed to the WebAssembly preview", async () => {
 test("browser-submitted programs cannot link the process shim", async () => {
   const result = await post("/api/run", {
     source:
-      'import "../lib/process.loi"\n\n' +
+      'import "../stdlib/process.loi"\n\n' +
       "open flow main\n    => i32\n{\n" +
       '    guard child <- process_spawn("printf should-not-run") {\n' +
       "    }\n    => 0\n}\n",

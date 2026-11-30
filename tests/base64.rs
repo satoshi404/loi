@@ -30,7 +30,7 @@ fn write_program(dir: &Path, imports: &[&str], body: &str) -> PathBuf {
     for name in imports {
         source.push_str(&format!(
             "import \"{}\"\n",
-            repo_root().join("lib").join(name).display()
+            repo_root().join("stdlib").join(name).display()
         ));
     }
     source.push_str(body);
@@ -52,13 +52,11 @@ fn check(path: &Path) {
     );
 }
 
-fn run_program(name: &str, imports: &[&str], body: &str) -> String {
-    let dir = test_dir(name);
-    let program = write_program(&dir, imports, body);
+fn build_program(dir: &Path, imports: &[&str], body: &str) -> Option<PathBuf> {
+    let program = write_program(dir, imports, body);
     check(&program);
     if !has_c_compiler() {
-        let _ = fs::remove_dir_all(&dir);
-        return String::new();
+        return None;
     }
     let executable = dir.join("program");
     let built = Command::new(loi())
@@ -67,7 +65,7 @@ fn run_program(name: &str, imports: &[&str], body: &str) -> String {
         .arg("-o")
         .arg(&executable)
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("stdio_shim.c"))
+        .arg(repo_root().join("stdlib").join("stdio_shim.c"))
         .output()
         .expect("loi build should run");
     assert!(
@@ -75,6 +73,15 @@ fn run_program(name: &str, imports: &[&str], body: &str) -> String {
         "build failed: {}",
         String::from_utf8_lossy(&built.stderr)
     );
+    Some(executable)
+}
+
+fn run_program(name: &str, imports: &[&str], body: &str) -> String {
+    let dir = test_dir(name);
+    let Some(executable) = build_program(&dir, imports, body) else {
+        let _ = fs::remove_dir_all(&dir);
+        return String::new();
+    };
     let run = Command::new(&executable)
         .output()
         .expect("built program should run");
@@ -115,18 +122,11 @@ open flow main
     => 0
 }
 "#;
-    let out = run_program(
-        "round-trip",
-        &["encoding/base64.loi", "std/str.loi"],
-        body,
-    );
+    let out = run_program("round-trip", &["encoding/base64.loi", "std/str.loi"], body);
     if out.is_empty() {
         return;
     }
-    assert_eq!(
-        out,
-        "\nZg==\nZm8=\nZm9v\nZm9vYg==\nZm9vYmE=\nZm9vYmFy\n"
-    );
+    assert_eq!(out, "\nZg==\nZm8=\nZm9v\nZm9vYg==\nZm9vYmE=\nZm9vYmFy\n");
 }
 
 #[test]
@@ -156,4 +156,35 @@ open flow main
         return;
     }
     assert_eq!(out, "TG9p\n");
+}
+
+#[test]
+fn base64_decode_rejects_invalid_input() {
+    let dir = test_dir("invalid");
+    let body = r#"
+open flow main
+    => i32
+{
+    protect {
+        decoded <- base64_decode("Zg")
+        if decoded.len != 0 {
+            => 1
+        }
+    }
+    => 0
+}
+"#;
+    let Some(executable) = build_program(&dir, &["encoding/base64.loi"], body) else {
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    };
+    let run = Command::new(&executable)
+        .output()
+        .expect("built program should run");
+    let _ = fs::remove_dir_all(&dir);
+    assert_eq!(run.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8_lossy(&run.stderr),
+        "base64_decode: input length is not a multiple of four\n"
+    );
 }

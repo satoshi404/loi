@@ -7,7 +7,7 @@ fn loi() -> &'static str {
 }
 
 fn repo_lib() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib")
 }
 
 fn test_dir(name: &str) -> PathBuf {
@@ -150,17 +150,17 @@ fn generated_scaffold_still_uses_legacy_build_plan() {
 #[test]
 fn documentation_describes_the_optional_graph_and_legacy_compatibility() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let readme = fs::read_to_string(root.join("lib/README.md")).expect("lib README");
+    let readme = fs::read_to_string(root.join("stdlib/README.md")).expect("lib README");
     let syntax = fs::read_to_string(root.join("SINTAXE.md")).expect("SINTAXE");
     let decisions = fs::read_to_string(root.join("development/DECISIONS.md")).expect("DECISIONS");
     let progress = fs::read_to_string(root.join("development/PROGRESS.md")).expect("PROGRESS");
     assert!(
         readme.contains("build::model") && readme.contains("build::exec"),
-        "lib/README.md does not describe the optional graph API"
+        "stdlib/README.md does not describe the optional graph API"
     );
     assert!(
         readme.contains("loi make") && readme.contains("legacy"),
-        "lib/README.md does not state that loi make remains legacy"
+        "stdlib/README.md does not state that loi make remains legacy"
     );
     assert!(
         syntax.contains("build::model") && syntax.contains("BuildGraph"),
@@ -179,7 +179,7 @@ fn documentation_describes_the_optional_graph_and_legacy_compatibility() {
 #[test]
 fn configuration_precedence_is_documented() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let readme = fs::read_to_string(root.join("lib/README.md")).expect("lib README");
+    let readme = fs::read_to_string(root.join("stdlib/README.md")).expect("lib README");
     let syntax = fs::read_to_string(root.join("SINTAXE.md")).expect("SINTAXE");
     for text in [&readme, &syntax] {
         assert!(

@@ -14,8 +14,8 @@
  *
  * Programs are compiled and executed in a fresh temporary directory. The
  * library modules (with their C shims) and the vendored raylib bindings are
- * copied next to the source so `import "lib/math.loi"`,
- * `import "../lib/std.loi"` and `import "../vendor/raylib/raylib.loi"` resolve
+ * copied next to the source so `import "stdlib/math.loi"`,
+ * `import "../stdlib/std.loi"` and `import "../vendor/raylib/raylib.loi"` resolve
  * without touching the repository.
  *
  * This is a local development tool. Executed programs run with the permissions
@@ -43,8 +43,8 @@ import {
 
 const websiteDir = path.dirname(fileURLToPath(import.meta.url));
 const projectDir = path.dirname(websiteDir);
-const libPath = path.join(projectDir, "lib", "std.loi");
-const libDir = path.join(projectDir, "lib");
+const libPath = path.join(projectDir, "stdlib", "std.loi");
+const libDir = path.join(projectDir, "stdlib");
 // Discover the library surface at startup so any example works without a
 // hard-coded allow-list. The trusted shims are used only by the server-side LSP
 // session: browser-submitted programs still cannot spawn processes or write
@@ -147,7 +147,7 @@ function parseFrames(buffer) {
 async function prepareLspSession() {
   const dir = await mkdtemp(path.join(os.tmpdir(), "loi-playground-lsp-"));
   try {
-    const libTarget = path.join(dir, "lib");
+    const libTarget = path.join(dir, "stdlib");
     const examplesTarget = path.join(dir, "examples");
     await mkdir(libTarget, { recursive: true });
     await mkdir(examplesTarget, { recursive: true });
@@ -178,7 +178,7 @@ async function prepareLspSession() {
         "examples/lsp_server.loi",
         "-o",
         binary,
-        ...libraryShims.flatMap((name) => ["--c-source", `lib/${name}`]),
+        ...libraryShims.flatMap((name) => ["--c-source", `stdlib/${name}`]),
       ],
       { cwd: dir, timeoutMs: BUILD_TIMEOUT_MS }
     );
@@ -381,7 +381,7 @@ async function buildWebDemo(source, demo, token, runDir, extraSources, fallbackR
   const info = webDemos.get(demo);
   const workspace = await mkdtemp(path.join(os.tmpdir(), "loi-playground-web-"));
   try {
-    const libTarget = path.join(workspace, "lib");
+    const libTarget = path.join(workspace, "stdlib");
     const examplesTarget = path.join(workspace, "examples");
     await mkdir(libTarget, { recursive: true });
     await mkdir(examplesTarget, { recursive: true });
@@ -587,8 +587,8 @@ function runProcess(command, args, options = {}) {
 async function prepareWorkspace(source) {
   const root = await mkdtemp(path.join(os.tmpdir(), "loi-playground-"));
   const examplesDir = path.join(root, "examples");
-  const workspaceLibDir = path.join(root, "lib");
-  const nestedLibDir = path.join(examplesDir, "lib");
+  const workspaceLibDir = path.join(root, "stdlib");
+  const nestedLibDir = path.join(examplesDir, "stdlib");
   const raylibDir = path.join(root, "vendor", "raylib");
 
   await mkdir(examplesDir, { recursive: true });
@@ -716,7 +716,7 @@ async function runSource(source) {
         outputPath,
         "--error-format=short",
         "--color=never",
-        ...playgroundShims.flatMap((name) => ["--c-source", `lib/${name}`]),
+        ...playgroundShims.flatMap((name) => ["--c-source", `stdlib/${name}`]),
       ],
       { cwd: root, timeoutMs: BUILD_TIMEOUT_MS }
     );
@@ -987,7 +987,7 @@ async function handleApi(req, res, url) {
     sendJson(res, 200, {
       ok: health.ok && lib,
       compiler: health.compiler || null,
-      error: health.error || (lib ? undefined : "lib/std.loi is missing"),
+      error: health.error || (lib ? undefined : "stdlib/std.loi is missing"),
     });
     return;
   }

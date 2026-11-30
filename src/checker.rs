@@ -571,7 +571,7 @@ impl Checker {
     fn collect_names(&mut self, program: &Program) {
         // Intrinsics: a closed, reserved set of compiler-known functions with
         // direct backend mappings (`LOI_SPEC.md` 5.9). Everything else belongs
-        // to the explicitly imported standard library in `lib/std.loi`.
+        // to the explicitly imported standard library in `stdlib/std.loi`.
         //
         // print(in msg: []u8) -> void       -> fwrite(msg.data, 1, msg.len, stdout)
         // sqrt(in x: f64) -> f64            -> sqrt(x)
@@ -634,6 +634,12 @@ impl Checker {
                 ("right", Direction::In, Ty::F64),
             ],
             Ty::F64,
+        );
+        self.register_intrinsic("clock_time", Vec::new(), Ty::I64);
+        self.register_intrinsic(
+            "sleep_ms",
+            vec![("millis", Direction::In, Ty::I32)],
+            Ty::Void,
         );
 
         for item in &program.items {
@@ -2904,9 +2910,9 @@ impl Checker {
             ExprKind::Cast { expr: inner, ty } => {
                 let target = self.resolve_type(ty);
                 let source = self.check_expr(inner);
-                if !source.is_error()
-                    && !target.is_error()
-                    && !(source.is_numeric() && target.is_numeric())
+                if !(source.is_error()
+                    || target.is_error()
+                    || source.is_numeric() && target.is_numeric())
                 {
                     self.error(ty.span(), format!("cannot cast {source} to {target}"));
                 }
@@ -5559,6 +5565,8 @@ pub fn intrinsic_names() -> &'static [&'static str] {
         "printf",
         "format",
         "fmt::",
+        "clock_time",
+        "sleep_ms",
     ]
 }
 

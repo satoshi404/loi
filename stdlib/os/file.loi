@@ -1,0 +1,164 @@
+//! Linear file handles backed by `stdlib/os_shim.c`.
+//!
+//! Import through the package root or directly:
+//!
+//! ```loi
+//! import "stdlib/os.loi"        // os::file_open_read
+//! import "stdlib/os/file.loi"   // fine-grained import
+//! ```
+//!
+//! ```sh
+//! loi build main.loi -o main --c-source stdlib/os_shim.c
+//! ```
+//!
+//! The handle is an integer descriptor; the shim owns the POSIX file details.
+
+// ---------------------------------------------------------------------------
+// Linear file handles
+// ---------------------------------------------------------------------------
+//! A `File` is a linear non-memory resource: put it in a `guard` block and the
+//! matching `file_release` flow closes the descriptor on every exit path. The
+//! handle is an integer descriptor; the shim owns the POSIX file details.
+extern flow loi_io_open
+    <- path: cstr
+    <- write: i32
+    => i32
+
+/// True when `path` resolves to an existing filesystem entry. Unlike
+/// `file_open_read`, a missing path is an ordinary `false`, not an error.
+extern flow loi_os_path_exists
+    <- path: [u8]
+    => bool
+
+extern flow loi_io_close as close
+    <- fd: i32
+    => i32
+
+extern flow loi_io_read
+    <- fd: i32
+    <-> data: [u8]
+    => i64
+
+extern flow loi_io_write
+    <- fd: i32
+    <- data: [u8]
+    => i64
+
+/// An owned file descriptor. `fd` is -1 after a failed open or a release.
+open shape File {
+    fd: i32
+}
+
+/// Close the descriptor. `guard` calls this automatically; do not call it
+/// directly on a guarded handle.
+open flow file_release
+    <-> file: File
+{
+    if file.fd >= 0 {
+        _ <- loi_io_close(file.fd)
+        file.fd = -1
+    }
+}
+
+/// True when `path` resolves to an existing filesystem entry. The path is a
+/// runtime byte slice, so it can be assembled from config and environment
+/// values; unlike `file_open_read`, absence is not an error.
+open flow os_path_exists
+    <- path: [u8]
+    => bool
+{
+    => loi_os_path_exists(path)
+}
+
+/// Open a file for reading. Returns a handle with `fd` -1 on failure.
+open flow file_open_read
+    <- path: cstr
+    => File
+{
+    => File { fd: loi_io_open(path, 0) }
+}
+
+/// Open (or create and truncate) a file for writing.
+open flow file_open_write
+    <- path: cstr
+    => File
+{
+    => File { fd: loi_io_open(path, 1) }
+}
+
+/// Read into the caller's buffer. Returns the byte count, or -1 on error or
+/// after a failed open. The buffer must be owned by an active `protect` region.
+open flow file_read
+    <- file: File
+    <-> data: [u8]
+    => i64
+{
+    if file.fd < 0 {
+        => -1
+    }
+    => loi_io_read(file.fd, <-> data)
+}
+
+/// Write every byte of `data`; returns the byte count, or -1 on error.
+open flow file_write
+    <- file: File
+    <- data: [u8]
+    => i64
+{
+    if file.fd < 0 {
+        => -1
+    }
+    => loi_io_write(file.fd, data)
+}
+
+// Short aliases: the module name already supplies the namespace, so the
+// repeated prefix is redundant here. The original names remain public for
+// broad imports and existing programs.
+/// Short alias of `file_release`.
+open flow release
+<-> file: File
+{
+    file_release(<-> file)
+}
+
+/// Short alias of `os_path_exists`.
+open flow path_exists
+    <- path: [u8]
+    => bool
+{
+    => os_path_exists(path)
+}
+
+/// Short alias of `file_open_read`.
+open flow open_read
+<- path: cstr
+=> File
+{
+    => file_open_read(path)
+}
+
+/// Short alias of `file_open_write`.
+open flow open_write
+<- path: cstr
+=> File
+{
+    => file_open_write(path)
+}
+
+/// Short alias of `file_read`.
+open flow read
+<- file: File
+<-> data: [u8]
+=> i64
+{
+    => file_read(file, <-> data)
+}
+
+/// Short alias of `file_write`.
+open flow write
+<- file: File
+<- data: [u8]
+=> i64
+{
+    => file_write(file, data)
+}

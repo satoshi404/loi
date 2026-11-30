@@ -2,9 +2,9 @@
 // This is Block L2 of an LSP server written in Loi; pairing it with
 // examples/stdio_frames.loi is the next step (JSON-RPC over stdio).
 // Build with: loi build examples/json_rpc.loi -o json_rpc
-import "../lib/json.loi"
+import "../stdlib/json.loi"
 
-import "../lib/std.loi"
+import "../stdlib/std.loi"
 
 /// Validate a JSON-RPC 2.0 request and describe it on stdout. Returns false
 /// when the document is malformed or the request is not `initialize`.

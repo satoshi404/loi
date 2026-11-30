@@ -10,7 +10,89 @@ use std::collections::{HashMap, HashSet};
 use loi::modules::{ModuleExport, ModuleView, ResolutionContext};
 use loi::{ColorChoice, ErrorFormat};
 
-const USAGE: &str = "usage:\n  loi <lex|parse|fmt> <file.loi>\n  loi check <file.loi> [--lib-dir DIR]...\n  loi complete <file.loi> --line N --column N\n  loi lsp-info <file.loi> --kind hover|definition|signature --line N --column N\n                          [--uri file:///path/to/file.loi]\n  loi semantic-info <file.loi> --kind completion|hover|definition|signature --line N --column N\n                               [--buffer FILE] [--uri file:///path/to/file.loi] [--lib-dir DIR]...\n  loi gen <file.loi> [-o output.c] [--emit-h header.h] [--source-map map.json]\n                    [--emit-llvm-ir file.ll] [--lib-dir DIR]...\n  loi build <file.loi> [-o output] [--emit exe|obj|lib]\n                    [--debug|--release] [--rebuild] [--emit-c file.c] [--emit-h header.h]\n                    [--arena-size BYTES] [--source-map map.json] [--cc-flag FLAG]...\n                    [--c-source FILE]... [--auto-c-source] [--backend c|llvm]\n                    [--lib-dir DIR]... [--obj-dir DIR]\n  loi clean <file.loi> [-o output]\n  loi init NAME\n  loi make\n\n'gen', 'build' and 'clean' accept -o/--output.\n'init' creates a project with src/, build.loi, .gitignore and output/. 'make'\ncompiles and runs build.loi from the current project; it takes no file.\n'--emit', '--debug', '--release', '--rebuild', '--emit-c', '--emit-h', '--arena-size', '--source-map', '--cc-flag', '--c-source' and '--auto-c-source'\nare only supported by 'build'. '--c-source' compiles an extra C file (a vendored\nFFI shim) and links it into an executable or library; it is rejected with '--emit obj'.\n'--auto-c-source' links shim files discovered from imported packages; it is also\nrejected with '--emit obj' and by the LLVM backend.\n'--obj-dir DIR' writes intermediate objects and headers to DIR instead of beside\nthe sources; it is supported by 'build' and forces the multi-object pipeline.\n'--lib-dir DIR' adds a library root for logical imports, checked after any\nnearer project lib/ and in the order given; repeatable. It is supported by\n'check', 'gen' and 'build' and never uses the process cwd.\n'--emit-h', '--source-map' and '--emit-llvm-ir' are also supported by 'gen'.\n'--line' and '--column' are supported by 'complete' and 'lsp-info'; positions are\n1-based. 'complete' prints candidates, while 'lsp-info' prints a ready-to-use\nLSP hover, definition or signature-help result.\n'--backend' selects the LLVM opt-in backend (C11 is the default); it supports\nonly single-file executables and rejects C-only build options.\nWith '--emit obj' the default output is '<input stem>.o'; with '--emit lib'\nit is 'lib<input stem>.a'; otherwise it is './a.out'.\n'build' invokes 'cc' and 'ar'; set 'CC'/'AR' to override them. Those values\nmay contain arguments, split like a POSIX shell command line ('...' quotes,\n\"...\" quotes and backslash escapes).\nWithout -o, 'clean' removes ./a.out, <input stem>.o and lib<input stem>.a\nwhen their .loi-stamp files exist; with -o it removes exactly that output\nand its stamp. Both forms also remove generated C retained for that output\nthrough 'build --emit-c'. It does not read or check the source.\n\noptions:\n  -h, --help     show this help\n  -V, --version  show the compiler version\n  -g, --debug    compile with debug info (-g)\n      --release  compile with optimizations (-O2)\n      --rebuild  force recompilation, ignoring the incremental stamp\n      --arena-size BYTES  set the protect arena size (default 67108864 = 64 MiB)\n      --source-map FILE  write source map JSON Lines to FILE\n      --error-format FMT  diagnostic format: human, short or json (default human)\n      --color WHEN   colorize diagnostics: auto, always or never (default auto)\n      --line N      1-based line for 'complete' (LSP line + 1)\n      --column N    1-based column for 'complete' (LSP character + 1)";
+const USAGE: &str = r#"loi — compiler for the Loi language
+
+usage:
+  loi <command> [options] [file.loi ...]
+
+COMMANDS
+  Inspect
+    lex FILE                              print tokens
+    parse FILE                            print the parsed AST
+    fmt FILE                              print canonical Loi source
+    check FILE                            check types, ownership and regions
+    complete FILE --line N --column N     print completion candidates
+    lsp-info FILE --kind K --line N --column N
+                                          print a ready-to-use LSP result
+    semantic-info FILE --kind K --line N --column N
+                                          editor-facing info for unsaved buffers
+
+  Generate and build
+    gen FILE [-o OUT.c]                   emit C; use --emit-* for IR
+    build FILE... [-o OUT]                compile and link (C11 by default)
+    clean FILE [-o OUT]                   remove a previous build
+
+  Projects
+    loi init NAME                         create src/, build.loi and output/
+    loi make                              compile and run build.loi from the cwd
+
+QUICK START
+  loi check main.loi
+  loi build main.loi -o main
+  loi build main.loi --backend llvm -o main-llvm
+  loi init demo && cd demo && loi make
+
+COMMON OPTIONS
+  -h, --help                              show this help
+  -V, --version                           show the compiler version
+      --stdlib-dir DIR                    add a logical-import root; repeatable
+                                          (legacy alias: --lib-dir)
+      --error-format human|short|json     diagnostic format (default: human)
+      --color auto|always|never           colorize diagnostics (default: auto)
+
+EDITOR INFO
+  --line N, --column N                    1-based position (LSP line + 1,
+                                          LSP character + 1)
+  --kind K                                completion|hover|definition|signature|...
+                                          for lsp-info and semantic-info
+  --uri URI                               document URI for editor results
+  --buffer FILE                           unsaved text for semantic-info
+  --new-name NAME                         replacement text for rename
+
+GENERATE AND BUILD
+  -o, --output PATH                       output for gen, build and clean
+  --emit exe|obj|lib                      artifact kind for build (default: exe)
+  --emit-c FILE, --emit-h FILE            keep generated C / header (build)
+  --source-map FILE                       JSON Lines source map (gen, build)
+  --emit-ir FILE                          emit the draft IR (gen)
+  --emit-llvm-ir FILE                     emit LLVM IR (gen)
+  --backend c|llvm                        backend for build (default: c)
+  -g, --debug                             compile with debug info
+      --release                           compile with -O2
+      --rebuild                           ignore the incremental stamp
+      --arena-size BYTES                  first protect arena chunk
+                                          (default 67108864 = 64 MiB)
+      --cc-flag FLAG                      pass a flag to cc/ar; repeatable
+      --obj-dir DIR                       put objects and headers in DIR;
+                                          forces the multi-object pipeline
+
+  FFI (build only):
+      --c-source FILE                     link an explicit vendored C shim;
+                                          repeatable, also valid with LLVM
+      --auto-c-source                     discover shims from imported packages;
+                                          rejected by --emit obj and by LLVM
+
+NOTES
+  Without -o, --emit obj writes <stem>.o, --emit lib writes lib<stem>.a,
+  and the default executable is ./a.out. gen, build and clean accept -o/--output.
+  build invokes cc and ar; override them with CC/AR. Those values may contain
+  arguments, split like a POSIX shell command line ('...', "..." and \ escapes).
+  clean removes the named output, its stamp and retained generated C, without
+  reading or checking the source. It does not need --stdlib-dir.
+  The LLVM backend supports single-file executables only: explicit --c-source
+  is accepted, but the other C-only build options are rejected with exit 2.
+  'init' creates a project; 'make' takes no file and uses the local build.loi.
+"#;
 
 fn main() {
     let options = Options::parse();
@@ -527,7 +609,7 @@ impl Options {
                     }
                     auto_c_source = true;
                 }
-                "--lib-dir" => {
+                "--lib-dir" | "--stdlib-dir" => {
                     index += 1;
                     let Some(value) = args.get(index) else {
                         eprintln!("loi: '--lib-dir' requires a path");
@@ -924,7 +1006,7 @@ fn init_project(path: &Path) {
     );
     let build_script = format!(
         r#"// Generated by `loi init`.
-// `loi make` compiles and runs this file. Add `lib/build.loi` locally to override.
+// `loi make` compiles and runs this file. Add `stdlib/build.loi` locally to override.
 import build as loi_build
 
 open flow main
@@ -958,27 +1040,32 @@ open flow main
     println!("loi: created project '{name}'");
 }
 
-/// Locate the toolchain library root. An explicit `LOI_TOOLCHAIN_LIB` wins;
-/// otherwise look beside the running compiler and finally at the compile-time
-/// manifest directory, which keeps `cargo test` and local builds working.
+/// Locate the toolchain standard-library root. `LOI_TOOLCHAIN_STDLIB` wins;
+/// `LOI_TOOLCHAIN_LIB` is kept as a compatibility alias. Otherwise look beside
+/// the running compiler and finally at the compile-time manifest directory,
+/// which keeps `cargo test` and local builds working.
 fn toolchain_lib_dir() -> Option<PathBuf> {
-    if let Some(value) = env::var_os("LOI_TOOLCHAIN_LIB") {
-        let path = PathBuf::from(value);
-        return path.is_dir().then_some(path);
+    for key in ["LOI_TOOLCHAIN_STDLIB", "LOI_TOOLCHAIN_LIB"] {
+        if let Some(value) = env::var_os(key) {
+            let path = PathBuf::from(value);
+            if path.is_dir() {
+                return Some(path);
+            }
+        }
     }
     let exe = env::current_exe().ok()?;
     for ancestor in exe.ancestors() {
-        let candidate = ancestor.join("lib");
+        let candidate = ancestor.join("stdlib");
         if candidate.join("build.loi").is_file() {
             return Some(candidate);
         }
     }
-    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     manifest.join("build.loi").is_file().then_some(manifest)
 }
 
 /// Compile `build.loi` with this compiler, then execute it with the variables
-/// the Loi runner needs. Build semantics live in `lib/build.loi`; this driver
+/// the Loi runner needs. Build semantics live in `stdlib/build.loi`; this driver
 /// only locates files, forwards environment variables and relays exit codes.
 fn make_project() {
     let script = Path::new("build.loi");
@@ -989,7 +1076,7 @@ fn make_project() {
 
     let Some(lib_dir) = toolchain_lib_dir() else {
         eprintln!(
-            "loi: could not locate lib/build.loi; set LOI_TOOLCHAIN_LIB to the toolchain library directory"
+            "loi: could not locate stdlib/build.loi; set LOI_TOOLCHAIN_STDLIB to the standard-library directory"
         );
         process::exit(2);
     };
@@ -1045,6 +1132,8 @@ fn make_project() {
 
     let run_status = Command::new(&runner)
         .env("LOI_SELF", &self_path)
+        .env("LOI_TOOLCHAIN_STDLIB", &lib_dir)
+        // Compatibility alias for older `build.loi` scripts.
         .env("LOI_TOOLCHAIN_LIB", &lib_dir)
         .status();
     let code = match run_status {
@@ -1495,17 +1584,19 @@ fn completion_json(items: &[SemanticCompletion]) -> String {
 fn semantic_lib_dirs(lib_dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut roots = lib_dirs.to_vec();
     let mut candidates = Vec::new();
-    if let Ok(dir) = env::var("LOI_LIB_DIR")
-        && !dir.is_empty()
-    {
-        candidates.push(PathBuf::from(dir));
+    for key in ["LOI_STDLIB_DIR", "LOI_LIB_DIR"] {
+        if let Ok(dir) = env::var(key)
+            && !dir.is_empty()
+        {
+            candidates.push(PathBuf::from(dir));
+        }
     }
     if let Ok(exe) = env::current_exe()
         && let Some(parent) = exe.parent()
     {
-        candidates.push(parent.join("../../lib"));
-        candidates.push(parent.join("../lib"));
-        candidates.push(parent.join("lib"));
+        candidates.push(parent.join("../../stdlib"));
+        candidates.push(parent.join("../stdlib"));
+        candidates.push(parent.join("stdlib"));
     }
     for candidate in candidates {
         if candidate.is_dir() && !roots.contains(&candidate) {
@@ -2035,9 +2126,6 @@ fn build_llvm_source(
     if options.source_map.is_some() {
         reject("does not support '--source-map'");
     }
-    if !options.c_sources.is_empty() {
-        reject("does not support '--c-source'");
-    }
     if options.auto_c_source {
         reject("does not support '--auto-c-source'");
     }
@@ -2050,7 +2138,8 @@ fn build_llvm_source(
         &loi::check_with_warnings_from(&program, &primary),
         diagnostics,
     );
-    let ir = match loi::generate_llvm_ir(&program) {
+    let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
+    let ir = match loi::generate_llvm_ir_with(&program, &provided_symbols) {
         Ok(ir) => ir,
         Err(error) => {
             eprintln!("loi: {}: {error}", input_path.display());
@@ -2073,6 +2162,7 @@ fn build_llvm_source(
     let compiler = Tool::from_env("CC", "clang");
     let mut command = compiler.command();
     command.arg("-Wno-override-module");
+    command.arg("-std=c11");
     if let Some(profile) = options.profile {
         command.arg(profile.cc_flag());
     }
@@ -2080,6 +2170,9 @@ fn build_llvm_source(
     // Reset the input language so user-supplied object or source files in
     // --cc-flag are not parsed as LLVM IR.
     command.arg("-x").arg("none");
+    for source in &options.c_sources {
+        command.arg(source);
+    }
     command.arg("-o").arg(&output_path);
     for flag in &options.cc_flags {
         command.arg(flag);
@@ -2365,6 +2458,11 @@ fn build_source(
     let merged = loi::Program {
         items: merged_items,
     };
+    // Monomorphization creates declarations such as `ident__i32` after the
+    // per-module name lists above are built. Map each instance back to its
+    // template so the translation unit owning the template also defines the
+    // instance; otherwise multi-object links see undefined symbols.
+    let (_, _, instance_bases) = loi::monomorphize_with_instances(&merged);
     let primary_source = units
         .iter()
         .find(|(input, _, _)| input == primary_path)
@@ -2396,7 +2494,13 @@ fn build_source(
 
     let mut object_files = Vec::new();
     for (input_path, defined, _source) in &units {
-        let c_source = match loi::generate_c_subset(&merged, source_map, defined) {
+        let mut unit_defined = defined.clone();
+        for (instance, base) in &instance_bases {
+            if defined.contains(base) {
+                unit_defined.insert(instance.clone());
+            }
+        }
+        let c_source = match loi::generate_c_subset(&merged, source_map, &unit_defined) {
             Ok(c_source) => c_source,
             Err(error) => {
                 eprintln!("loi: {}: {error}", input_path.display());

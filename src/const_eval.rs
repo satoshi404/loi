@@ -137,11 +137,9 @@ fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> 
                 Ty::Choice(choice_name) => Type::named(choice_name.clone()),
                 _ => Type::named("i32"),
             };
-            return elements.map(|els| {
-                ExprKind::SliceLiteral {
-                    element_type: Some(element_type),
-                    elements: els,
-                }
+            return elements.map(|els| ExprKind::SliceLiteral {
+                element_type: Some(element_type),
+                elements: els,
             });
         }
         ConstValue::Shape { name, fields } => {
@@ -155,15 +153,16 @@ fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> 
                     })
                 })
                 .collect();
-            return fields.map(|fields| {
-                ExprKind::InterfaceLiteral {
-                    name,
-                    type_args: vec![],
-                    fields,
-                }
+            return fields.map(|fields| ExprKind::InterfaceLiteral {
+                name,
+                type_args: vec![],
+                fields,
             });
         }
-        ConstValue::Mark { name: _, variant: _ } => {
+        ConstValue::Mark {
+            name: _,
+            variant: _,
+        } => {
             // Marks as unquote values are not yet supported; direct use of splice
             // with a flow returning Code is the recommended pattern.
             return Err(ConstError::new(
@@ -171,7 +170,11 @@ fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> 
                 "marks cannot be unquoted directly; use `splice` with a `comptime flow => Code`",
             ));
         }
-        ConstValue::Choice { name: _, variant: _, payload: _ } => {
+        ConstValue::Choice {
+            name: _,
+            variant: _,
+            payload: _,
+        } => {
             // Choices as unquote values are not yet supported; direct use of splice
             // with a flow returning Code is the recommended pattern.
             return Err(ConstError::new(
@@ -857,10 +860,9 @@ impl<'a> ConstEvaluator<'a> {
                 }
             }
             "read_file" | "read_stdin" | "read_line" | "write_file" | "print_int"
-            | "print_float" | "printf" | "format" | "fmt::" => Err(ConstError::new(
-                span,
-                "I/O is not allowed in a comptime expression",
-            )),
+            | "print_float" | "printf" | "format" | "fmt::" | "clock_time" | "sleep_ms" => Err(
+                ConstError::new(span, "I/O is not allowed in a comptime expression"),
+            ),
             "sqrt" | "floor" | "ceil" | "fabs" | "pow" | "fmod" => {
                 let mut values = Vec::new();
                 for arg in args {

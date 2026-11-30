@@ -5,7 +5,7 @@
 //! loi build examples/package_std.loi -o package_std && ./package_std
 //! ```
 
-import "../lib/std.loi"
+import "../stdlib/std.loi"
 
 open flow main
     => i32

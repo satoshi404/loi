@@ -58,13 +58,13 @@ fn build_with_shim(dir: &Path, program: &Path) -> PathBuf {
         .arg("-o")
         .arg(&executable)
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("stdio_shim.c"))
+        .arg(repo_root().join("stdlib").join("stdio_shim.c"))
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("process_shim.c"))
+        .arg(repo_root().join("stdlib").join("process_shim.c"))
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("os_shim.c"))
+        .arg(repo_root().join("stdlib").join("os_shim.c"))
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("lsp_shim.c"))
+        .arg(repo_root().join("stdlib").join("lsp_shim.c"))
         .output()
         .expect("loi build should run");
     assert!(
@@ -207,7 +207,7 @@ fn jsonrpc_read_frame_rejects_a_header_without_content_length() {
         &dir,
         format!(
             "import \"{}/jsonrpc.loi\"\n\nopen flow main\n    => i32\n{{\n    protect {{\n        mut body: [u8]\n        ok <- jsonrpc_read_frame(-> body)\n        if ok {{\n            print(\"unexpected frame\\n\")\n            => 1\n        }}\n        print(\"no-frame\\n\")\n    }}\n    => 0\n}}\n",
-            repo_root().join("lib").to_string_lossy()
+            repo_root().join("stdlib").to_string_lossy()
         ),
     );
     let executable = build_with_shim(&dir, &program);
@@ -224,7 +224,7 @@ fn jsonrpc_parse_request_outside_protect_is_rejected() {
         &dir,
         format!(
             "import \"{}/jsonrpc.loi\"\n\nopen flow main\n    => i32\n{{\n    body: [u8] <- \"{{}}\"\n    mut request: JsonRpcRequest\n    ok <- jsonrpc_parse_request(body, -> request)\n    print_int(ok as i32)\n    => 0\n}}\n",
-            repo_root().join("lib").to_string_lossy()
+            repo_root().join("stdlib").to_string_lossy()
         ),
     );
     let checked = check(&program);

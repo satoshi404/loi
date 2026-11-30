@@ -22,11 +22,12 @@ fn write(dir: &Path, name: &str, source: &str) -> PathBuf {
     path
 }
 
-/// Minimal package layout: `lib/<pkg>.loi` plus `lib/<pkg>/<module>.loi`.
+/// Minimal package layout: `stdlib/<pkg>.loi` plus `stdlib/<pkg>/<module>.loi`.
 fn package(name: &str, pkg: &str) -> PathBuf {
     let dir = test_dir(name);
-    fs::create_dir_all(dir.join("lib").join(pkg)).expect("package directory should be creatable");
-    write(&dir, &format!("lib/{pkg}.loi"), "// package root\n");
+    fs::create_dir_all(dir.join("stdlib").join(pkg))
+        .expect("package directory should be creatable");
+    write(&dir, &format!("stdlib/{pkg}.loi"), "// package root\n");
     dir
 }
 
@@ -63,7 +64,7 @@ fn assert_diagnostic(dir: &Path, file: &str, message: &str) -> String {
 #[test]
 fn logical_import_resolves_the_narrow_module_file() {
     let dir = package("logical-basic", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
     write(
         &dir,
         "main.loi",
@@ -76,7 +77,7 @@ fn logical_import_resolves_the_narrow_module_file() {
 #[test]
 fn logical_import_alias_binds_the_requested_name() {
     let dir = package("logical-alias", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
     write(
         &dir,
         "main.loi",
@@ -89,8 +90,8 @@ fn logical_import_alias_binds_the_requested_name() {
 #[test]
 fn grouped_import_resolves_each_item() {
     let dir = package("group-basic", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
-    write(&dir, "lib/std/vec.loi", VEC);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/vec.loi", VEC);
     write(
         &dir,
         "main.loi",
@@ -103,9 +104,9 @@ fn grouped_import_resolves_each_item() {
 #[test]
 fn grouped_import_aliases_bind_each_item() {
     let dir = package("group-aliases", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
-    write(&dir, "lib/std/vec.loi", VEC);
-    write(&dir, "lib/std/str.loi", STR);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/vec.loi", VEC);
+    write(&dir, "stdlib/std/str.loi", STR);
     write(
         &dir,
         "main.loi",
@@ -121,7 +122,7 @@ fn deeper_logical_paths_resolve_nested_module_files() {
     let dir = package("nested-logical", "std");
     write(
         &dir,
-        "lib/std/fmt/detail.loi",
+        "stdlib/std/fmt/detail.loi",
         "open flow detail_answer\n    => i32\n{\n    => 11\n}\n",
     );
     write(
@@ -138,12 +139,12 @@ fn grouped_import_with_a_qualified_base_resolves_nested_files() {
     let dir = package("nested-group", "std");
     write(
         &dir,
-        "lib/std/fmt/detail.loi",
+        "stdlib/std/fmt/detail.loi",
         "open flow detail_answer\n    => i32\n{\n    => 11\n}\n",
     );
     write(
         &dir,
-        "lib/std/fmt/width.loi",
+        "stdlib/std/fmt/width.loi",
         "open flow width_answer\n    => i32\n{\n    => 4\n}\n",
     );
     write(
@@ -161,19 +162,19 @@ fn open_grouped_import_reexports_through_a_package_root() {
     let dir = package("group-open", "os");
     write(
         &dir,
-        "lib/os/file.loi",
+        "stdlib/os/file.loi",
         "open flow file_answer\n    => i32\n{\n    => 2\n}\n",
     );
     write(
         &dir,
-        "lib/os/path.loi",
+        "stdlib/os/path.loi",
         "open flow path_answer\n    => i32\n{\n    => 5\n}\n",
     );
-    write(&dir, "lib/os.loi", "open import os::{file, path}\n");
+    write(&dir, "stdlib/os.loi", "open import os::{file, path}\n");
     write(
         &dir,
         "main.loi",
-        "import \"lib/os.loi\" as os\nopen flow main\n    => i32\n{\n    => os::file_answer() + os::path_answer()\n}\n",
+        "import \"stdlib/os.loi\" as os\nopen flow main\n    => i32\n{\n    => os::file_answer() + os::path_answer()\n}\n",
     );
     assert_checks(&dir, "main.loi");
     let _ = fs::remove_dir_all(&dir);
@@ -182,11 +183,11 @@ fn open_grouped_import_reexports_through_a_package_root() {
 #[test]
 fn importing_a_package_root_loads_its_root_module() {
     let dir = package("package-root", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
-    write(&dir, "lib/std/vec.loi", VEC);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/vec.loi", VEC);
     write(
         &dir,
-        "lib/std.loi",
+        "stdlib/std.loi",
         "open import \"std/fmt.loi\"\nopen import \"std/vec.loi\"\n",
     );
     write(
@@ -201,8 +202,8 @@ fn importing_a_package_root_loads_its_root_module() {
 #[test]
 fn importing_a_package_root_honours_the_alias() {
     let dir = package("package-root-alias", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
-    write(&dir, "lib/std.loi", "open import \"std/fmt.loi\"\n");
+    write(&dir, "stdlib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std.loi", "open import \"std/fmt.loi\"\n");
     write(
         &dir,
         "main.loi",
@@ -215,8 +216,8 @@ fn importing_a_package_root_honours_the_alias() {
 #[test]
 fn importing_a_package_root_does_not_create_submodule_aliases() {
     let dir = package("package-root-flat", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
-    write(&dir, "lib/std.loi", "open import \"std/fmt.loi\"\n");
+    write(&dir, "stdlib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std.loi", "open import \"std/fmt.loi\"\n");
     write(
         &dir,
         "main.loi",
@@ -229,12 +230,12 @@ fn importing_a_package_root_does_not_create_submodule_aliases() {
 #[test]
 fn importing_a_package_root_deduplicates_the_explicit_path_import() {
     let dir = package("package-root-dedup", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
-    write(&dir, "lib/std.loi", "open import \"std/fmt.loi\"\n");
+    write(&dir, "stdlib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std.loi", "open import \"std/fmt.loi\"\n");
     write(
         &dir,
         "main.loi",
-        "import std\nimport \"lib/std.loi\" as s\nopen flow main\n    => i32\n{\n    => std::fmt_answer() + s::fmt_answer()\n}\n",
+        "import std\nimport \"stdlib/std.loi\" as s\nopen flow main\n    => i32\n{\n    => std::fmt_answer() + s::fmt_answer()\n}\n",
     );
     assert_checks(&dir, "main.loi");
     let _ = fs::remove_dir_all(&dir);
@@ -267,7 +268,7 @@ fn importing_a_package_root_resolves_from_lib_dir() {
 #[test]
 fn unknown_package_names_the_searched_layout() {
     let dir = package("unknown-package", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
     write(
         &dir,
         "main.loi",
@@ -275,7 +276,7 @@ fn unknown_package_names_the_searched_layout() {
     );
     let text = assert_diagnostic(&dir, "main.loi", "unknown package 'nope'");
     assert!(
-        text.contains("lib/nope.loi"),
+        text.contains("stdlib/nope.loi"),
         "unexpected diagnostics: {text}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -284,7 +285,7 @@ fn unknown_package_names_the_searched_layout() {
 #[test]
 fn unknown_module_names_the_expected_file() {
     let dir = package("unknown-module", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
     write(
         &dir,
         "main.loi",
@@ -292,7 +293,7 @@ fn unknown_module_names_the_expected_file() {
     );
     let text = assert_diagnostic(&dir, "main.loi", "unknown module 'std::missing'");
     assert!(
-        text.contains("lib/std/missing.loi"),
+        text.contains("stdlib/std/missing.loi"),
         "unexpected diagnostics: {text}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -301,7 +302,7 @@ fn unknown_module_names_the_expected_file() {
 #[test]
 fn grouped_unknown_item_points_at_the_item() {
     let dir = package("unknown-item", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
     write(
         &dir,
         "main.loi",
@@ -318,8 +319,8 @@ fn grouped_unknown_item_points_at_the_item() {
 #[test]
 fn duplicate_alias_between_logical_imports_is_rejected() {
     let dir = package("alias-collision", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
-    write(&dir, "lib/std/vec.loi", VEC);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/vec.loi", VEC);
     write(
         &dir,
         "main.loi",
@@ -334,12 +335,12 @@ fn logical_import_cycles_are_rejected() {
     let dir = package("logical-cycle", "a");
     write(
         &dir,
-        "lib/a/x.loi",
+        "stdlib/a/x.loi",
         "import a::y\nopen flow x\n    => i32\n{\n    => 0\n}\n",
     );
     write(
         &dir,
-        "lib/a/y.loi",
+        "stdlib/a/y.loi",
         "import a::x\nopen flow y\n    => i32\n{\n    => 0\n}\n",
     );
     write(
@@ -354,7 +355,7 @@ fn logical_import_cycles_are_rejected() {
 #[test]
 fn logical_resolution_does_not_depend_on_the_process_cwd() {
     let dir = package("cwd-independent", "std");
-    write(&dir, "lib/std/fmt.loi", FMT);
+    write(&dir, "stdlib/std/fmt.loi", FMT);
     let main = write(
         &dir,
         "main.loi",
@@ -390,7 +391,7 @@ fn extern_flows_inside_logically_imported_modules_are_collected_for_linking() {
     let dir = package("extern-flow", "std");
     write(
         &dir,
-        "lib/std/ffi.loi",
+        "stdlib/std/ffi.loi",
         "extern flow c_answer\n    => i32\n",
     );
     write(

@@ -1,0 +1,1 @@
+tests/errors/contracts_view_escape.loi:8:12: value allocated inside 'protect' escapes the block

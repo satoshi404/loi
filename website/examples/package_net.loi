@@ -1,13 +1,13 @@
 //! `net` package example: parse an IPv4 address and describe a UDP peer using
 //! only the pure address layer. Narrow imports keep the TCP shim out of this
-//! build; the broad `lib/net.loi` root is for programs that need sockets.
+//! build; the broad `stdlib/net.loi` root is for programs that need sockets.
 //!
 //! ```sh
 //! loi build examples/package_net.loi -o package_net && ./package_net
 //! ```
 
-import "../lib/net/address.loi"
-import "../lib/net/udp.loi"
+import "../stdlib/net/address.loi"
+import "../stdlib/net/udp.loi"
 
 open flow main
     => i32

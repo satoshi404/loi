@@ -1,0 +1,4 @@
+//! Compatibility facade for `stdlib/os/stdio.loi`.
+//!
+//! New code should import this narrow path when it needs the stdio shim.
+open import "os/stdio.loi" as stdio_api

@@ -52,7 +52,7 @@ fn build(dir: &Path, program: &Path) -> PathBuf {
         .arg("-o")
         .arg(&executable)
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("stdio_shim.c"))
+        .arg(repo_root().join("stdlib").join("stdio_shim.c"))
         .output()
         .expect("loi build should run");
     assert!(
@@ -191,7 +191,7 @@ open flow main
     => 0
 }
 "#
-        .replace("LIB", repo_root().join("lib").to_string_lossy().as_ref()),
+        .replace("LIB", repo_root().join("stdlib").to_string_lossy().as_ref()),
     );
     let checked = check(&program);
     assert!(
@@ -224,7 +224,7 @@ open flow main
     => 0
 }
 "#
-        .replace("LIB", repo_root().join("lib").to_string_lossy().as_ref()),
+        .replace("LIB", repo_root().join("stdlib").to_string_lossy().as_ref()),
     );
     let checked = check(&program);
     let stderr = String::from_utf8_lossy(&checked.stderr).to_string();

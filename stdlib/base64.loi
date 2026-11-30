@@ -1,0 +1,5 @@
+//! Compatibility facade for `stdlib/encoding/base64.loi`.
+//!
+//! New code should prefer `import "stdlib/encoding/base64.loi"` or the short
+//! aliases (`base64::encode`, `base64::decode`) exposed by this facade.
+open import "encoding/base64.loi" as base64_api

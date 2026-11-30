@@ -1,4 +1,4 @@
-import "../lib/crc32.loi"
+import "../stdlib/crc32.loi"
 
 // Reflected nibble CRC-32 over a fixed 64 KiB buffer, repeated 1024 times.
 open flow main

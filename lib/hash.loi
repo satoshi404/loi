@@ -1,4 +1,0 @@
-//! Compatibility facade for `lib/std/hash.loi`.
-//!
-//! New code should prefer `import "lib/std.loi"` or the narrow path below.
-open import "std/hash.loi" as hash_api

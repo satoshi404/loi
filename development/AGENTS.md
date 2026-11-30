@@ -32,7 +32,7 @@ surface disagree, fix the compiler or record the change explicitly.
 - Source layout: `src/` — `token.rs`, `lexer.rs`, `ast.rs`, `parser.rs`,
   `pretty.rs`, `types.rs`, `checker.rs`, `codegen.rs`, plus the draft `ir.rs`
   and `asm.rs`. Integration tests live in `tests/`.
-- Runtime library: `lib/std.loi` — canonical Loi, explicitly imported.
+- Runtime library: `stdlib/std.loi` — canonical Loi, explicitly imported.
 - Canonical words: `shape`, `mark`, `choice`, `flow`, `open`, `sealed`, `<-`,
   `->`, `<->`, `=>`, `mut`, `give`, `clone`, `is`. Do not reintroduce
   `interface`, `enum`, `union`, `fun`, `let`, `var`, `visible`, `hidden`, `out`,
@@ -41,23 +41,24 @@ surface disagree, fix the compiler or record the change explicitly.
 ### CLI
 
 - `loi <lex|parse|fmt> FILE`
-- `loi check FILE [--lib-dir DIR]...`
+- `loi check FILE [--stdlib-dir DIR]...`
 - `loi complete FILE --line N --column N`
 - `loi lsp-info FILE --kind hover|definition|signature --line N --column N [--uri URI]`
-- `loi semantic-info FILE --kind completion|hover|definition|signature --line N --column N [--buffer FILE] [--uri URI] [--lib-dir DIR]...`
-- `loi gen FILE [-o out.c] [--emit-h header.h] [--emit-ir ir] [--source-map map.json] [--lib-dir DIR]...`
+- `loi semantic-info FILE --kind completion|hover|definition|signature --line N --column N [--buffer FILE] [--uri URI] [--stdlib-dir DIR]...`
+- `loi gen FILE [-o out.c] [--emit-h header.h] [--emit-ir ir] [--source-map map.json] [--stdlib-dir DIR]...`
 - `loi build FILE... [-o out] [--emit exe|obj|lib] [--debug|--release] [--rebuild]`
   `[--emit-c c] [--emit-h header.h] [--emit-ir ir] [--emit-llvm-ir ir]`
   `[--arena-size BYTES] [--source-map map.json] [--cc-flag F]...`
-  `[--c-source FILE]... [--auto-c-source] [--backend c|llvm] [--lib-dir DIR]...`
+  `[--c-source FILE]... [--auto-c-source] [--backend c|llvm] [--stdlib-dir DIR]...`
   `[--obj-dir DIR]`
+- `--lib-dir` remains a compatibility alias of `--stdlib-dir`; prefer the new spelling.
 - `loi clean FILE [-o out]`
 - `loi init NAME` / `loi make` — scaffold a project and build it through
   `build.loi`; `make` takes no file and builds into `output/`.
 - `--help` / `--version`
 - `--emit-asm` is **disabled**: the x86-64 assembly backend is an unfinished
-  draft and the CLI rejects the flag with exit 2. The C backend is the
-  production path.
+  draft and the CLI rejects the flag with exit 2. LLVM is the preferred backend;
+  C11 is the reference, regression oracle and compatibility path.
 - `--arena-size BYTES` sets the first `protect` arena chunk (default 64 MiB);
   the arena grows in chunks and is not capped by this value.
 

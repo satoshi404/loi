@@ -1,4 +1,0 @@
-//! Compatibility facade for `lib/os/process.loi`.
-//!
-//! New code should import this narrow path when it needs process spawning.
-open import "os/process.loi" as process_api

@@ -1,4 +1,4 @@
-import "../lib/vec.loi"
+import "../stdlib/vec.loi"
 
 // Sixteen heapsorts of a freshly generated 65,536-element i32 vector.
 open flow main

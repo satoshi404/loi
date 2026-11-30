@@ -54,13 +54,13 @@ fn build_with_shim(dir: &Path, program: &Path) -> PathBuf {
         .arg("-o")
         .arg(&executable)
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("stdio_shim.c"))
+        .arg(repo_root().join("stdlib").join("stdio_shim.c"))
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("process_shim.c"))
+        .arg(repo_root().join("stdlib").join("process_shim.c"))
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("os_shim.c"))
+        .arg(repo_root().join("stdlib").join("os_shim.c"))
         .arg("--c-source")
-        .arg(repo_root().join("lib").join("lsp_shim.c"))
+        .arg(repo_root().join("stdlib").join("lsp_shim.c"))
         .output()
         .expect("loi build should run");
     assert!(
@@ -690,7 +690,7 @@ fn lsp_publish_diagnostics_outside_protect_is_rejected() {
         &program,
         format!(
             "import \"{}/lsp.loi\"\n\nopen flow main\n    => i32\n{{\n    text: [u8] <- \"[]\"\n    uri: [u8] <- \"file:///x.loi\"\n    lsp_publish_diagnostics(uri, text)\n    => 0\n}}\n",
-            repo_root().join("lib").to_string_lossy()
+            repo_root().join("stdlib").to_string_lossy()
         ),
     )
     .expect("program should be writable");

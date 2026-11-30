@@ -9,7 +9,7 @@ __pycache__/
 !/examples/*.loi
 !/website/examples/*.loi
 !/tests/abi/*.loi
-!/lib/build.loi
-!/lib/build/*.loi
+!/stdlib/*.loi
+!/stdlib/**/*.loi
 *.o
 *.loi-stamp

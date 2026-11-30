@@ -42,9 +42,7 @@ impl InfoKind {
             "inlayHint" | "inlay-hint" => Some(Self::InlayHint),
             "foldingRange" | "folding-range" => Some(Self::FoldingRange),
             "codeLens" | "code-lens" => Some(Self::CodeLens),
-            "callHierarchyPrepare" | "call-hierarchy-prepare" => {
-                Some(Self::CallHierarchyPrepare)
-            }
+            "callHierarchyPrepare" | "call-hierarchy-prepare" => Some(Self::CallHierarchyPrepare),
             "callHierarchyIncomingCalls" | "call-hierarchy-incoming" => {
                 Some(Self::CallHierarchyIncoming)
             }
@@ -820,8 +818,8 @@ fn is_flow_declaration(tokens: &[Token], index: usize) -> bool {
 fn flow_body(tokens: &[Token], declaration: usize) -> Option<(usize, usize)> {
     let open = (declaration + 1..tokens.len()).find(|&i| tokens[i].kind == TokenKind::LBrace)?;
     let mut depth = 0usize;
-    for i in open..tokens.len() {
-        match tokens[i].kind {
+    for (i, token) in tokens.iter().enumerate().skip(open) {
+        match token.kind {
             TokenKind::LBrace => depth += 1,
             TokenKind::RBrace => {
                 depth = depth.saturating_sub(1);
@@ -839,9 +837,7 @@ fn flow_body(tokens: &[Token], declaration: usize) -> Option<(usize, usize)> {
 fn enclosing_flow(tokens: &[Token], index: usize) -> Option<usize> {
     (0..tokens.len())
         .filter(|&i| is_flow_declaration(tokens, i))
-        .find(|&i| {
-            flow_body(tokens, i).is_some_and(|(open, close)| index > open && index < close)
-        })
+        .find(|&i| flow_body(tokens, i).is_some_and(|(open, close)| index > open && index < close))
 }
 
 fn lsp_position(token: &Token) -> String {
@@ -909,7 +905,9 @@ fn call_hierarchy_prepare_json(tokens: &[Token], line: usize, column: usize, uri
         return "null".to_string();
     }
     let declaration = find_declaration(tokens, &tokens[index].lexeme, index);
-    let item_index = declaration.filter(|&i| is_flow_declaration(tokens, i)).unwrap_or(index);
+    let item_index = declaration
+        .filter(|&i| is_flow_declaration(tokens, i))
+        .unwrap_or(index);
     call_hierarchy_item(tokens, item_index, uri)
 }
 
@@ -949,7 +947,8 @@ fn call_hierarchy_calls_json(
             }
             enclosing_flow(tokens, i).filter(|&owner| owner != target)
         } else {
-            flow_body(tokens, target).and_then(|(open, close)| (i > open && i < close).then_some(i))
+            flow_body(tokens, target)
+                .and_then(|(open, close)| (i > open && i < close).then_some(i))
                 .and_then(|i| find_declaration(tokens, &tokens[i].lexeme, i))
                 .filter(|&owner| is_flow_declaration(tokens, owner))
         };
@@ -1114,7 +1113,10 @@ open flow main => i32 {
             "",
         );
         assert!(lenses.contains("\"title\":\"2 references\""), "{lenses}");
-        assert!(lenses.contains("\"command\":\"loi.showReferences\""), "{lenses}");
+        assert!(
+            lenses.contains("\"command\":\"loi.showReferences\""),
+            "{lenses}"
+        );
     }
 
     #[test]
@@ -1139,7 +1141,10 @@ open flow main => i32 {
             InfoKind::CallHierarchyIncoming,
             "",
         );
-        assert!(incoming.contains("\"from\":{\"name\":\"main\""), "{incoming}");
+        assert!(
+            incoming.contains("\"from\":{\"name\":\"main\""),
+            "{incoming}"
+        );
         assert!(incoming.contains("\"fromRanges\":["), "{incoming}");
         let outgoing = info_json(
             CALLS_SOURCE,
@@ -1150,7 +1155,10 @@ open flow main => i32 {
             InfoKind::CallHierarchyOutgoing,
             "",
         );
-        assert!(outgoing.contains("\"from\":{\"name\":\"helper\""), "{outgoing}");
+        assert!(
+            outgoing.contains("\"from\":{\"name\":\"helper\""),
+            "{outgoing}"
+        );
     }
 
     #[test]

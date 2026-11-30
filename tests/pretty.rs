@@ -23,17 +23,20 @@ fn reference_program_round_trips() {
 
 #[test]
 fn formats_import_aliases_and_qualified_names_stably() {
-    let source = "import \"lib/math.loi\" as m\nflow main\n    <- p: m::Point\n    => i32\n{\n    v <- m::math_sum<i32>([i32: 1, 2])\n    => v\n}\n";
+    let source = "import \"stdlib/math.loi\" as m\nflow main\n    <- p: m::Point\n    => i32\n{\n    v <- m::math_sum<i32>([i32: 1, 2])\n    => v\n}\n";
     let formatted = assert_format_stable(source);
-    assert!(formatted.contains("import \"lib/math.loi\" as m"));
+    assert!(formatted.contains("import \"stdlib/math.loi\" as m"));
     assert!(formatted.contains("m::Point"));
     assert!(formatted.contains("m::math_sum<i32>"));
 }
 
 #[test]
 fn formats_open_imports_stably() {
-    let formatted = assert_format_stable("open import \"lib/core/option.loi\" as core\n");
-    assert_eq!(formatted, "open import \"lib/core/option.loi\" as core\n");
+    let formatted = assert_format_stable("open import \"stdlib/core/option.loi\" as core\n");
+    assert_eq!(
+        formatted,
+        "open import \"stdlib/core/option.loi\" as core\n"
+    );
 }
 
 #[test]
@@ -170,7 +173,7 @@ extern flow renamed as c_renamed
 #[test]
 fn formats_imports_globals_strings_and_slice_literals() {
     let formatted = assert_format_stable(
-        "import \"lib/std.loi\"\n\
+        "import \"stdlib/std.loi\"\n\
          GREETING: [u8] <- \"hi\\n\\x01\"\n\
          mut LIMIT: i32 <- 3\n\
          flow f\n\
@@ -181,7 +184,7 @@ fn formats_imports_globals_strings_and_slice_literals() {
          }\n",
     );
 
-    assert!(formatted.contains("import \"lib/std.loi\""));
+    assert!(formatted.contains("import \"stdlib/std.loi\""));
     assert!(formatted.contains("GREETING: [u8] <- \"hi\\n\\x01\""));
     assert!(formatted.contains("mut LIMIT: i32 <- 3"));
     assert!(formatted.contains("inferred <- [1, 2]"));
@@ -393,7 +396,7 @@ fn comment_texts(source: &str) -> Vec<String> {
 #[test]
 fn formatting_repository_sources_preserves_comment_count() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut dirs = vec![manifest.join("examples"), manifest.join("lib")];
+    let mut dirs = vec![manifest.join("examples"), manifest.join("stdlib")];
     let mut checked = 0;
     while let Some(dir) = dirs.pop() {
         for entry in std::fs::read_dir(&dir).expect("directory should be readable") {
@@ -402,7 +405,7 @@ fn formatting_repository_sources_preserves_comment_count() {
                 dirs.push(path);
                 continue;
             }
-            if !path.extension().is_some_and(|extension| extension == "loi") {
+            if path.extension().is_none_or(|extension| extension != "loi") {
                 continue;
             }
             let source = std::fs::read_to_string(&path).expect("source should be readable");

@@ -1,6 +1,6 @@
 // Language basics added in the P0-P2 pass: string and slice literals,
 // `len`/`.len`, top-level globals, imports and the minimal standard library.
-import "../lib/std.loi"
+import "../stdlib/std.loi"
 
 GREETING: [u8] <- "Loi language basics\n"
 

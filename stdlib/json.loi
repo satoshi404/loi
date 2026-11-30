@@ -1,0 +1,4 @@
+//! Compatibility facade for `stdlib/encoding/json.loi`.
+//!
+//! New code should prefer `import "stdlib/encoding.loi"` or the narrow path below.
+open import "encoding/json.loi" as json_api

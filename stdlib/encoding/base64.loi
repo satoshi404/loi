@@ -1,0 +1,170 @@
+//! RFC 4648 Base64 encoding and decoding written entirely in Loi.
+//!
+//! Both flows allocate their result in the caller's `protect` region. Decoding
+//! rejects non-alphabet bytes, misplaced padding and lengths that are not a
+//! multiple of four. Short aliases (`encode`, `decode`) are exported for the
+//! `base64::` namespace; the `base64_` spellings remain for broad imports.
+
+/// The 64 alphabet bytes, indexed by a six-bit value.
+flow base64_alphabet
+    <- index: u64
+    => u8
+{
+    if index < 26 {
+        => (index as u8) + 65
+    }
+    if index < 52 {
+        => (index - 26) as u8 + 97
+    }
+    if index < 62 {
+        => (index - 52) as u8 + 48
+    }
+    if index == 62 {
+        => 43
+    }
+    => 47
+}
+
+/// Six-bit value of an alphabet byte, or -1 for anything else.
+flow base64_value
+    <- byte: u8
+    => i64
+{
+    if byte >= 65 and byte <= 90 {
+        => (byte - 65) as i64
+    }
+    if byte >= 97 and byte <= 122 {
+        => (byte - 97) as i64 + 26
+    }
+    if byte >= 48 and byte <= 57 {
+        => (byte - 48) as i64 + 52
+    }
+    if byte == 43 {
+        => 62
+    }
+    if byte == 47 {
+        => 63
+    }
+    => -1
+}
+
+/// Encode `input` as RFC 4648 Base64. Allocates in the caller's `protect`.
+open flow base64_encode
+    <- input: [u8]
+    => [u8]
+{
+    mut count: u64 <- input.len + 2
+    count = (count / 3) * 4
+    if count == 0 {
+        => [u8:]
+    }
+    mut out: [u8]
+    alloc(-> out, u8, count)
+    mut at: u64 <- 0
+    mut i: u64 <- 0
+    while i < input.len {
+        b0 <- input[i]
+        mut b1: u8 <- 0
+        mut b2: u8 <- 0
+        if i + 1 < input.len {
+            b1 = input[i + 1]
+        }
+        if i + 2 < input.len {
+            b2 = input[i + 2]
+        }
+        out[at] = base64_alphabet((b0 >> 2) as u64)
+        out[at + 1] = base64_alphabet(((b0 & 3) << 4 | b1 >> 4) as u64)
+        if i + 1 < input.len {
+            out[at + 2] = base64_alphabet(((b1 & 15) << 2 | b2 >> 6) as u64)
+        } else {
+            out[at + 2] = 61
+        }
+        if i + 2 < input.len {
+            out[at + 3] = base64_alphabet((b2 & 63) as u64)
+        } else {
+            out[at + 3] = 61
+        }
+        at += 4
+        i += 3
+    }
+    => give(out)
+}
+
+/// Decode RFC 4648 Base64. Invalid input panics with a source position.
+/// Allocates in the caller's `protect`.
+open flow base64_decode
+    <- input: [u8]
+    => [u8]
+{
+    if input.len % 4 != 0 {
+        panic("base64_decode: input length is not a multiple of four\n")
+    }
+    if input.len == 0 {
+        => [u8:]
+    }
+    mut padding: u64 <- 0
+    if input[input.len - 1] == 61 {
+        padding = 1
+        if input[input.len - 2] == 61 {
+            padding = 2
+        }
+    } else if input[input.len - 2] == 61 {
+        panic("base64_decode: misplaced padding\n")
+    }
+    for i in 0..input.len - 2 {
+        if input[i] == 61 {
+            panic("base64_decode: misplaced padding\n")
+        }
+    }
+    mut count: u64 <- (input.len / 4) * 3 - padding
+    if count == 0 {
+        => [u8:]
+    }
+    mut out: [u8]
+    alloc(-> out, u8, count)
+    mut at: u64 <- 0
+    mut i: u64 <- 0
+    while i < input.len {
+        c0 <- base64_value(input[i])
+        c1 <- base64_value(input[i + 1])
+        if c0 < 0 or c1 < 0 {
+            panic("base64_decode: invalid alphabet byte\n")
+        }
+        out[at] = ((c0 << 2) | (c1 >> 4)) as u8
+        at += 1
+        if input[i + 2] != 61 {
+            c2 <- base64_value(input[i + 2])
+            if c2 < 0 {
+                panic("base64_decode: invalid alphabet byte\n")
+            }
+            out[at] = (((c1 & 15) << 4) | (c2 >> 2)) as u8
+            at += 1
+            if input[i + 3] != 61 {
+                c3 <- base64_value(input[i + 3])
+                if c3 < 0 {
+                    panic("base64_decode: invalid alphabet byte\n")
+                }
+                out[at] = (((c2 & 3) << 6) | c3) as u8
+                at += 1
+            }
+        }
+        i += 4
+    }
+    => give(out)
+}
+
+/// Short alias of `base64_encode` for the `base64::` namespace.
+open flow encode
+    <- input: [u8]
+    => [u8]
+{
+    => base64_encode(input)
+}
+
+/// Short alias of `base64_decode` for the `base64::` namespace.
+open flow decode
+    <- input: [u8]
+    => [u8]
+{
+    => base64_decode(input)
+}

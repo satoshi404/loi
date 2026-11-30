@@ -186,6 +186,34 @@ fn help_and_version_exit_successfully() {
 }
 
 #[test]
+fn help_is_grouped_into_sections() {
+    let help = Command::new(loi())
+        .arg("--help")
+        .output()
+        .expect("loi should run");
+    assert!(help.status.success(), "loi --help should exit 0");
+    let text = String::from_utf8(help.stdout).expect("help should be UTF-8");
+
+    for heading in ["COMMANDS", "QUICK START", "COMMON OPTIONS", "NOTES"] {
+        assert!(text.contains(heading), "missing help section '{heading}'");
+    }
+    assert!(
+        text.find("COMMANDS").unwrap() < text.find("QUICK START").unwrap(),
+        "command list should come before examples"
+    );
+    assert!(
+        text.contains("Inspect")
+            && text.contains("Generate and build")
+            && text.contains("Projects"),
+        "commands should be grouped by task"
+    );
+    assert!(
+        text.contains("--c-source FILE") && text.contains("--stdlib-dir DIR"),
+        "grouped help should keep the shared and FFI options"
+    );
+}
+
+#[test]
 fn build_options_are_rejected_for_gen() {
     let dir = test_dir("build-options-scope");
     let input = dir.join("program.loi");
@@ -1453,7 +1481,7 @@ fn build_imports_the_standard_library() {
     }
 
     let dir = test_dir("build-stdlib");
-    let std_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib/std.loi");
+    let std_path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib/std.loi");
 
     let main_path = dir.join("main.loi");
     fs::write(
@@ -2139,30 +2167,32 @@ fn check_rejects_an_unknown_error_format() {
     );
 }
 
-/// A program importing `lib/os.loi` and calling its time helper. With no
-/// `--c-source`, linking fails on `loi_os_unix_time`.
+/// A program importing `stdlib/os.loi` and calling its path helper. With no
+/// `--c-source`, linking fails on `loi_os_path_exists`. Clock flows are now
+/// compiler intrinsics, so they cannot produce a missing-shim link error.
 fn linker_error_dir(name: &str, include_shim: bool) -> PathBuf {
     let dir = test_dir(name);
-    let lib = dir.join("lib");
+    let lib = dir.join("stdlib");
     fs::create_dir_all(&lib).expect("lib directory should be creatable");
     let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let os = lib.join("os");
-    fs::create_dir_all(&os).expect("lib/os directory should be creatable");
-    fs::copy(manifest.join("lib/os.loi"), lib.join("os.loi")).expect("lib/os.loi should be copied");
-    for entry in fs::read_dir(manifest.join("lib/os")).expect("lib/os should be readable") {
-        let entry = entry.expect("lib/os entry should be readable");
+    fs::create_dir_all(&os).expect("stdlib/os directory should be creatable");
+    fs::copy(manifest.join("stdlib/os.loi"), lib.join("os.loi"))
+        .expect("stdlib/os.loi should be copied");
+    for entry in fs::read_dir(manifest.join("stdlib/os")).expect("stdlib/os should be readable") {
+        let entry = entry.expect("stdlib/os entry should be readable");
         let name = entry.file_name();
         if name.to_string_lossy().ends_with(".loi") {
-            fs::copy(entry.path(), os.join(name)).expect("lib/os/*.loi should be copied");
+            fs::copy(entry.path(), os.join(name)).expect("stdlib/os/*.loi should be copied");
         }
     }
     if include_shim {
-        fs::copy(manifest.join("lib/os_shim.c"), lib.join("os_shim.c"))
-            .expect("lib/os_shim.c should be copied");
+        fs::copy(manifest.join("stdlib/os_shim.c"), lib.join("os_shim.c"))
+            .expect("stdlib/os_shim.c should be copied");
     }
     fs::write(
         dir.join("main.loi"),
-        "import \"lib/os.loi\"\nflow main {\n    os_unix_time()\n}\n",
+        "import \"stdlib/os.loi\"\nflow main {\n    _ <- os_path_exists(\"x\")\n}\n",
     )
     .expect("main.loi should be writable");
     dir
@@ -2191,8 +2221,8 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
         return;
     }
     let dir = linker_error_dir("link-error-shim", true);
-    let message = "extern flow 'os_unix_time' (C symbol 'loi_os_unix_time') is not defined by any linked C source";
-    let help = "this library ships a C shim: build with --c-source lib/os_shim.c";
+    let message = "extern flow 'os_path_exists' (C symbol 'loi_os_path_exists') is not defined by any linked C source";
+    let help = "this library ships a C shim: build with --c-source stdlib/os_shim.c";
 
     let human = build_with_link_error(&dir, Some("human"));
     assert_eq!(
@@ -2203,7 +2233,7 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
     let human_stderr = String::from_utf8_lossy(&human.stderr);
     assert!(
         human_stderr.contains(&format!("error: {message}"))
-            && human_stderr.contains("--> lib/os/time.loi:19:1")
+            && human_stderr.contains("--> stdlib/os/file.loi:29:1")
             && human_stderr.contains(&format!("= help: {help}")),
         "unexpected human output: {human_stderr}"
     );
@@ -2220,7 +2250,7 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
     assert_eq!(short.status.code(), Some(1));
     let short_stderr = String::from_utf8_lossy(&short.stderr);
     assert!(
-        short_stderr.contains(&format!("lib/os/time.loi:19:1: {message}\n"))
+        short_stderr.contains(&format!("stdlib/os/file.loi:29:1: {message}\n"))
             && short_stderr.contains(&format!("  = help: {help}\n")),
         "short output should carry the help line: {short_stderr}"
     );
@@ -2231,8 +2261,8 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
     assert!(
         json_stderr.starts_with('[')
             && json_stderr.contains(&format!("\"message\":\"{message}\""))
-            && json_stderr.contains("\"file\":\"lib/os/time.loi\"")
-            && json_stderr.contains("\"line\":19")
+            && json_stderr.contains("\"file\":\"stdlib/os/file.loi\"")
+            && json_stderr.contains("\"line\":29")
             && json_stderr.contains("\"column\":1")
             && json_stderr.contains(&format!("\"help\":\"{help}\"")),
         "unexpected JSON: {json_stderr}"
@@ -2333,7 +2363,7 @@ fn expected_main(name: &str) -> String {
 fn expected_build_script(name: &str) -> String {
     format!(
         r#"// Generated by `loi init`.
-// `loi make` compiles and runs this file. Add `lib/build.loi` locally to override.
+// `loi make` compiles and runs this file. Add `stdlib/build.loi` locally to override.
 import build as loi_build
 
 open flow main
@@ -2752,6 +2782,54 @@ fn build_places_objects_in_obj_dir() {
         .output()
         .expect("built executable should run");
     assert_eq!(run.status.code(), Some(7));
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn multi_object_build_defines_generic_instances_from_imported_modules() {
+    if !has_c_compiler() {
+        eprintln!(
+            "skipping multi_object_build_defines_generic_instances_from_imported_modules: cc not found"
+        );
+        return;
+    }
+
+    let dir = test_dir("build-obj-dir-generics");
+    let helper_path = dir.join("helper.loi");
+    fs::write(
+        &helper_path,
+        "open flow ident<T: Clone>\n    <- value: T\n    => T\n{\n    => clone(value)\n}\n",
+    )
+    .expect("helper should be writable");
+    let main_path = dir.join("main.loi");
+    fs::write(
+        &main_path,
+        "import \"helper.loi\"\n\nopen flow main\n    => i32\n{\n    protect {\n        value <- ident<i32>(7)\n        if value != 7 { => 1 }\n    }\n    => 0\n}\n",
+    )
+    .expect("main should be writable");
+    let objects = dir.join("objects");
+    fs::create_dir_all(&objects).expect("object dir should be creatable");
+    let executable = dir.join("program");
+
+    let build = Command::new(loi())
+        .arg("build")
+        .arg(&main_path)
+        .arg("-o")
+        .arg(&executable)
+        .arg("--obj-dir")
+        .arg(&objects)
+        .current_dir(&dir)
+        .output()
+        .expect("loi should run");
+    assert!(
+        build.status.success(),
+        "generic multi-object build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    let run = Command::new(&executable)
+        .output()
+        .expect("built executable should run");
+    assert_eq!(run.status.code(), Some(0));
     let _ = fs::remove_dir_all(&dir);
 }
 

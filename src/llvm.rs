@@ -3,15 +3,17 @@
 //! This is deliberately separate from `ir.rs`, whose textual output is an
 //! early draft and not valid LLVM IR. The emitter works from the checked,
 //! monomorphized AST and produces textual IR with opaque pointers so it can be
-//! compiled directly by `clang -x ir`. The C11 backend remains the default and
-//! the production path; unsupported language features are rejected with a
-//! diagnostic instead of being lowered incorrectly.
+//! compiled directly by `clang -x ir`. LLVM is the preferred backend for new
+//! programs while the C11 backend remains the reference and compatibility path;
+//! unsupported language features are rejected with a diagnostic instead of
+//! being lowered incorrectly.
 //!
 //! Slices use the C ABI layout `{ ptr, i64 }` (`void* data`, `size_t len`) and
 //! the same runtime contract as the C11 backend: a bump arena whose offset is
 //! saved and restored by `protect`, checked indexing and byte-wise printing.
 
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 use crate::ast::{self, *};
 use crate::types::{self, CallbackSig, Ty};
@@ -22,6 +24,16 @@ use crate::types::{self, CallbackSig, Ty};
 /// scalar subset. The caller reports it with the source path and a normal
 /// frontend-style diagnostic prefix.
 pub fn generate_llvm_ir(program: &Program) -> Result<String, String> {
+    generate_llvm_ir_with(program, &HashSet::new())
+}
+
+/// Generate LLVM IR while treating helper symbols implemented by linked C
+/// sources as externally provided. This prevents duplicate definitions when a
+/// program passes explicit `--c-source` shims that overlap the LLVM helpers.
+pub fn generate_llvm_ir_with(
+    program: &Program,
+    provided_symbols: &HashSet<String>,
+) -> Result<String, String> {
     let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
         let error = &errors[0];
         format!(
@@ -39,8 +51,27 @@ pub fn generate_llvm_ir(program: &Program) -> Result<String, String> {
             error.span.line, error.span.column, error.message
         ));
     }
-    let mut emitter = Emitter::new(&owned)?;
+    let mut emitter = Emitter::new(&owned, provided_symbols)?;
     emitter.emit_module()
+}
+
+/// Detect which built-in helper symbols are defined by user-supplied C shims.
+/// Grouped helpers are emitted as one object, so one detected symbol suppresses
+/// the whole group and the extern declarations are left in the IR for the shim.
+pub fn helper_symbols_in_c_sources(sources: &[impl AsRef<Path>]) -> HashSet<String> {
+    let texts = sources
+        .iter()
+        .filter_map(|source| std::fs::read_to_string(source.as_ref()).ok())
+        .collect::<Vec<_>>();
+    ALL_HELPER_SYMBOLS
+        .iter()
+        .filter(|symbol| {
+            texts
+                .iter()
+                .any(|text| text.contains(&format!("{symbol}(")))
+        })
+        .map(|symbol| (*symbol).to_string())
+        .collect()
 }
 
 /// A basic block under construction.
@@ -89,11 +120,45 @@ struct Binding {
     ty: Ty,
 }
 
+#[derive(Clone)]
+struct GuardCleanup {
+    name: String,
+    release: String,
+    span: Span,
+}
+
+#[derive(Clone)]
+struct ChoiceVariantInfo {
+    name: String,
+    ty: Type,
+    index: usize,
+}
+
+#[derive(Clone)]
+struct ChoiceInfo {
+    variants: Vec<ChoiceVariantInfo>,
+}
+
+/// The integer array backing a choice payload. LLVM has no union type, so a
+/// choice is `{ i32 tag, [N x iW] payload }`; `N` and `W` come from the largest
+/// payload and keep the struct size/alignment equal to the C11 union layout.
+struct ChoiceLayout {
+    backing: String,
+    element: String,
+    words: i64,
+}
+
 struct Emitter<'a> {
     program: &'a Program,
     functions: HashMap<String, &'a FunctionDecl>,
-    marks: HashSet<String>,
-    choices: HashSet<String>,
+    shapes: HashMap<String, Vec<(String, Type)>>,
+    shape_defaults: HashMap<String, HashMap<String, Expr>>,
+    globals: HashMap<String, &'a GlobalDecl>,
+    global_order: Vec<String>,
+    global_values: HashMap<String, crate::const_eval::ConstValue>,
+    marks: HashMap<String, Vec<(String, usize)>>,
+    choices: HashMap<String, ChoiceInfo>,
+    choice_order: Vec<String>,
     opaques: HashSet<String>,
     strings: Vec<(String, String)>,
     string_index: HashMap<String, String>,
@@ -102,18 +167,35 @@ struct Emitter<'a> {
     finished: Vec<BasicBlock>,
     scopes: Vec<HashMap<String, Binding>>,
     loops: Vec<(String, String)>,
+    loop_guard_bases: Vec<usize>,
+    guards: Vec<GuardCleanup>,
     current_return: Ty,
     uses_float_helper: bool,
     uses_math: HashSet<String>,
+    uses_read_line: bool,
+    uses_file_io: bool,
+    uses_sleep_ms: bool,
+    clone_definitions: String,
+    clone_helpers_emitted: HashSet<String>,
+    cmp_declarations: String,
+    cmp_definitions: String,
+    cmp_helpers_emitted: HashSet<String>,
+    provided_symbols: HashSet<String>,
 }
 
 impl<'a> Emitter<'a> {
-    fn new(program: &'a Program) -> Result<Self, String> {
+    fn new(program: &'a Program, provided_symbols: &HashSet<String>) -> Result<Self, String> {
         let mut emitter = Self {
             program,
             functions: HashMap::new(),
-            marks: HashSet::new(),
-            choices: HashSet::new(),
+            shapes: HashMap::new(),
+            shape_defaults: HashMap::new(),
+            globals: HashMap::new(),
+            global_order: Vec::new(),
+            global_values: HashMap::new(),
+            marks: HashMap::new(),
+            choices: HashMap::new(),
+            choice_order: Vec::new(),
             opaques: HashSet::new(),
             strings: Vec::new(),
             string_index: HashMap::new(),
@@ -122,11 +204,32 @@ impl<'a> Emitter<'a> {
             finished: Vec::new(),
             scopes: Vec::new(),
             loops: Vec::new(),
+            loop_guard_bases: Vec::new(),
+            guards: Vec::new(),
             current_return: Ty::Void,
             uses_float_helper: false,
             uses_math: HashSet::new(),
+            uses_read_line: false,
+            uses_file_io: false,
+            uses_sleep_ms: false,
+            clone_definitions: String::new(),
+            clone_helpers_emitted: HashSet::new(),
+            cmp_declarations: String::new(),
+            cmp_definitions: String::new(),
+            cmp_helpers_emitted: HashSet::new(),
+            provided_symbols: provided_symbols.clone(),
         };
         emitter.collect_names();
+        {
+            let mut evaluator = crate::const_eval::ConstEvaluator::new(program);
+            for name in emitter.global_order.clone() {
+                if let Some(decl) = emitter.globals.get(&name).copied()
+                    && let Ok(value) = evaluator.eval_global(decl)
+                {
+                    emitter.global_values.insert(name, value);
+                }
+            }
+        }
         emitter.validate()?;
         Ok(emitter)
     }
@@ -141,11 +244,54 @@ impl<'a> Emitter<'a> {
                 Item::Function(decl) => {
                     self.functions.insert(decl.name.clone(), decl);
                 }
+                Item::Interface(decl) => {
+                    self.shapes.insert(
+                        decl.name.clone(),
+                        decl.fields
+                            .iter()
+                            .map(|field| (field.name.clone(), field.ty.clone()))
+                            .collect(),
+                    );
+                    let defaults = decl
+                        .fields
+                        .iter()
+                        .filter_map(|field| {
+                            field
+                                .default
+                                .clone()
+                                .map(|default| (field.name.clone(), default))
+                        })
+                        .collect();
+                    self.shape_defaults.insert(decl.name.clone(), defaults);
+                }
+                Item::Global(decl) => {
+                    self.globals.insert(decl.name.clone(), decl);
+                    self.global_order.push(decl.name.clone());
+                }
                 Item::Mark(decl) => {
-                    self.marks.insert(decl.name.clone());
+                    self.marks.insert(
+                        decl.name.clone(),
+                        decl.variants
+                            .iter()
+                            .enumerate()
+                            .map(|(index, variant)| (variant.name.clone(), index))
+                            .collect(),
+                    );
                 }
                 Item::Choice(decl) => {
-                    self.choices.insert(decl.name.clone());
+                    let variants = decl
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .map(|(index, variant)| ChoiceVariantInfo {
+                            name: variant.name.clone(),
+                            ty: variant.ty.clone(),
+                            index,
+                        })
+                        .collect();
+                    self.choice_order.push(decl.name.clone());
+                    self.choices
+                        .insert(decl.name.clone(), ChoiceInfo { variants });
                 }
                 Item::Opaque(decl) => {
                     self.opaques.insert(decl.name.clone());
@@ -159,20 +305,25 @@ impl<'a> Emitter<'a> {
         for item in &self.program.items {
             match item {
                 Item::Import(_) => {}
-                Item::Interface(_) => {
-                    return Err("LLVM backend does not support shape types".to_string());
+                Item::Interface(decl) => {
+                    if !decl.type_params.is_empty() {
+                        return Err(
+                            "LLVM backend does not support generic shape declarations".to_string()
+                        );
+                    }
+                    for field in &decl.fields {
+                        self.validate_type(&field.ty)?;
+                    }
                 }
-                Item::Mark(_) => {
-                    return Err("LLVM backend does not support mark types".to_string());
+                Item::Mark(_) => {}
+                Item::Choice(decl) => {
+                    self.validate_choice(&decl.name)?;
                 }
-                Item::Choice(_) => {
-                    return Err("LLVM backend does not support choice types".to_string());
-                }
-                Item::Opaque(_) => {
-                    return Err("LLVM backend does not support opaque types".to_string());
-                }
-                Item::Global(_) => {
-                    return Err("LLVM backend does not support global declarations".to_string());
+                Item::Opaque(_) => {}
+                Item::Global(decl) => {
+                    if let Some(ty) = &decl.ty {
+                        self.validate_type(ty)?;
+                    }
                 }
                 Item::Function(decl) => {
                     if !decl.type_params.is_empty() {
@@ -205,18 +356,16 @@ impl<'a> Emitter<'a> {
     fn validate_type(&self, ty: &Type) -> Result<(), String> {
         match ty {
             Type::Named(name, _) => {
-                if name == "void" || Ty::from_name(name).is_some() {
+                if name == "void" || name == "cstr" || Ty::from_name(name).is_some() {
                     Ok(())
                 } else if name == "callback" {
                     self.validate_callback_signature(&CallbackSig::fixed())
-                } else if name == "cstr" {
-                    Err("LLVM backend does not support cstr handles".to_string())
-                } else if self.marks.contains(name) {
-                    Err("LLVM backend does not support mark types".to_string())
-                } else if self.choices.contains(name) {
-                    Err("LLVM backend does not support choice types".to_string())
-                } else if self.opaques.contains(name) {
-                    Err("LLVM backend does not support opaque types".to_string())
+                } else if self.shapes.contains_key(name)
+                    || self.marks.contains_key(name)
+                    || self.choices.contains_key(name)
+                    || self.opaques.contains(name)
+                {
+                    Ok(())
                 } else {
                     Err("LLVM backend does not support shape types".to_string())
                 }
@@ -233,6 +382,22 @@ impl<'a> Emitter<'a> {
                 self.validate_callback_signature(&sig)
             }
         }
+    }
+
+    /// A choice payload must have a fixed byte layout, matching the checker's
+    /// restriction to scalars, marks and slice-free shapes. The value is stored
+    /// in an integer backing array, so every payload also needs an LLVM type.
+    fn validate_choice(&self, name: &str) -> Result<(), String> {
+        let info = self
+            .choices
+            .get(name)
+            .ok_or_else(|| format!("LLVM backend could not resolve choice '{name}'"))?;
+        for variant in &info.variants {
+            let ty = self.ast_type(&variant.ty)?;
+            self.llvm_type(&ty)?;
+            self.value_layout(&ty, &mut Vec::new())?;
+        }
+        Ok(())
     }
 
     /// Callback values use the opaque-pointer ABI, but their signature must be
@@ -274,6 +439,8 @@ impl<'a> Emitter<'a> {
                 | Ty::F64
                 | Ty::IntLiteral
                 | Ty::FloatLiteral
+                | Ty::Mark(_)
+                | Ty::Opaque(_)
         )
     }
 
@@ -329,9 +496,11 @@ impl<'a> Emitter<'a> {
         Ok((decl, sig))
     }
 
-    /// Slice elements are restricted to scalar values whose size is known at
-    /// compile time. Nested slices and user-defined composites still need an
-    /// agreed LLVM ABI, so they stay on the C11 path.
+    /// Slice elements need a fixed byte size and must be copied bit-for-bit.
+    /// Scalars and shapes made only of scalars satisfy both: their LLVM struct
+    /// layout matches C11 and `clone` is just a value copy. Nested slices and
+    /// shapes with owned fields still need an agreed deep-copy ABI, so they
+    /// stay on the C11 path.
     fn validate_slice_element(&self, element: &Type) -> Result<(), String> {
         match element {
             Type::Named(name, _) if name == "void" => {
@@ -341,10 +510,12 @@ impl<'a> Emitter<'a> {
                 Err("LLVM backend does not support callback values".to_string())
             }
             Type::Named(name, _) if Ty::from_name(name).is_some() => Ok(()),
-            Type::Named(_, _) => self.validate_type(element),
-            Type::Slice(_, _) => {
-                Err("LLVM backend does not support nested slice elements".to_string())
+            Type::Named(name, _) if self.shapes.contains_key(name) => {
+                self.validate_copy_shape(name, &mut Vec::new())
             }
+            Type::Named(name, _) if self.choices.contains_key(name) => self.validate_choice(name),
+            Type::Named(_, _) => self.validate_type(element),
+            Type::Slice(_, _) => self.validate_type(element),
             Type::Generic(_, _, _) => {
                 Err("LLVM backend does not support unresolved generic declarations".to_string())
             }
@@ -352,6 +523,48 @@ impl<'a> Emitter<'a> {
                 Err("LLVM backend does not support callback values".to_string())
             }
         }
+    }
+
+    /// Shapes with fixed-layout scalar, choice, nested-shape or slice fields can
+    /// be stored in an LLVM slice. Slices are deep-copied by the generated clone
+    /// helper; callbacks, opaque handles and recursive shapes stay on the C11
+    /// path because they have no agreed value-copy ABI.
+    fn validate_copy_shape(&self, name: &str, seen: &mut Vec<String>) -> Result<(), String> {
+        if seen.iter().any(|entry| entry == name) {
+            return Err(format!(
+                "LLVM backend cannot size recursive shape '{name}' for a slice"
+            ));
+        }
+        seen.push(name.to_string());
+        let fields = self
+            .shapes
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+        for (field, field_type) in fields {
+            let ty = self.ast_type(&field_type)?;
+            if Self::is_scalar_llvm_type(&ty) || matches!(ty, Ty::Slice(_)) {
+                continue;
+            }
+            if let Ty::Named(nested) = &ty
+                && self.shapes.contains_key(nested)
+            {
+                self.validate_copy_shape(nested, seen)?;
+                continue;
+            }
+            if let Ty::Choice(choice) = &ty
+                && self.choices.contains_key(choice)
+            {
+                self.validate_choice(choice)?;
+                continue;
+            }
+            seen.clear();
+            return Err(format!(
+                "LLVM backend does not support shape slice elements with field '{field}' of type '{ty}'"
+            ));
+        }
+        seen.pop();
+        Ok(())
     }
 
     fn validate_block(&self, block: &ast::Block) -> Result<(), String> {
@@ -370,9 +583,11 @@ impl<'a> Emitter<'a> {
                 match value {
                     Some(value) => self.validate_expr(value)?,
                     None => {
-                        if !matches!(ty, Some(Type::Slice(_, _))) {
-                            return Err("LLVM backend requires an initializer for every binding"
-                                .to_string());
+                        if ty.is_none() {
+                            return Err(
+                                "LLVM backend requires a type for every uninitialized binding"
+                                    .to_string(),
+                            );
                         }
                     }
                 }
@@ -380,9 +595,12 @@ impl<'a> Emitter<'a> {
             StmtKind::Assign { target, value, .. } => {
                 self.validate_expr(target)?;
                 self.validate_expr(value)?;
-                if !matches!(target.kind, ExprKind::Ident(_) | ExprKind::Index { .. }) {
+                if !matches!(
+                    target.kind,
+                    ExprKind::Ident(_) | ExprKind::Index { .. } | ExprKind::Member { .. }
+                ) {
                     return Err(
-                        "LLVM backend only supports assignment to a binding or slice element"
+                        "LLVM backend only supports assignment to a binding, slice element or shape field"
                             .to_string(),
                     );
                 }
@@ -412,12 +630,19 @@ impl<'a> Emitter<'a> {
                 self.validate_expr(end)?;
                 self.validate_block(body)?;
             }
-            StmtKind::ForEach { .. } => {
-                return Err("LLVM backend does not support foreach loops".to_string());
-            }
             StmtKind::Protect(block) => self.validate_block(block)?,
-            StmtKind::Guard { .. } => {
-                return Err("LLVM backend does not support 'guard' bindings".to_string());
+            StmtKind::Guard {
+                ty, value, body, ..
+            } => {
+                if let Some(ty) = ty {
+                    self.validate_type(ty)?;
+                }
+                self.validate_expr(value)?;
+                self.validate_block(body)?;
+            }
+            StmtKind::ForEach { iterable, body, .. } => {
+                self.validate_expr(iterable)?;
+                self.validate_block(body)?;
             }
             StmtKind::Return(None) | StmtKind::Continue | StmtKind::Break => {}
             StmtKind::Splice(_) => {
@@ -425,6 +650,49 @@ impl<'a> Emitter<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Recognize `Choice.Variant(value)` before the ordinary call rules: its
+    /// callee is a member expression, not an identifier naming a flow.
+    fn choice_constructor<'expr>(
+        &self,
+        expr: &'expr Expr,
+    ) -> Option<(&'expr str, &'expr str, &'expr Expr)> {
+        let ExprKind::Call { callee, args, .. } = &expr.kind else {
+            return None;
+        };
+        let [arg] = args.as_slice() else {
+            return None;
+        };
+        let ExprKind::Member { base, field } = &callee.kind else {
+            return None;
+        };
+        let ExprKind::Ident(name) = &base.kind else {
+            return None;
+        };
+        let info = self.choices.get(name)?;
+        if info.variants.iter().any(|variant| variant.name == *field) {
+            Some((name, field, &arg.value))
+        } else {
+            None
+        }
+    }
+
+    fn choice_variant_reference<'expr>(
+        &self,
+        expr: &'expr Expr,
+    ) -> Option<(&'expr str, &'expr str, usize)> {
+        let ExprKind::Member { base, field } = &expr.kind else {
+            return None;
+        };
+        let ExprKind::Ident(name) = &base.kind else {
+            return None;
+        };
+        let info = self.choices.get(name)?;
+        info.variants
+            .iter()
+            .find(|variant| variant.name == *field)
+            .map(|variant| (name.as_str(), field.as_str(), variant.index))
     }
 
     fn validate_expr(&self, expr: &Expr) -> Result<(), String> {
@@ -451,18 +719,16 @@ impl<'a> Emitter<'a> {
                         "LLVM backend does not support unresolved generic declarations".to_string(),
                     );
                 }
+                if let Some((_, _, value)) = self.choice_constructor(expr) {
+                    self.validate_expr(value)?;
+                    return Ok(());
+                }
                 let ExprKind::Ident(name) = &callee.kind else {
                     return Err(
                         "LLVM backend does not support indirect calls or function values"
                             .to_string(),
                     );
                 };
-                if name == "fmt::" {
-                    return Err(
-                        "LLVM backend does not support 'fmt::(...)' yet; use the C backend"
-                            .to_string(),
-                    );
-                }
                 if name == "callback" {
                     self.callback_target(args)?;
                 } else if !SUPPORTED_INTRINSICS.contains(&name.as_str())
@@ -486,8 +752,20 @@ impl<'a> Emitter<'a> {
                     self.validate_expr(element)?;
                 }
             }
-            ExprKind::InterfaceLiteral { .. } => {
-                return Err("LLVM backend does not support shape literals".to_string());
+            ExprKind::InterfaceLiteral { name, fields, .. } => {
+                let shape_fields = self
+                    .shapes
+                    .get(name)
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                for init in fields {
+                    if !shape_fields.iter().any(|(field, _)| field == &init.name) {
+                        return Err(format!(
+                            "LLVM backend: shape '{name}' has no field '{}'",
+                            init.name
+                        ));
+                    }
+                    self.validate_expr(&init.value)?;
+                }
             }
             ExprKind::Alloc {
                 target,
@@ -500,10 +778,16 @@ impl<'a> Emitter<'a> {
                 self.validate_slice_element(element_type)?;
                 self.validate_expr(count)?;
             }
-            ExprKind::Member { base, field } => {
-                if field != "len" {
-                    return Err("LLVM backend does not support field access".to_string());
+            ExprKind::Member { base, .. } => {
+                // `Mark.Variant` and `Choice.Variant` are constants, not field
+                // accesses. The latter is only valid as the right side of `is`.
+                if let ExprKind::Ident(name) = &base.kind
+                    && (self.marks.contains_key(name) || self.choices.contains_key(name))
+                {
+                    return Ok(());
                 }
+                // Field existence is checked during emission, where bindings
+                // and their resolved shape types are in scope.
                 self.validate_expr(base)?;
             }
             ExprKind::Index { base, index } => {
@@ -524,12 +808,123 @@ impl<'a> Emitter<'a> {
     // Module emission
     // --------------------------------------------------------------
 
+    /// Emit shape and choice aggregate types in dependency order. LLVM requires
+    /// a named struct to be declared before it appears in another definition;
+    /// the C11 backend has the same ordering rule for its generated structs.
+    fn emit_type_definitions(&self) -> Result<String, String> {
+        let mut order = Vec::new();
+        let mut done = HashSet::new();
+        for item in &self.program.items {
+            match item {
+                Item::Interface(decl) => {
+                    self.collect_type_order(false, &decl.name, &mut done, &mut order)?
+                }
+                Item::Choice(decl) => {
+                    self.collect_type_order(true, &decl.name, &mut done, &mut order)?
+                }
+                _ => {}
+            }
+        }
+        let mut out = String::new();
+        for (is_choice, name) in order {
+            if is_choice {
+                let layout = self.choice_layout(&name)?;
+                out.push_str(&format!(
+                    "{} = type {{ i32, {} }}\n",
+                    llvm_type_name(&name),
+                    layout.backing
+                ));
+            } else {
+                let decl = self
+                    .program
+                    .items
+                    .iter()
+                    .find_map(|item| match item {
+                        Item::Interface(decl) if decl.name == name => Some(decl),
+                        _ => None,
+                    })
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                let mut fields = Vec::new();
+                for field in &decl.fields {
+                    let ty = self.ast_type(&field.ty)?;
+                    fields.push(self.llvm_type(&ty)?);
+                }
+                out.push_str(&format!(
+                    "{} = type {{ {} }}\n",
+                    llvm_type_name(&name),
+                    fields.join(", ")
+                ));
+            }
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        Ok(out)
+    }
+
+    fn collect_type_order(
+        &self,
+        is_choice: bool,
+        name: &str,
+        done: &mut HashSet<(bool, String)>,
+        order: &mut Vec<(bool, String)>,
+    ) -> Result<(), String> {
+        let key = (is_choice, name.to_string());
+        if done.contains(&key) {
+            return Ok(());
+        }
+        done.insert(key.clone());
+        let dependencies: Vec<Type> = if is_choice {
+            self.choices
+                .get(name)
+                .map(|info| {
+                    info.variants
+                        .iter()
+                        .map(|variant| variant.ty.clone())
+                        .collect()
+                })
+                .unwrap_or_default()
+        } else {
+            self.shapes
+                .get(name)
+                .map(|fields| fields.iter().map(|(_, ty)| ty.clone()).collect())
+                .unwrap_or_default()
+        };
+        for ty in dependencies {
+            match ty {
+                Type::Named(dependency, _) => {
+                    if let Some(fields) = self.shapes.get(&dependency) {
+                        let _ = fields;
+                        self.collect_type_order(false, &dependency, done, order)?;
+                    } else if self.choices.contains_key(&dependency) {
+                        self.collect_type_order(true, &dependency, done, order)?;
+                    }
+                }
+                Type::Slice(_, _) => {}
+                _ => {}
+            }
+        }
+        order.push(key);
+        Ok(())
+    }
+
     fn emit_module(&mut self) -> Result<String, String> {
         let mut header = String::from("; Generated by the Loi LLVM backend\n\n");
         header.push_str("%LoiSlice = type { ptr, i64 }\n\n");
+        header.push_str(&self.emit_type_definitions()?);
         header.push_str("declare i32 @printf(ptr, ...)\n");
+        header.push_str("declare i32 @snprintf(ptr, i64, ptr, ...)\n");
         header.push_str("declare i32 @fputs(ptr, ptr)\n");
-        header.push_str("declare i32 @fwrite(ptr, i64, i64, ptr)\n");
+        header.push_str("declare i32 @ferror(ptr)\n");
+        header.push_str("declare i64 @fwrite(ptr, i64, i64, ptr)\n");
+        header.push_str("declare i64 @time(ptr)\n");
+        header.push_str("declare void @free(ptr)\n");
+        header.push_str("declare ptr @memcpy(ptr, ptr, i64)\n");
+        header.push_str("declare ptr @getenv(ptr)\n");
+        header.push_str("declare i64 @strlen(ptr)\n");
+        header.push_str("declare i64 @strtol(ptr, ptr, i32)\n");
+        header.push_str("declare i32 @close(i32)\n");
+        header.push_str("@stdin = external global ptr\n");
         header.push_str("@stdout = external global ptr\n");
         header.push_str("@stderr = external global ptr\n");
         // Checked signed arithmetic needs the overflow intrinsics. Declaring
@@ -543,6 +938,35 @@ impl<'a> Emitter<'a> {
             }
         }
 
+        // The LLVM backend supplies selected `extern flow`s directly so those
+        // packages build without a C shim. The C11 path keeps using the shim as
+        // its reference implementation; parity is checked in `tests/llvm.rs`.
+        let group_provided = |group: &[&str]| {
+            group
+                .iter()
+                .any(|symbol| self.provided_symbols.contains(*symbol))
+        };
+        let uses_stdio_helpers = !group_provided(LLVM_STDIO_HELPERS)
+            && self.program.items.iter().any(|item| {
+                matches!(item, Item::Function(decl) if decl.external
+                    && LLVM_STDIO_HELPERS.contains(&self.function_name(decl).as_str()))
+            });
+        let uses_env_helpers = !group_provided(LLVM_ENV_HELPERS)
+            && self.program.items.iter().any(|item| {
+                matches!(item, Item::Function(decl) if decl.external
+                    && LLVM_ENV_HELPERS.contains(&self.function_name(decl).as_str()))
+            });
+        let uses_file_helpers = !group_provided(LLVM_FILE_HELPERS)
+            && self.program.items.iter().any(|item| {
+                matches!(item, Item::Function(decl) if decl.external
+                    && LLVM_FILE_HELPERS.contains(&self.function_name(decl).as_str()))
+            });
+        let uses_net_helpers = !group_provided(LLVM_NET_HELPERS)
+            && self.program.items.iter().any(|item| {
+                matches!(item, Item::Function(decl) if decl.external
+                    && LLVM_NET_HELPERS.contains(&self.function_name(decl).as_str()))
+            });
+
         let mut declarations = String::new();
         for decl in self.program.items.iter().filter_map(|item| match item {
             Item::Function(decl) => Some(decl),
@@ -552,15 +976,30 @@ impl<'a> Emitter<'a> {
                 continue;
             }
             let name = self.function_name(decl);
-            let return_ty = self.signature_return(decl);
+            let helper_group = [
+                LLVM_STDIO_HELPERS,
+                LLVM_ENV_HELPERS,
+                LLVM_FILE_HELPERS,
+                LLVM_NET_HELPERS,
+            ]
+            .into_iter()
+            .find(|group| group.contains(&name.as_str()));
+            if helper_group.is_some_and(|group| !group_provided(group))
+                || LLVM_PREDECLARED_EXTERNS.contains(&name.as_str())
+            {
+                continue;
+            }
+            let return_ty = self.llvm_type(&self.signature_return(decl))?;
             let params = decl
                 .params
                 .iter()
-                .map(|param| self.ast_type(&param.ty))
-                .collect::<Result<Vec<_>, _>>()?;
-            let params = params
-                .iter()
-                .map(|ty| self.llvm_type(ty))
+                .map(|param| {
+                    if param.direction == Direction::In {
+                        self.ast_type(&param.ty).and_then(|ty| self.llvm_type(&ty))
+                    } else {
+                        Ok("ptr".to_string())
+                    }
+                })
                 .collect::<Result<Vec<_>, _>>()?;
             let signature = params.join(", ");
             declarations.push_str(&format!("declare {return_ty} @{name}({signature})\n"));
@@ -577,10 +1016,17 @@ impl<'a> Emitter<'a> {
             }
             self.emit_function(decl, &mut body)?;
         }
+        // Comparison helpers are discovered while emitting bodies, so their
+        // declarations are appended after that pass but before the bodies in
+        // the final module text.
+        declarations.push_str(&self.cmp_declarations.clone());
 
         let mut strings = String::new();
         for (name, literal) in &self.strings {
-            strings.push_str(&format!("{name} = internal constant {literal}\n"));
+            // C11 emits string literals as mutable `static unsigned char[]`;
+            // LLVM globals must be writable too so `s[0] = ...` has the same
+            // semantics in both backends.
+            strings.push_str(&format!("{name} = internal global {literal}\n"));
         }
         if !strings.is_empty() {
             strings.push('\n');
@@ -599,17 +1045,42 @@ impl<'a> Emitter<'a> {
             };
             helpers.push_str(&format!("declare double @{name}({params})\n"));
         }
+        if self.uses_sleep_ms {
+            helpers.push_str(LOI_SLEEP_MS_HELPER);
+        }
+        if uses_stdio_helpers {
+            helpers.push_str(LOI_STDIO_HELPERS);
+        }
+        if uses_env_helpers {
+            helpers.push_str(LOI_ENV_HELPERS);
+        }
+        if uses_file_helpers {
+            helpers.push_str(LOI_FILE_HELPERS);
+        }
+        if uses_net_helpers {
+            helpers.push_str(LOI_NET_HELPERS);
+        }
         if !helpers.is_empty() {
             helpers.push('\n');
         }
 
+        let globals = self.emit_globals()?;
         let mut result = String::new();
         result.push_str(&header);
+        result.push_str(&globals);
         result.push_str(&strings);
         result.push_str(&helpers);
         result.push_str(&declarations);
         result.push_str(&body);
         result.push_str(LOI_SLICE_RUNTIME);
+        result.push_str(&self.clone_definitions);
+        result.push_str(&self.cmp_definitions);
+        if self.uses_read_line {
+            result.push_str(LOI_READ_LINE_HELPER);
+        }
+        if self.uses_file_io {
+            result.push_str(LOI_FILE_IO_HELPERS);
+        }
         Ok(result)
     }
 
@@ -618,6 +1089,8 @@ impl<'a> Emitter<'a> {
         self.finished.clear();
         self.scopes.clear();
         self.loops.clear();
+        self.loop_guard_bases.clear();
+        self.guards.clear();
         self.current_return = self.declared_return(decl);
         let signature_return = self.signature_return(decl);
 
@@ -625,20 +1098,34 @@ impl<'a> Emitter<'a> {
         let mut scope = HashMap::new();
         for param in &decl.params {
             let semantic = self.ast_type(&param.ty)?;
-            let ty = self.llvm_type(&semantic)?;
             let local = self.fresh_local(&param.name);
-            let variable = format!("{local}.addr");
-            self.current.line(format!("{variable} = alloca {ty}"));
-            self.current
-                .line(format!("store {ty} {local}, ptr {variable}"));
-            scope.insert(
-                param.name.clone(),
-                Binding {
-                    value: variable,
-                    ty: self.ast_type(&param.ty)?,
-                },
-            );
-            parameters.push(format!("{ty} {local}"));
+            if param.direction == Direction::In {
+                let ty = self.llvm_type(&semantic)?;
+                let variable = format!("{local}.addr");
+                self.current.line(format!("{variable} = alloca {ty}"));
+                self.current
+                    .line(format!("store {ty} {local}, ptr {variable}"));
+                scope.insert(
+                    param.name.clone(),
+                    Binding {
+                        value: variable,
+                        ty: semantic,
+                    },
+                );
+                parameters.push(format!("{ty} {local}"));
+            } else {
+                // C11 passes `->` and `<->` parameters by pointer. Reuse the
+                // incoming pointer as the binding's place so stores to the
+                // parameter are visible to the caller.
+                scope.insert(
+                    param.name.clone(),
+                    Binding {
+                        value: local.clone(),
+                        ty: semantic,
+                    },
+                );
+                parameters.push(format!("ptr {local}"));
+            }
         }
         self.scopes.push(scope);
 
@@ -700,13 +1187,8 @@ impl<'a> Emitter<'a> {
                 };
                 let Some(value) = value else {
                     let ty = expected.ok_or_else(|| {
-                        "LLVM backend requires an initializer for every binding".to_string()
+                        "LLVM backend requires a type for every uninitialized binding".to_string()
                     })?;
-                    if !matches!(ty, Ty::Slice(_)) {
-                        return Err(
-                            "LLVM backend requires an initializer for every binding".to_string()
-                        );
-                    }
                     let llvm = self.llvm_type(&ty)?;
                     let variable = self.fresh_local(name);
                     self.current.line(format!("{variable} = alloca {llvm}"));
@@ -729,7 +1211,30 @@ impl<'a> Emitter<'a> {
                 self.bind(name, variable, final_ty);
             }
             StmtKind::Assign { target, op, value } => {
-                let (pointer, ty) = self.gen_place(target)?;
+                // Writes to a slice `len` go through a runtime capacity check.
+                // Keep the slice pointer so the checked setter can inspect its
+                // internal `cap`; ordinary places still store directly.
+                let slice_len_base = match &target.kind {
+                    ExprKind::Member { base, field } if field == "len" => Some(base.as_ref()),
+                    _ => None,
+                };
+                let is_slice_len = match slice_len_base {
+                    Some(base) => matches!(self.infer(base, None)?, Ty::Slice(_)),
+                    None => false,
+                };
+                let mut checked_slice_pointer = None;
+                let (pointer, ty) = if is_slice_len {
+                    let base = slice_len_base.expect("slice len has a base");
+                    let (slice_pointer, _) = self.gen_place(base)?;
+                    checked_slice_pointer = Some(slice_pointer.clone());
+                    let len_pointer = self.fresh("%slice.len.ptr");
+                    self.current.line(format!(
+                        "{len_pointer} = getelementptr inbounds %LoiSlice, ptr {slice_pointer}, i64 0, i32 1"
+                    ));
+                    (len_pointer, Ty::U64)
+                } else {
+                    self.gen_place(target)?
+                };
                 let inferred = self.infer(value, Some(&ty))?;
                 let mut code = self.gen_expr(value, Some(&ty))?;
                 code = self.coerce(&code, &inferred, &ty)?;
@@ -738,11 +1243,19 @@ impl<'a> Emitter<'a> {
                     code =
                         self.binary_code(op_to_binary(*op), &previous, &code, &ty, statement.span)?;
                 }
-                self.current.line(format!(
-                    "store {} {code}, ptr {}",
-                    self.llvm_type(&ty)?,
-                    pointer
-                ));
+                if is_slice_len {
+                    let slice_pointer = checked_slice_pointer.expect("slice len has a pointer");
+                    self.current.line(format!(
+                        "call i64 @loi_set_len(ptr {slice_pointer}, i64 {code}, i64 {}, i64 {})",
+                        statement.span.line, statement.span.column
+                    ));
+                } else {
+                    self.current.line(format!(
+                        "store {} {code}, ptr {}",
+                        self.llvm_type(&ty)?,
+                        pointer
+                    ));
+                }
             }
             StmtKind::Expr(expr) => {
                 self.gen_expr(expr, None)?;
@@ -787,9 +1300,11 @@ impl<'a> Emitter<'a> {
                     "br i1 {condition}, label %{body_label}, label %{end_label}"
                 ));
                 self.loops.push((cond_label.clone(), end_label.clone()));
+                self.loop_guard_bases.push(self.guards.len());
                 self.push_block(body_label);
                 self.emit_block(body)?;
                 self.loops.pop();
+                self.loop_guard_bases.pop();
                 if self.current.terminator.is_none() {
                     self.current.terminate(format!("br label %{cond_label}"));
                 }
@@ -829,12 +1344,14 @@ impl<'a> Emitter<'a> {
                     "br i1 {comparison}, label %{body_label}, label %{end_label}"
                 ));
                 self.loops.push((cond_label.clone(), end_label.clone()));
+                self.loop_guard_bases.push(self.guards.len());
                 self.push_block(body_label);
                 self.scopes.push(HashMap::new());
                 self.bind(variable, iterator.clone(), start_ty.clone());
                 self.emit_block_contents(body)?;
                 self.scopes.pop();
                 self.loops.pop();
+                self.loop_guard_bases.pop();
                 if self.current.terminator.is_none() {
                     let next = self.fresh("%next");
                     self.current.line(format!("{next} = add {llvm} {index}, 1"));
@@ -850,6 +1367,7 @@ impl<'a> Emitter<'a> {
                     let inferred = self.infer(expr, Some(&return_ty))?;
                     let code = self.gen_expr(expr, Some(&return_ty))?;
                     let code = self.coerce(&code, &inferred, &return_ty)?;
+                    self.emit_guard_releases(0)?;
                     self.current
                         .terminate(format!("ret {} {code}", self.llvm_type(&return_ty)?));
                 }
@@ -857,36 +1375,167 @@ impl<'a> Emitter<'a> {
                     if self.current_return != Ty::Void {
                         return Err("LLVM backend requires a value in this return".to_string());
                     }
+                    self.emit_guard_releases(0)?;
                     self.current.terminate("ret void".to_string());
                 }
             },
             StmtKind::Continue => {
-                let (cond, _) = self
+                let cond = self
                     .loops
                     .last()
+                    .map(|(cond, _)| cond.clone())
                     .ok_or_else(|| "LLVM backend found 'continue' outside a loop".to_string())?;
+                let base = self.loop_guard_bases.last().copied().unwrap_or(0);
+                self.emit_guard_releases(base)?;
                 self.current.terminate(format!("br label %{cond}"));
             }
             StmtKind::Break => {
-                let (_, end) = self
+                let end = self
                     .loops
                     .last()
+                    .map(|(_, end)| end.clone())
                     .ok_or_else(|| "LLVM backend found 'break' outside a loop".to_string())?;
+                let base = self.loop_guard_bases.last().copied().unwrap_or(0);
+                self.emit_guard_releases(base)?;
                 self.current.terminate(format!("br label %{end}"));
             }
             StmtKind::Protect(block) => {
                 let save = self.fresh("%arena.save");
+                let cap_save = self.fresh("%cap.save");
                 self.current
                     .line(format!("{save} = load ptr, ptr @loi_arena_ptr"));
+                self.current
+                    .line(format!("{cap_save} = load i64, ptr @loi_cap_count"));
                 self.emit_block(block)?;
                 self.current
                     .line(format!("store ptr {save}, ptr @loi_arena_ptr"));
+                self.current
+                    .line(format!("call void @loi_cap_restore(i64 {cap_save})"));
             }
-            StmtKind::Guard { .. } => {
-                return Err("LLVM backend does not support 'guard' bindings".to_string());
+            StmtKind::Guard {
+                name,
+                ty,
+                value,
+                body,
+            } => {
+                let expected = ty.as_ref().map(|ty| self.ast_type(ty)).transpose()?;
+                let inferred = self.infer(value, expected.as_ref())?.concretize();
+                let resolved = expected.unwrap_or_else(|| inferred.clone());
+                let release = types::release_flow_name(&resolved).ok_or_else(|| {
+                    format!("LLVM backend: type '{resolved}' has no guard release flow")
+                })?;
+                if !self.functions.contains_key(&release) {
+                    return Err(format!(
+                        "LLVM backend could not resolve guard release flow '{release}'"
+                    ));
+                }
+                let code = self.gen_expr(value, Some(&resolved))?;
+                let code = self.coerce(&code, &inferred, &resolved)?;
+                let llvm = self.llvm_type(&resolved)?;
+                let local = self.fresh_local(name);
+                self.current.line(format!("{local} = alloca {llvm}"));
+                self.current
+                    .line(format!("store {llvm} {code}, ptr {local}"));
+                self.scopes.push(HashMap::new());
+                self.bind(name, local, resolved);
+                self.guards.push(GuardCleanup {
+                    name: name.clone(),
+                    release,
+                    span: statement.span,
+                });
+                self.emit_block_contents(body)?;
+                let cleanup = self.guards.pop().expect("a guard pushes one cleanup");
+                if self.current.terminator.is_none() {
+                    self.emit_guard_release(&cleanup)?;
+                }
+                self.scopes.pop();
             }
-            StmtKind::ForEach { .. } => {
-                return Err("LLVM backend does not support foreach loops".to_string());
+            StmtKind::ForEach {
+                direction,
+                variable,
+                iterable,
+                body,
+            } => {
+                let iterable_ty = self.infer(iterable, None)?.concretize();
+                let Ty::Slice(element) = &iterable_ty else {
+                    return Err("LLVM backend: 'for' over a non-slice requires a range".to_string());
+                };
+                let element = element.as_ref().clone();
+                let iterable_code = self.gen_expr(iterable, Some(&iterable_ty))?;
+                let slice = self.fresh_local("foreach.slice");
+                let index = self.fresh_local("foreach.index");
+                let length = self.fresh_local("foreach.len");
+                let slice_llvm = self.llvm_type(&iterable_ty)?;
+                let element_llvm = self.llvm_type(&element)?;
+                let element_size = self.element_size(&element)?;
+                let index_llvm = self.llvm_type(&Ty::U64)?;
+                self.current.line(format!("{slice} = alloca {slice_llvm}"));
+                self.current.line(format!("{index} = alloca {index_llvm}"));
+                self.current.line(format!("{length} = alloca {index_llvm}"));
+                self.current
+                    .line(format!("store {slice_llvm} {iterable_code}, ptr {slice}"));
+                self.current
+                    .line(format!("store {index_llvm} 0, ptr {index}"));
+                let slice_value = self.load_raw(&slice, &iterable_ty);
+                let bound = self.fresh("%foreach.bound");
+                self.current
+                    .line(format!("{bound} = extractvalue %LoiSlice {slice_value}, 1"));
+                self.current
+                    .line(format!("store {index_llvm} {bound}, ptr {length}"));
+
+                let cond_label = self.fresh_label("foreach.cond");
+                let body_label = self.fresh_label("foreach.body");
+                let end_label = self.fresh_label("foreach.end");
+                self.current.terminate(format!("br label %{cond_label}"));
+                self.push_block(cond_label.clone());
+                let at = self.load_raw(&index, &Ty::U64);
+                let limit = self.load_raw(&length, &Ty::U64);
+                let more = self.fresh("%foreach.more");
+                self.current
+                    .line(format!("{more} = icmp ult {index_llvm} {at}, {limit}"));
+                self.current.terminate(format!(
+                    "br i1 {more}, label %{body_label}, label %{end_label}"
+                ));
+
+                self.loops.push((cond_label.clone(), end_label.clone()));
+                self.loop_guard_bases.push(self.guards.len());
+                self.push_block(body_label);
+                self.scopes.push(HashMap::new());
+                if variable != "_" {
+                    let pointer = self.fresh("%foreach.elem");
+                    self.current.line(format!(
+                        "{pointer} = call ptr @loi_index(%LoiSlice {slice_value}, i64 {at}, i64 {element_size}, i64 {}, i64 {})",
+                        statement.span.line,
+                        statement.span.column
+                    ));
+                    if *direction == Direction::Inout {
+                        self.bind(variable, pointer, element);
+                    } else {
+                        let value = self.fresh("%foreach.value");
+                        let local = self.fresh_local(variable);
+                        self.current
+                            .line(format!("{value} = load {element_llvm}, ptr {pointer}"));
+                        self.current
+                            .line(format!("{local} = alloca {element_llvm}"));
+                        self.current
+                            .line(format!("store {element_llvm} {value}, ptr {local}"));
+                        self.bind(variable, local, element);
+                    }
+                }
+                self.emit_block_contents(body)?;
+                self.scopes.pop();
+                self.loops.pop();
+                self.loop_guard_bases.pop();
+                if self.current.terminator.is_none() {
+                    let next = self.fresh("%foreach.next");
+                    let next_index = self.load_raw(&index, &Ty::U64);
+                    self.current
+                        .line(format!("{next} = add {index_llvm} {next_index}, 1"));
+                    self.current
+                        .line(format!("store {index_llvm} {next}, ptr {index}"));
+                    self.current.terminate(format!("br label %{cond_label}"));
+                }
+                self.push_block(end_label);
             }
             StmtKind::Splice(_) => {
                 return Err("splice must be expanded before LLVM emission".to_string());
@@ -921,7 +1570,7 @@ impl<'a> Emitter<'a> {
                 if ty.is_float() {
                     Ok(float_literal(text, &ty))
                 } else {
-                    Ok(int_literal(text)?)
+                    Ok(int_literal(text, &ty)?)
                 }
             }
             ExprKind::Float(text) => {
@@ -935,6 +1584,13 @@ impl<'a> Emitter<'a> {
             ExprKind::String(text) => {
                 let name = self.string_constant(text);
                 let literal_len = text.len() + 1;
+                if expected == Some(&Ty::CStr) {
+                    let ptr = self.fresh("%cstr");
+                    self.current.line(format!(
+                        "{ptr} = getelementptr inbounds [{literal_len} x i8], ptr {name}, i64 0, i64 0"
+                    ));
+                    return Ok(ptr);
+                }
                 let ptr = self.fresh("%str");
                 self.current.line(format!(
                     "{ptr} = getelementptr inbounds [{literal_len} x i8], ptr {name}, i64 0, i64 0"
@@ -953,6 +1609,10 @@ impl<'a> Emitter<'a> {
             ExprKind::Ident(name) => {
                 if let Some(binding) = self.lookup(name) {
                     return Ok(self.load_binding(&binding));
+                }
+                if self.globals.contains_key(name) {
+                    let ty = self.global_type(name)?;
+                    return Ok(self.load_raw(&format!("@loi_g_{name}"), &ty));
                 }
                 Err(format!("LLVM backend could not resolve binding '{name}'"))
             }
@@ -990,16 +1650,33 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Binary { op, left, right } => {
                 if *op == BinaryOp::Is {
-                    return Err("LLVM backend does not support 'is' tests".to_string());
+                    return self.gen_is_expr(left, right);
                 }
                 if matches!(op, BinaryOp::And | BinaryOp::Or) {
                     return self.gen_logical(*op, left, right);
                 }
-                let left_ty = self.infer(left, expected)?.concretize();
-                let right_ty = self.infer(right, Some(&left_ty))?.concretize();
-                let left = self.gen_expr(left, Some(&left_ty))?;
-                let right = self.gen_expr(right, Some(&right_ty))?;
-                self.binary_code(*op, &left, &right, &left_ty, expr.span)
+                let left_ty = self.infer_binary_operand(left, expected)?;
+                let right_ty = self.infer_binary_operand(right, Some(&left_ty))?;
+                let common = types::common_numeric(&left_ty, &right_ty)
+                    .unwrap_or_else(|| left_ty.concretize())
+                    .concretize();
+                let left_literal = Self::is_numeric_literal(left);
+                let right_literal = Self::is_numeric_literal(right);
+                let left = self.gen_expr(left, Some(&common))?;
+                let right = self.gen_expr(right, Some(&common))?;
+                // LLVM literals are untyped constants; their text is emitted
+                // with `common` as the expected width, so no cast is needed.
+                let left = if left_literal {
+                    left
+                } else {
+                    self.coerce(&left, &left_ty, &common)?
+                };
+                let right = if right_literal {
+                    right
+                } else {
+                    self.coerce(&right, &right_ty, &common)?
+                };
+                self.binary_code(*op, &left, &right, &common, expr.span)
             }
             ExprKind::Cast { expr, ty } => {
                 let target = self.ast_type(ty)?;
@@ -1018,6 +1695,9 @@ impl<'a> Emitter<'a> {
                         "LLVM backend does not support unresolved generic declarations".to_string(),
                     );
                 }
+                if let Some((choice, variant, value)) = self.choice_constructor(expr) {
+                    return self.gen_choice_constructor(choice, variant, value);
+                }
                 let ExprKind::Ident(name) = &callee.kind else {
                     return Err(
                         "LLVM backend does not support indirect calls or function values"
@@ -1025,25 +1705,31 @@ impl<'a> Emitter<'a> {
                     );
                 };
                 if SUPPORTED_INTRINSICS.contains(&name.as_str()) {
-                    self.gen_intrinsic(name, args)
+                    self.gen_intrinsic(name, args, &expr.span)
                 } else {
                     let decl = *self.functions.get(name).ok_or_else(|| {
                         format!("LLVM backend could not resolve function '{name}'")
                     })?;
                     let mut values = Vec::new();
                     for (arg, param) in args.iter().zip(decl.params.iter()) {
-                        let expected = self.ast_type(&param.ty)?;
-                        let inferred = self.infer(&arg.value, Some(&expected))?;
-                        let code = self.gen_expr(&arg.value, Some(&expected))?;
-                        values.push((self.coerce(&code, &inferred, &expected)?, expected));
+                        if param.direction == Direction::In {
+                            let expected = self.ast_type(&param.ty)?;
+                            let inferred = self.infer(&arg.value, Some(&expected))?;
+                            let code = self.gen_expr(&arg.value, Some(&expected))?;
+                            let code = self.coerce(&code, &inferred, &expected)?;
+                            values.push(format!(
+                                "{} {code}",
+                                self.llvm_type(&expected).unwrap_or_default()
+                            ));
+                        } else {
+                            // Match the C11 ABI: output and inout parameters
+                            // receive the address of the caller's place, so
+                            // reassignment and field writes stay observable.
+                            let (address, _) = self.gen_place(&arg.value)?;
+                            values.push(format!("ptr {address}"));
+                        }
                     }
-                    let rendered = values
-                        .iter()
-                        .map(|(value, ty)| {
-                            format!("{} {value}", self.llvm_type(ty).unwrap_or_default())
-                        })
-                        .collect::<Vec<_>>()
-                        .join(", ");
+                    let rendered = values.join(", ");
                     let result = self.fresh("%call");
                     let ret = self.declared_return(decl);
                     if ret == Ty::Void {
@@ -1062,7 +1748,34 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
-            ExprKind::Move(inner) | ExprKind::Copy(inner) => self.gen_expr(inner, expected),
+            ExprKind::Move(inner) => self.gen_expr(inner, expected),
+            ExprKind::Copy(inner) => {
+                let ty = self.infer(inner, expected)?.concretize();
+                if !self.ty_contains_slice(&ty) {
+                    return self.gen_expr(inner, expected);
+                }
+                self.ensure_clone_helper(&ty)?;
+                let value = self.gen_expr(inner, Some(&ty))?;
+                let helper = self.clone_helper_name(&ty);
+                let result = self.fresh("%clone");
+                if matches!(ty, Ty::Slice(_)) {
+                    self.current.line(format!(
+                        "{result} = call %LoiSlice @{helper}(%LoiSlice {value}, i64 {}, i64 {})",
+                        expr.span.line, expr.span.column
+                    ));
+                } else {
+                    let source = self.fresh("%clone.src");
+                    let llvm = self.llvm_type(&ty)?;
+                    self.current.line(format!("{source} = alloca {llvm}"));
+                    self.current
+                        .line(format!("store {llvm} {value}, ptr {source}"));
+                    self.current.line(format!(
+                        "{result} = call {llvm} @{helper}(ptr {source}, i64 {}, i64 {})",
+                        expr.span.line, expr.span.column
+                    ));
+                }
+                Ok(result)
+            }
             ExprKind::SliceLiteral { elements, .. } => {
                 let ty = self.infer(expr, expected)?;
                 let Ty::Slice(element) = ty else {
@@ -1095,8 +1808,39 @@ impl<'a> Emitter<'a> {
                 }
                 Ok(slice)
             }
-            ExprKind::InterfaceLiteral { .. } => {
-                Err("LLVM backend does not support shape literals".to_string())
+            ExprKind::InterfaceLiteral { name, fields, .. } => {
+                let shape_ty = Ty::Named(name.clone());
+                let llvm = self.llvm_type(&shape_ty)?;
+                let declared = self
+                    .shapes
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                let defaults = self.shape_defaults.get(name).cloned().unwrap_or_default();
+                let mut value = "undef".to_string();
+                for (index, (field_name, field_type)) in declared.iter().enumerate() {
+                    let ty = self.ast_type(field_type)?;
+                    let init = fields
+                        .iter()
+                        .find(|init| &init.name == field_name)
+                        .map(|init| init.value.clone())
+                        .or_else(|| defaults.get(field_name).cloned());
+                    let (inferred, code) = match init {
+                        Some(expr) => (
+                            self.infer(&expr, Some(&ty))?,
+                            self.gen_expr(&expr, Some(&ty))?,
+                        ),
+                        None => (ty.clone(), self.zero_value(&ty)?),
+                    };
+                    let code = self.coerce(&code, &inferred, &ty)?;
+                    let next = self.fresh("%shape");
+                    self.current.line(format!(
+                        "{next} = insertvalue {llvm} {value}, {} {code}, {index}",
+                        self.llvm_type(&ty)?
+                    ));
+                    value = next;
+                }
+                Ok(value)
             }
             ExprKind::Alloc {
                 target,
@@ -1124,18 +1868,39 @@ impl<'a> Emitter<'a> {
                 Ok("void".to_string())
             }
             ExprKind::Member { base, field } => {
-                if field != "len" {
+                if let ExprKind::Ident(name) = &base.kind
+                    && let Some(variants) = self.marks.get(name)
+                    && let Some((_, index)) = variants.iter().find(|(variant, _)| variant == field)
+                {
+                    return Ok(index.to_string());
+                }
+                if self.choice_variant_reference(expr).is_some() {
+                    return Err(format!(
+                        "LLVM backend: choice variant '{field}' is only valid in an 'is' test"
+                    ));
+                }
+                let base_ty = self.infer(base, None)?.concretize();
+                if matches!(base_ty, Ty::Choice(_)) {
+                    return self.gen_choice_payload(base, field, expr.span);
+                }
+                if field == "len" && matches!(base_ty, Ty::Slice(_)) {
+                    let base_code = self.gen_expr(base, Some(&base_ty))?;
+                    let length = self.fresh("%len");
+                    self.current
+                        .line(format!("{length} = extractvalue %LoiSlice {base_code}, 1"));
+                    return Ok(length);
+                }
+                let Ty::Named(name) = &base_ty else {
                     return Err("LLVM backend does not support field access".to_string());
-                }
-                let base_ty = self.infer(base, None)?;
-                if !matches!(base_ty, Ty::Slice(_)) {
-                    return Err("LLVM backend: 'len' requires a slice".to_string());
-                }
+                };
+                let (index, _) = self.shape_field(name, field)?;
                 let base_code = self.gen_expr(base, Some(&base_ty))?;
-                let length = self.fresh("%len");
-                self.current
-                    .line(format!("{length} = extractvalue %LoiSlice {base_code}, 1"));
-                Ok(length)
+                let result = self.fresh("%field");
+                self.current.line(format!(
+                    "{result} = extractvalue {} {base_code}, {index}",
+                    llvm_type_name(name)
+                ));
+                Ok(result)
             }
             ExprKind::Index { base, index } => {
                 let base_ty = self.infer(base, None)?;
@@ -1167,6 +1932,150 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// `value is Choice.Variant` compares the tag, matching the C11 backend's
+    /// `loi_f_tag` test without narrowing or constructing a payload.
+    fn gen_is_expr(&mut self, left: &Expr, right: &Expr) -> Result<String, String> {
+        let left_ty = self.infer(left, None)?.concretize();
+        let Ty::Choice(choice) = &left_ty else {
+            return Err(format!(
+                "LLVM backend: 'is' requires a choice on the left, found '{left_ty}'"
+            ));
+        };
+        let Some((name, _, index)) = self.choice_variant_reference(right) else {
+            return Err("LLVM backend: 'is' requires a 'Choice.Variant' on the right".to_string());
+        };
+        if name != choice {
+            return Err(format!(
+                "LLVM backend: 'is' compares '{choice}' with variant of '{name}'"
+            ));
+        }
+        let value = self.gen_expr(left, Some(&left_ty))?;
+        let llvm = self.llvm_type(&left_ty)?;
+        let tag = self.fresh("%choice.tag");
+        self.current
+            .line(format!("{tag} = extractvalue {llvm} {value}, 0"));
+        let result = self.fresh("%choice.is");
+        self.current
+            .line(format!("{result} = icmp eq i32 {tag}, {index}"));
+        Ok(result)
+    }
+
+    /// Construct `Choice.Variant(value)` by storing the payload into the
+    /// integer backing array, mirroring the C11 compound literal union store.
+    fn gen_choice_constructor(
+        &mut self,
+        choice: &str,
+        variant: &str,
+        value: &Expr,
+    ) -> Result<String, String> {
+        let (index, payload_ty) = {
+            let info = self
+                .choices
+                .get(choice)
+                .ok_or_else(|| format!("LLVM backend could not resolve choice '{choice}'"))?;
+            let entry = info
+                .variants
+                .iter()
+                .find(|candidate| candidate.name == variant)
+                .ok_or_else(|| {
+                    format!("LLVM backend: choice '{choice}' has no variant '{variant}'")
+                })?;
+            (entry.index, self.ast_type(&entry.ty)?)
+        };
+        let inferred = self.infer(value, Some(&payload_ty))?;
+        let code = self.gen_expr(value, Some(&payload_ty))?;
+        let code = self.coerce(&code, &inferred, &payload_ty)?;
+        let choice_ty = Ty::Choice(choice.to_string());
+        let llvm = self.llvm_type(&choice_ty)?;
+        let layout = self.choice_layout(choice)?;
+        let payload_llvm = self.llvm_type(&payload_ty)?;
+        let temporary = self.fresh("%choice.payload");
+        self.current
+            .line(format!("{temporary} = alloca {}", layout.backing));
+        let pointer = self.fresh("%choice.payload.ptr");
+        self.current.line(format!(
+            "{pointer} = bitcast ptr {temporary} to {payload_llvm}*"
+        ));
+        self.current
+            .line(format!("store {payload_llvm} {code}, ptr {pointer}"));
+        let bits = self.fresh("%choice.bits");
+        self.current
+            .line(format!("{bits} = load {}, ptr {temporary}", layout.backing));
+        let tagged = self.fresh("%choice.tagged");
+        self.current.line(format!(
+            "{tagged} = insertvalue {llvm} undef, i32 {index}, 0"
+        ));
+        let result = self.fresh("%choice");
+        self.current.line(format!(
+            "{result} = insertvalue {llvm} {tagged}, {} {bits}, 1",
+            layout.backing
+        ));
+        Ok(result)
+    }
+
+    /// Checked payload read. A wrong variant aborts with the same diagnostic
+    /// text and source position as the C11 getter.
+    fn gen_choice_payload(
+        &mut self,
+        base: &Expr,
+        field: &str,
+        span: Span,
+    ) -> Result<String, String> {
+        let choice_ty = self.infer(base, None)?.concretize();
+        let Ty::Choice(choice) = &choice_ty else {
+            return Err("LLVM backend: payload access requires a choice".to_string());
+        };
+        let (choice_name, index, payload_ty) = {
+            let info = self
+                .choices
+                .get(choice)
+                .ok_or_else(|| format!("LLVM backend could not resolve choice '{choice}'"))?;
+            let entry = info
+                .variants
+                .iter()
+                .find(|candidate| candidate.name == field)
+                .ok_or_else(|| {
+                    format!("LLVM backend: choice '{choice}' has no variant '{field}'")
+                })?;
+            (choice.clone(), entry.index, self.ast_type(&entry.ty)?)
+        };
+        let llvm = self.llvm_type(&choice_ty)?;
+        let value = self.gen_expr(base, Some(&choice_ty))?;
+        let temporary = self.fresh("%choice.value");
+        self.current.line(format!("{temporary} = alloca {llvm}"));
+        self.current
+            .line(format!("store {llvm} {value}, ptr {temporary}"));
+        let tag_pointer = self.fresh("%choice.tag.ptr");
+        self.current.line(format!(
+            "{tag_pointer} = getelementptr {llvm}, ptr {temporary}, i32 0, i32 0"
+        ));
+        let tag = self.fresh("%choice.tag");
+        self.current
+            .line(format!("{tag} = load i32, ptr {tag_pointer}"));
+        let wrong = self.fresh("%choice.wrong");
+        self.current
+            .line(format!("{wrong} = icmp ne i32 {tag}, {index}"));
+        self.checked_fail(
+            &wrong,
+            &format!("choice '{choice_name}' does not hold '{field}'"),
+            span,
+        );
+        let backing_pointer = self.fresh("%choice.payload.ptr");
+        self.current.line(format!(
+            "{backing_pointer} = getelementptr {llvm}, ptr {temporary}, i32 0, i32 1"
+        ));
+        let payload_llvm = self.llvm_type(&payload_ty)?;
+        let typed_pointer = self.fresh("%choice.payload.typed");
+        self.current.line(format!(
+            "{typed_pointer} = bitcast ptr {backing_pointer} to {payload_llvm}*"
+        ));
+        let result = self.fresh("%choice.payload");
+        self.current.line(format!(
+            "{result} = load {payload_llvm}, ptr {typed_pointer}"
+        ));
+        Ok(result)
+    }
+
     fn gen_logical(&mut self, op: BinaryOp, left: &Expr, right: &Expr) -> Result<String, String> {
         let left = self.gen_expr(left, Some(&Ty::Bool))?;
         let rhs_label = self.fresh_label("logic.rhs");
@@ -1194,7 +2103,12 @@ impl<'a> Emitter<'a> {
         Ok(loaded)
     }
 
-    fn gen_intrinsic(&mut self, name: &str, args: &[CallArg]) -> Result<String, String> {
+    fn gen_intrinsic(
+        &mut self,
+        name: &str,
+        args: &[CallArg],
+        span: &Span,
+    ) -> Result<String, String> {
         match name {
             "callback" => {
                 let (decl, _) = self.callback_target(args)?;
@@ -1219,7 +2133,7 @@ impl<'a> Emitter<'a> {
                     "@stderr"
                 });
                 self.current.line(format!(
-                    "call i32 @fwrite(ptr {data}, i64 1, i64 {length}, ptr {stream})"
+                    "call i64 @fwrite(ptr {data}, i64 1, i64 {length}, ptr {stream})"
                 ));
                 Ok("void".to_string())
             }
@@ -1236,7 +2150,7 @@ impl<'a> Emitter<'a> {
                     .line(format!("{length} = extractvalue %LoiSlice {slice}, 1"));
                 let stream = self.load_stream("@stderr");
                 self.current.line(format!(
-                    "call i32 @fwrite(ptr {data}, i64 1, i64 {length}, ptr {stream})"
+                    "call i64 @fwrite(ptr {data}, i64 1, i64 {length}, ptr {stream})"
                 ));
                 self.current.line("call void @exit(i32 1)".to_string());
                 Ok("void".to_string())
@@ -1301,7 +2215,129 @@ impl<'a> Emitter<'a> {
                     .line(format!("call void @loi_print_float(double {value})"));
                 Ok("void".to_string())
             }
-            "sqrt" | "floor" | "ceil" | "fabs" | "pow" => {
+            "printf" => {
+                let fmt_arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'printf' requires a format string".to_string())?;
+                let ExprKind::String(text) = &fmt_arg.value.kind else {
+                    return Err(
+                        "LLVM backend: 'printf' format must be a string literal".to_string()
+                    );
+                };
+                let pieces = crate::format::parse_format(text)
+                    .map_err(|message| format!("LLVM backend: invalid printf format: {message}"))?;
+                let specs = pieces
+                    .iter()
+                    .filter_map(|piece| match piece {
+                        crate::format::FormatPiece::Spec(spec) => Some(spec),
+                        crate::format::FormatPiece::Text(_) => None,
+                    })
+                    .collect::<Vec<_>>();
+                if specs.len() != args.len() - 1 {
+                    return Err(format!(
+                        "LLVM backend: 'printf' format expects {} argument(s), found {}",
+                        specs.len(),
+                        args.len() - 1
+                    ));
+                }
+
+                let mut operands = Vec::new();
+                for (spec, arg) in specs.iter().zip(args.iter().skip(1)) {
+                    use crate::format::FormatKind;
+                    let kind = spec.kind().ok_or_else(|| {
+                        format!("LLVM backend: unsupported printf conversion '{}'", spec.raw)
+                    })?;
+                    match kind {
+                        FormatKind::SignedInt | FormatKind::UnsignedInt => {
+                            let ty = if matches!(spec.length.as_str(), "l" | "ll" | "j" | "z" | "t")
+                            {
+                                Ty::I64
+                            } else {
+                                Ty::I32
+                            };
+                            let inferred = self.infer(&arg.value, Some(&ty))?;
+                            let value = self.gen_expr(&arg.value, Some(&ty))?;
+                            let value = self.coerce(&value, &inferred, &ty)?;
+                            let llvm = self.llvm_type(&ty)?;
+                            operands.push(format!("{llvm} {value}"));
+                        }
+                        FormatKind::Float => {
+                            if spec.length == "L" {
+                                return Err(
+                                    "LLVM backend: '%Lf' needs the C backend for long double"
+                                        .to_string(),
+                                );
+                            }
+                            let inferred = self.infer(&arg.value, Some(&Ty::F64))?;
+                            let value = self.gen_expr(&arg.value, Some(&Ty::F64))?;
+                            let value = self.coerce(&value, &inferred, &Ty::F64)?;
+                            operands.push(format!("double {value}"));
+                        }
+                        FormatKind::Char => {
+                            let inferred = self.infer(&arg.value, Some(&Ty::I32))?;
+                            let value = self.gen_expr(&arg.value, Some(&Ty::I32))?;
+                            let value = self.coerce(&value, &inferred, &Ty::I32)?;
+                            operands.push(format!("i32 {value}"));
+                        }
+                        FormatKind::Str => {
+                            let value = self.gen_expr(&arg.value, Some(&Ty::CStr))?;
+                            operands.push(format!("ptr {value}"));
+                        }
+                    }
+                }
+
+                let fmt = self.gep_string(text);
+                if operands.is_empty() {
+                    self.current
+                        .line(format!("call i32 (ptr, ...) @printf(ptr {fmt})"));
+                } else {
+                    self.current.line(format!(
+                        "call i32 (ptr, ...) @printf(ptr {}, {})",
+                        fmt,
+                        operands.join(", ")
+                    ));
+                }
+                Ok("void".to_string())
+            }
+            "read_line" => {
+                self.uses_read_line = true;
+                let result = self.fresh("%read_line");
+                self.current.line(format!(
+                    "{result} = call %LoiSlice @loi_read_line(i64 {}, i64 {})",
+                    span.line, span.column
+                ));
+                Ok(result)
+            }
+            "read_file" => {
+                self.uses_file_io = true;
+                let arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'read_file' requires a path".to_string())?;
+                let path = self.gen_expr(&arg.value, None)?;
+                let result = self.fresh("%read_file");
+                self.current.line(format!(
+                    "{result} = call %LoiSlice @loi_read_file(%LoiSlice {path}, i64 {}, i64 {})",
+                    span.line, span.column
+                ));
+                Ok(result)
+            }
+            "write_file" => {
+                self.uses_file_io = true;
+                let path_arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'write_file' requires a path".to_string())?;
+                args.get(1)
+                    .ok_or_else(|| "LLVM backend: 'write_file' requires data".to_string())?;
+                let path = self.gen_expr(&path_arg.value, None)?;
+                let data = self.gen_expr(&args[1].value, None)?;
+                let result = self.fresh("%write_file");
+                self.current.line(format!(
+                    "{result} = call i1 @loi_write_file(%LoiSlice {path}, %LoiSlice {data}, i64 {}, i64 {})",
+                    span.line, span.column
+                ));
+                Ok(result)
+            }
+            "sqrt" | "floor" | "ceil" | "fabs" | "pow" | "fmod" => {
                 let mut values = Vec::new();
                 for arg in args {
                     values.push(self.gen_expr(&arg.value, Some(&Ty::F64))?);
@@ -1317,8 +2353,195 @@ impl<'a> Emitter<'a> {
                     .line(format!("{result} = call double @{name}({operands})"));
                 Ok(result)
             }
-            "format" => {
-                Err("LLVM backend does not support 'format' yet; use the C backend".to_string())
+            "clock_time" => {
+                let result = self.fresh("%clock_time");
+                self.current
+                    .line(format!("{result} = call i64 @time(ptr null)"));
+                Ok(result)
+            }
+            "sleep_ms" => {
+                let arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'sleep_ms' requires milliseconds".to_string())?;
+                let inferred = self.infer(&arg.value, Some(&Ty::I32))?;
+                let value = self.gen_expr(&arg.value, Some(&Ty::I32))?;
+                let value = self.coerce(&value, &inferred, &Ty::I32)?;
+                self.uses_sleep_ms = true;
+                self.current
+                    .line(format!("call void @loi_sleep_ms(i32 {value})"));
+                Ok("void".to_string())
+            }
+            "format" | "fmt::" => {
+                let fmt_arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'format' requires a template".to_string())?;
+                let ExprKind::String(text) = &fmt_arg.value.kind else {
+                    return Err(
+                        "LLVM backend: 'format' template must be a string literal".to_string()
+                    );
+                };
+                use crate::format::BracedPiece;
+                let pieces = crate::format::parse_braced_format(text)
+                    .map_err(|message| format!("LLVM backend: invalid format: {message}"))?;
+                let placeholders = pieces
+                    .iter()
+                    .filter(|piece| matches!(piece, BracedPiece::Placeholder))
+                    .count();
+                if placeholders != args.len().saturating_sub(1) {
+                    return Err(format!(
+                        "LLVM backend: 'format' expects {placeholders} argument(s), found {}",
+                        args.len().saturating_sub(1)
+                    ));
+                }
+
+                #[derive(Clone, Copy)]
+                enum FormatArgKind {
+                    Float,
+                    Bool,
+                    CStr,
+                    ByteSlice,
+                    Unsigned,
+                    Signed,
+                }
+
+                let mut fmt_c = String::new();
+                let mut specs: Vec<(FormatArgKind, &Expr)> = Vec::new();
+                for piece in &pieces {
+                    match piece {
+                        BracedPiece::Text(part) => {
+                            for ch in part.chars() {
+                                if ch == '%' {
+                                    fmt_c.push_str("%%");
+                                } else {
+                                    fmt_c.push(ch);
+                                }
+                            }
+                        }
+                        BracedPiece::Placeholder => {
+                            let arg = &args[specs.len() + 1].value;
+                            let ty = self.infer(arg, None)?.concretize();
+                            let (kind, conversion) = if ty.is_float() {
+                                (FormatArgKind::Float, "%g")
+                            } else if matches!(ty, Ty::Bool) {
+                                (FormatArgKind::Bool, "%s")
+                            } else if matches!(ty, Ty::CStr) {
+                                (FormatArgKind::CStr, "%s")
+                            } else if matches!(&ty, Ty::Slice(inner) if inner.as_ref() == &Ty::U8) {
+                                (FormatArgKind::ByteSlice, "%.*s")
+                            } else if matches!(ty, Ty::U8 | Ty::U16 | Ty::U32 | Ty::U64) {
+                                (FormatArgKind::Unsigned, "%llu")
+                            } else {
+                                (FormatArgKind::Signed, "%lld")
+                            };
+                            fmt_c.push_str(conversion);
+                            specs.push((kind, arg));
+                        }
+                    }
+                }
+
+                let mut operands = Vec::new();
+                for (kind, arg) in specs {
+                    match kind {
+                        FormatArgKind::Float => {
+                            let inferred = self.infer(arg, Some(&Ty::F64))?;
+                            let value = self.gen_expr(arg, Some(&Ty::F64))?;
+                            let value = self.coerce(&value, &inferred, &Ty::F64)?;
+                            operands.push(format!("double {value}"));
+                        }
+                        FormatArgKind::Bool => {
+                            let value = self.gen_expr(arg, Some(&Ty::Bool))?;
+                            let yes = self.gep_string("true");
+                            let no = self.gep_string("false");
+                            let selected = self.fresh("%format.bool");
+                            self.current.line(format!(
+                                "{selected} = select i1 {value}, ptr {yes}, ptr {no}"
+                            ));
+                            operands.push(format!("ptr {selected}"));
+                        }
+                        FormatArgKind::CStr => {
+                            let inferred = self.infer(arg, Some(&Ty::CStr))?;
+                            let value = self.gen_expr(arg, Some(&Ty::CStr))?;
+                            let value = self.coerce(&value, &inferred, &Ty::CStr)?;
+                            operands.push(format!("ptr {value}"));
+                        }
+                        FormatArgKind::ByteSlice => {
+                            let ty = Ty::Slice(Box::new(Ty::U8));
+                            let inferred = self.infer(arg, Some(&ty))?;
+                            let value = self.gen_expr(arg, Some(&ty))?;
+                            let value = self.coerce(&value, &inferred, &ty)?;
+                            let len = self.fresh("%format.len");
+                            let data = self.fresh("%format.data");
+                            let precision = self.fresh("%format.precision");
+                            self.current
+                                .line(format!("{len} = extractvalue %LoiSlice {value}, 1"));
+                            self.current
+                                .line(format!("{data} = extractvalue %LoiSlice {value}, 0"));
+                            self.current
+                                .line(format!("{precision} = trunc i64 {len} to i32"));
+                            operands.push(format!("i32 {precision}"));
+                            operands.push(format!("ptr {data}"));
+                        }
+                        FormatArgKind::Unsigned => {
+                            let inferred = self.infer(arg, Some(&Ty::U64))?;
+                            let value = self.gen_expr(arg, Some(&Ty::U64))?;
+                            let value = self.coerce(&value, &inferred, &Ty::U64)?;
+                            operands.push(format!("i64 {value}"));
+                        }
+                        FormatArgKind::Signed => {
+                            let inferred = self.infer(arg, Some(&Ty::I64))?;
+                            let value = self.gen_expr(arg, Some(&Ty::I64))?;
+                            let value = self.coerce(&value, &inferred, &Ty::I64)?;
+                            operands.push(format!("i64 {value}"));
+                        }
+                    }
+                }
+
+                let fmt = self.gep_string(&fmt_c);
+                let needed = self.fresh("%format.needed");
+                let measure = if operands.is_empty() {
+                    format!(
+                        "{needed} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0, ptr {fmt})"
+                    )
+                } else {
+                    format!(
+                        "{needed} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0, ptr {fmt}, {})",
+                        operands.join(", ")
+                    )
+                };
+                self.current.line(measure);
+                let size = self.fresh("%format.size");
+                let allocation = self.fresh("%format.allocation");
+                let data = self.fresh("%format.buffer");
+                self.current
+                    .line(format!("{size} = zext i32 {needed} to i64"));
+                self.current
+                    .line(format!("{allocation} = add i64 {size}, 1"));
+                self.current.line(format!(
+                    "{data} = call ptr @loi_alloc(i64 {allocation}, i64 {}, i64 {})",
+                    span.line, span.column
+                ));
+                let written = self.fresh("%format.written");
+                let write = if operands.is_empty() {
+                    format!(
+                        "{written} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr {data}, i64 {allocation}, ptr {fmt})"
+                    )
+                } else {
+                    format!(
+                        "{written} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr {data}, i64 {allocation}, ptr {fmt}, {})",
+                        operands.join(", ")
+                    )
+                };
+                self.current.line(write);
+                let _ = written;
+                let tagged = self.fresh("%format.tagged");
+                self.current.line(format!(
+                    "{tagged} = insertvalue %LoiSlice undef, ptr {data}, 0"
+                ));
+                let result = self.fresh("%format");
+                self.current.line(format!(
+                    "{result} = insertvalue %LoiSlice {tagged}, i64 {size}, 1"
+                ));
+                Ok(result)
             }
             _ => Err(format!("LLVM backend does not support intrinsic '{name}'")),
         }
@@ -1338,6 +2561,21 @@ impl<'a> Emitter<'a> {
                 } else if name == "callback" {
                     self.validate_type(ty)?;
                     Ok(Ty::Callback(CallbackSig::fixed()))
+                } else if name == "cstr" {
+                    self.validate_type(ty)?;
+                    Ok(Ty::CStr)
+                } else if self.shapes.contains_key(name) {
+                    self.validate_type(ty)?;
+                    Ok(Ty::Named(name.clone()))
+                } else if self.marks.contains_key(name) {
+                    self.validate_type(ty)?;
+                    Ok(Ty::Mark(name.clone()))
+                } else if self.opaques.contains(name) {
+                    self.validate_type(ty)?;
+                    Ok(Ty::Opaque(name.clone()))
+                } else if self.choices.contains_key(name) {
+                    self.validate_choice(name)?;
+                    Ok(Ty::Choice(name.clone()))
                 } else {
                     self.validate_type(ty)?;
                     Ok(Ty::Error)
@@ -1356,6 +2594,32 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Payload backing layout for a choice. The C11 backend uses a union whose
+    /// alignment is the largest payload alignment; an integer array with that
+    /// element width gives LLVM the same size and alignment.
+    fn choice_layout(&self, name: &str) -> Result<ChoiceLayout, String> {
+        let info = self
+            .choices
+            .get(name)
+            .ok_or_else(|| format!("LLVM backend could not resolve choice '{name}'"))?;
+        let mut max_size = 1i64;
+        let mut max_align = 1i64;
+        for variant in &info.variants {
+            let ty = self.ast_type(&variant.ty)?;
+            let (size, alignment) = self.value_layout(&ty, &mut Vec::new())?;
+            max_size = max_size.max(size);
+            max_align = max_align.max(alignment);
+        }
+        let alignment = max_align.clamp(1, 8);
+        let words = (max_size + alignment - 1) / alignment;
+        let align_bits = (alignment * 8) as u32;
+        Ok(ChoiceLayout {
+            backing: format!("[{words} x i{align_bits}]"),
+            element: format!("i{align_bits}"),
+            words,
+        })
+    }
+
     fn llvm_type(&self, ty: &Ty) -> Result<String, String> {
         match ty {
             Ty::I8 | Ty::U8 => Ok("i8".to_string()),
@@ -1366,6 +2630,13 @@ impl<'a> Emitter<'a> {
             Ty::F32 => Ok("float".to_string()),
             Ty::F64 | Ty::FloatLiteral => Ok("double".to_string()),
             Ty::Void => Ok("void".to_string()),
+            Ty::CStr => Ok("ptr".to_string()),
+            // `opaque` handles are foreign pointers in the C11 ABI.
+            Ty::Opaque(_) => Ok("ptr".to_string()),
+            // Marks are payload-free tags; C11 emits them as `uint32_t`.
+            Ty::Mark(_) => Ok("i32".to_string()),
+            Ty::Named(name) if self.shapes.contains_key(name) => Ok(llvm_type_name(name)),
+            Ty::Choice(name) => Ok(llvm_type_name(name)),
             Ty::Slice(_) => Ok("%LoiSlice".to_string()),
             // Callback signatures are checked separately; the LLVM ABI is the
             // same opaque function pointer used by the C11 backend.
@@ -1374,12 +2645,357 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    fn global_type(&self, name: &str) -> Result<Ty, String> {
+        let decl = self
+            .globals
+            .get(name)
+            .ok_or_else(|| format!("LLVM backend could not resolve global '{name}'"))?;
+        if let Some(ty) = &decl.ty {
+            return self.ast_type(ty);
+        }
+        if let Ok(ty) = self.infer(&decl.value, None) {
+            return Ok(ty.concretize());
+        }
+        use crate::const_eval::ConstValue;
+        Ok(match self.global_values.get(name) {
+            Some(ConstValue::Float(_)) => Ty::F64,
+            Some(ConstValue::Bool(_)) => Ty::Bool,
+            Some(ConstValue::String(_)) => Ty::Slice(Box::new(Ty::U8)),
+            Some(ConstValue::CStr(_)) => Ty::CStr,
+            Some(ConstValue::Slice { element, .. }) => Ty::Slice(Box::new(element.clone())),
+            Some(ConstValue::Mark { name, .. }) => Ty::Mark(name.clone()),
+            Some(ConstValue::Shape { name, .. }) => Ty::Named(name.clone()),
+            Some(ConstValue::Choice { name, .. }) => Ty::Choice(name.clone()),
+            _ => Ty::I32,
+        })
+    }
+
+    /// File-scope bindings are emitted as internal globals with the same symbol
+    /// shape as the C11 backend. Constant initializers are folded by the shared
+    /// const evaluator, so `comptime` values agree across backends.
+    fn emit_globals(&self) -> Result<String, String> {
+        let mut out = String::new();
+        for name in &self.global_order {
+            let ty = self.global_type(name)?;
+            let llvm = self.llvm_type(&ty)?;
+            let symbol = format!("@loi_g_{name}");
+            let Some(value) = self.global_values.get(name) else {
+                out.push_str(&format!(
+                    "{symbol} = internal global {llvm} {}\n",
+                    self.zero_value(&ty)?
+                ));
+                continue;
+            };
+            let (initializer, arrays) = self.global_const(value, &ty, name)?;
+            for array in arrays {
+                out.push_str(&array);
+                out.push('\n');
+            }
+            out.push_str(&format!(
+                "{symbol} = internal global {llvm} {initializer}\n"
+            ));
+        }
+        if !out.is_empty() {
+            out.push('\n');
+        }
+        Ok(out)
+    }
+
+    fn global_const(
+        &self,
+        value: &crate::const_eval::ConstValue,
+        ty: &Ty,
+        name: &str,
+    ) -> Result<(String, Vec<String>), String> {
+        use crate::const_eval::ConstValue;
+        match value {
+            ConstValue::Void => Ok(("0".to_string(), Vec::new())),
+            ConstValue::Int(_) | ConstValue::UInt(_) => {
+                Ok((self.const_integer(value, ty)?, Vec::new()))
+            }
+            ConstValue::Float(number) => Ok((Self::const_float(*number, ty), Vec::new())),
+            ConstValue::Bool(flag) => Ok((flag.to_string(), Vec::new())),
+            ConstValue::Mark {
+                name: mark,
+                variant,
+            } => {
+                let variants = self
+                    .marks
+                    .get(mark)
+                    .ok_or_else(|| format!("LLVM backend could not resolve mark '{mark}'"))?;
+                let (_, index) =
+                    variants
+                        .iter()
+                        .find(|(key, _)| key == variant)
+                        .ok_or_else(|| {
+                            format!("LLVM backend: mark '{mark}' has no variant '{variant}'")
+                        })?;
+                Ok((index.to_string(), Vec::new()))
+            }
+            ConstValue::String(text) => {
+                let array = format!("@loi_g_{name}.data");
+                let definition = format!(
+                    "{array} = internal constant [{} x i8] c\"{}\"",
+                    text.len() + 1,
+                    escape(text)
+                );
+                Ok((
+                    format!("{{ ptr {array}, i64 {} }}", text.len()),
+                    vec![definition],
+                ))
+            }
+            ConstValue::CStr(text) => {
+                let array = format!("@loi_g_{name}.data");
+                let definition = format!(
+                    "{array} = internal constant [{} x i8] c\"{}\"",
+                    text.len() + 1,
+                    escape(text)
+                );
+                Ok((format!("ptr {array}"), vec![definition]))
+            }
+            ConstValue::Slice {
+                element,
+                values: items,
+            } => {
+                let element_llvm = self.llvm_type(element)?;
+                let values = items
+                    .iter()
+                    .map(|item| self.typed_const(item, element))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let array = format!("@loi_g_{name}.data");
+                let definition = if values.is_empty() {
+                    format!("{array} = internal constant [0 x {element_llvm}] zeroinitializer")
+                } else {
+                    format!(
+                        "{array} = internal constant [{} x {element_llvm}] [{}]",
+                        values.len(),
+                        values.join(", ")
+                    )
+                };
+                Ok((
+                    format!("{{ ptr {array}, i64 {} }}", values.len()),
+                    vec![definition],
+                ))
+            }
+            ConstValue::Shape {
+                name: shape,
+                fields,
+            } => {
+                let declared = self
+                    .shapes
+                    .get(shape)
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{shape}'"))?;
+                let mut values = Vec::new();
+                for (field, field_type) in declared {
+                    let ty = self.ast_type(field_type)?;
+                    let value = fields
+                        .iter()
+                        .find(|(key, _)| key == field)
+                        .map(|(_, value)| value)
+                        .ok_or_else(|| {
+                            format!("LLVM backend: shape '{shape}' has no field '{field}'")
+                        })?;
+                    values.push(self.typed_const(value, &ty)?);
+                }
+                Ok((format!("{{ {} }}", values.join(", ")), Vec::new()))
+            }
+            ConstValue::Choice { .. } => Ok((self.const_scalar(value, ty)?, Vec::new())),
+            ConstValue::Code(_) => Err(format!(
+                "LLVM backend does not support global initializer for '{name}'"
+            )),
+        }
+    }
+
+    fn typed_const(
+        &self,
+        value: &crate::const_eval::ConstValue,
+        ty: &Ty,
+    ) -> Result<String, String> {
+        let llvm = self.llvm_type(ty)?;
+        Ok(format!("{} {}", llvm, self.const_scalar(value, ty)?))
+    }
+
+    /// Constant choice aggregate. Payloads restricted by the checker are
+    /// scalar-like, so their bit pattern can be placed in the integer backing
+    /// array. Shape payload constants would need a compile-time bitcast and
+    /// stay on the C11 path until such a case appears.
+    fn const_choice(
+        &self,
+        value: &crate::const_eval::ConstValue,
+        ty: &Ty,
+    ) -> Result<String, String> {
+        use crate::const_eval::ConstValue;
+        let ConstValue::Choice {
+            name: _,
+            variant,
+            payload,
+        } = value
+        else {
+            return Err("LLVM backend: expected a choice constant".to_string());
+        };
+        let Ty::Choice(choice) = ty else {
+            return Err("LLVM backend: expected a choice type".to_string());
+        };
+        let info = self
+            .choices
+            .get(choice)
+            .ok_or_else(|| format!("LLVM backend could not resolve choice '{choice}'"))?;
+        let entry = info
+            .variants
+            .iter()
+            .find(|candidate| candidate.name == *variant)
+            .ok_or_else(|| format!("LLVM backend: choice '{choice}' has no variant '{variant}'"))?;
+        let layout = self.choice_layout(choice)?;
+        let payload_ty = self.ast_type(&entry.ty)?;
+        let payload_word = match (&**payload, &payload_ty) {
+            (ConstValue::Float(number), Ty::F32) => format!("{}", (*number as f32).to_bits()),
+            (ConstValue::Float(number), _) => format!("{}", number.to_bits()),
+            (_, Ty::F32 | Ty::F64 | Ty::FloatLiteral) => {
+                return Err("LLVM backend cannot encode this float choice payload".to_string());
+            }
+            (ConstValue::Bool(flag), Ty::Bool) => u8::from(*flag).to_string(),
+            (ConstValue::Mark { name, variant }, Ty::Mark(expected)) => {
+                if name != expected {
+                    return Err(format!(
+                        "LLVM backend: choice payload mark '{name}' does not match '{expected}'"
+                    ));
+                }
+                let variants = self
+                    .marks
+                    .get(name)
+                    .ok_or_else(|| format!("LLVM backend could not resolve mark '{name}'"))?;
+                let (_, index) =
+                    variants
+                        .iter()
+                        .find(|(key, _)| key == variant)
+                        .ok_or_else(|| {
+                            format!("LLVM backend: mark '{name}' has no variant '{variant}'")
+                        })?;
+                index.to_string()
+            }
+            _ => self.const_integer(payload, &payload_ty)?,
+        };
+        let mut words = vec![format!("{} {}", layout.element, payload_word)];
+        words.extend(std::iter::repeat_n(
+            format!("{} 0", layout.element),
+            layout.words as usize - 1,
+        ));
+        Ok(format!(
+            "{{ i32 {}, {} [{}] }}",
+            entry.index,
+            layout.backing,
+            words.join(", ")
+        ))
+    }
+
+    fn const_scalar(
+        &self,
+        value: &crate::const_eval::ConstValue,
+        ty: &Ty,
+    ) -> Result<String, String> {
+        use crate::const_eval::ConstValue;
+        match value {
+            ConstValue::Int(_) | ConstValue::UInt(_) => self.const_integer(value, ty),
+            ConstValue::Float(number) => Ok(Self::const_float(*number, ty)),
+            ConstValue::Bool(flag) => Ok(flag.to_string()),
+            ConstValue::Mark { name, variant } => {
+                let variants = self
+                    .marks
+                    .get(name)
+                    .ok_or_else(|| format!("LLVM backend could not resolve mark '{name}'"))?;
+                let (_, index) =
+                    variants
+                        .iter()
+                        .find(|(key, _)| key == variant)
+                        .ok_or_else(|| {
+                            format!("LLVM backend: mark '{name}' has no variant '{variant}'")
+                        })?;
+                Ok(index.to_string())
+            }
+            ConstValue::Choice { .. } => self.const_choice(value, ty),
+            _ => Err("LLVM backend does not support this global initializer".to_string()),
+        }
+    }
+
+    /// LLVM literal floats need a decimal point or exponent; Rust's `Display`
+    /// prints integral values as bare integers (for example `55`), which clang
+    /// rejects in a `double` constant. `float` constants must also be exactly
+    /// representable, so they are emitted as the canonical bit pattern used by
+    /// clang for C11 `0.86f` literals.
+    fn const_float(number: f64, ty: &Ty) -> String {
+        if *ty == Ty::F32 {
+            let value = number as f32;
+            if value.is_nan() {
+                return "nan".to_string();
+            }
+            if value.is_infinite() {
+                return if value.is_sign_negative() {
+                    "-inf".to_string()
+                } else {
+                    "inf".to_string()
+                };
+            }
+            return format!("0x{:016X}", (value as f64).to_bits());
+        }
+        if number.is_nan() {
+            return "nan".to_string();
+        }
+        if number.is_infinite() {
+            return if number.is_sign_negative() {
+                "-inf".to_string()
+            } else {
+                "inf".to_string()
+            };
+        }
+        normalize_float_text(number.to_string())
+    }
+
+    fn const_integer(
+        &self,
+        value: &crate::const_eval::ConstValue,
+        ty: &Ty,
+    ) -> Result<String, String> {
+        use crate::const_eval::ConstValue;
+        let raw = match value {
+            ConstValue::Int(number) => *number as u128,
+            ConstValue::UInt(number) => *number,
+            _ => return Err("LLVM backend: expected an integer constant".to_string()),
+        };
+        let bits = match ty {
+            Ty::I8 | Ty::U8 => 8,
+            Ty::I16 | Ty::U16 => 16,
+            Ty::I32 | Ty::U32 | Ty::Mark(_) => 32,
+            _ => 64,
+        };
+        let masked = if bits == 64 {
+            raw
+        } else {
+            raw & ((1u128 << bits) - 1)
+        };
+        Ok(masked.to_string())
+    }
+
+    fn shape_field(&self, name: &str, field: &str) -> Result<(usize, Ty), String> {
+        let fields = self
+            .shapes
+            .get(name)
+            .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+        let index = fields
+            .iter()
+            .position(|(key, _)| key == field)
+            .ok_or_else(|| format!("LLVM backend: shape '{name}' has no field '{field}'"))?;
+        Ok((index, self.ast_type(&fields[index].1)?))
+    }
+
     fn zero_value(&self, ty: &Ty) -> Result<String, String> {
         match ty {
             Ty::Bool => Ok("false".to_string()),
             Ty::F32 | Ty::F64 | Ty::FloatLiteral => Ok("0.0".to_string()),
             Ty::Slice(_) => Ok("{ ptr null, i64 0 }".to_string()),
-            Ty::Callback(_) => Ok("null".to_string()),
+            Ty::Callback(_) | Ty::CStr | Ty::Opaque(_) => Ok("null".to_string()),
+            Ty::Mark(_) => Ok("0".to_string()),
+            Ty::Named(name) if self.shapes.contains_key(name) => Ok("zeroinitializer".to_string()),
+            Ty::Choice(_) => Ok("zeroinitializer".to_string()),
             _ if ty.is_integer() => Ok("0".to_string()),
             other => Err(format!(
                 "LLVM backend cannot make a zero value for '{other}'"
@@ -1387,21 +3003,299 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Byte size of a slice element. Only scalar elements are supported by the
-    /// LLVM slice ABI, so the sizes are static and match the C backend.
+    /// Byte size of a slice element. Scalars and scalar-only shapes have a
+    /// static layout that matches the C11 backend.
     fn element_size(&self, ty: &Ty) -> Result<i64, String> {
-        let size = match ty {
-            Ty::Bool | Ty::I8 | Ty::U8 => 1,
-            Ty::I16 | Ty::U16 => 2,
-            Ty::I32 | Ty::U32 | Ty::IntLiteral | Ty::F32 => 4,
-            Ty::I64 | Ty::U64 | Ty::F64 | Ty::FloatLiteral => 8,
+        Ok(self.value_layout(ty, &mut Vec::new())?.0)
+    }
+
+    /// `(size, alignment)` of a value stored in an LLVM slice. The rules mirror
+    /// the C11 struct layout for the scalar subset accepted by
+    /// `validate_slice_element`.
+    fn value_layout(&self, ty: &Ty, seen: &mut Vec<String>) -> Result<(i64, i64), String> {
+        let layout = match ty {
+            Ty::Bool | Ty::I8 | Ty::U8 => (1, 1),
+            Ty::I16 | Ty::U16 => (2, 2),
+            Ty::I32 | Ty::U32 | Ty::IntLiteral | Ty::F32 | Ty::Mark(_) => (4, 4),
+            Ty::I64 | Ty::U64 | Ty::F64 | Ty::FloatLiteral => (8, 8),
+            Ty::Opaque(_) => (8, 8),
+            Ty::Slice(_) => (16, 8),
+            Ty::Named(name) if self.shapes.contains_key(name) => {
+                if seen.iter().any(|entry| entry == name) {
+                    return Err(format!(
+                        "LLVM backend cannot size recursive shape '{name}' for a slice"
+                    ));
+                }
+                seen.push(name.clone());
+                let fields = self
+                    .shapes
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                let mut size = 0;
+                let mut alignment = 1;
+                for (_, field_type) in fields {
+                    let field = self.ast_type(&field_type)?;
+                    let (field_size, field_alignment) = self.value_layout(&field, seen)?;
+                    size = Self::align_up(size, field_alignment);
+                    size += field_size;
+                    alignment = alignment.max(field_alignment);
+                }
+                seen.pop();
+                (Self::align_up(size, alignment), alignment)
+            }
+            Ty::Choice(name) => {
+                if seen.iter().any(|entry| entry == name) {
+                    return Err(format!(
+                        "LLVM backend cannot size recursive choice '{name}' for a slice"
+                    ));
+                }
+                seen.push(name.clone());
+                let info = self
+                    .choices
+                    .get(name)
+                    .ok_or_else(|| format!("LLVM backend could not resolve choice '{name}'"))?;
+                let mut payload_size = 1i64;
+                let mut payload_align = 1i64;
+                for variant in &info.variants {
+                    let ty = self.ast_type(&variant.ty)?;
+                    let (size, alignment) = self.value_layout(&ty, seen)?;
+                    payload_size = payload_size.max(size);
+                    payload_align = payload_align.max(alignment);
+                }
+                seen.pop();
+                let alignment = payload_align.clamp(4, 8);
+                let offset = Self::align_up(4, alignment);
+                let words = (payload_size + alignment - 1) / alignment;
+                (
+                    Self::align_up(offset + words * alignment, alignment),
+                    alignment,
+                )
+            }
             other => {
                 return Err(format!(
                     "LLVM backend does not support slice element type '{other}'"
                 ));
             }
         };
-        Ok(size)
+        Ok(layout)
+    }
+
+    fn align_up(value: i64, alignment: i64) -> i64 {
+        (value + alignment - 1) / alignment * alignment
+    }
+
+    fn clone_suffix(&self, ty: &Ty) -> String {
+        let raw = match ty {
+            Ty::Slice(element) => format!("slice_{}", self.clone_suffix(element)),
+            other => other.to_string(),
+        };
+        raw.chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() {
+                    ch.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect()
+    }
+
+    fn clone_helper_name(&self, ty: &Ty) -> String {
+        format!("loi_clone_{}", self.clone_suffix(ty))
+    }
+
+    fn ty_contains_slice(&self, ty: &Ty) -> bool {
+        self.ty_contains_slice_seen(ty, &mut Vec::new())
+    }
+
+    fn ty_contains_slice_seen(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
+        match ty {
+            Ty::Slice(_) => true,
+            Ty::Named(name) if self.shapes.contains_key(name) && !seen.contains(name) => {
+                seen.push(name.clone());
+                let found = self.shapes.get(name).is_some_and(|fields| {
+                    fields.iter().any(|(_, field)| {
+                        self.ty_contains_slice_seen(
+                            &self.ast_type(field).unwrap_or(Ty::Error),
+                            seen,
+                        )
+                    })
+                });
+                seen.pop();
+                found
+            }
+            _ => false,
+        }
+    }
+
+    fn collect_clone_types(&self, ty: &Ty, out: &mut Vec<Ty>) {
+        if !self.ty_contains_slice(ty)
+            || out
+                .iter()
+                .any(|entry| self.clone_helper_name(entry) == self.clone_helper_name(ty))
+        {
+            return;
+        }
+        out.push(ty.clone());
+        match ty {
+            Ty::Slice(element) => self.collect_clone_types(element, out),
+            Ty::Named(name) => {
+                if let Some(fields) = self.shapes.get(name) {
+                    for (_, field) in fields {
+                        self.collect_clone_types(&self.ast_type(field).unwrap_or(Ty::Error), out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn clone_signature(&self, ty: &Ty) -> Result<(String, String), String> {
+        match ty {
+            Ty::Slice(_) => Ok((
+                "%LoiSlice".to_string(),
+                "%LoiSlice %src, i64 %line, i64 %column".to_string(),
+            )),
+            Ty::Named(name) if self.shapes.contains_key(name) => Ok((
+                llvm_type_name(name),
+                "ptr %src, i64 %line, i64 %column".to_string(),
+            )),
+            other => Err(format!(
+                "LLVM backend cannot build a clone helper for '{other}'"
+            )),
+        }
+    }
+
+    /// Emit deep-clone helpers for every owned slice reachable from `ty`. The
+    /// declarations are emitted before function bodies and the definitions
+    /// after the shared slice runtime, matching the C11 helper contract.
+    fn ensure_clone_helper(&mut self, ty: &Ty) -> Result<(), String> {
+        if !self.ty_contains_slice(ty) {
+            return Ok(());
+        }
+        let mut types = Vec::new();
+        self.collect_clone_types(ty, &mut types);
+        let mut pending = Vec::new();
+        for item in types {
+            let name = self.clone_helper_name(&item);
+            if self.clone_helpers_emitted.insert(name.clone()) {
+                pending.push((item, name));
+            }
+        }
+        for (item, name) in pending {
+            let definition = self.clone_definition(&item, &name)?;
+            self.clone_definitions.push_str(&definition);
+            self.clone_definitions.push('\n');
+        }
+        Ok(())
+    }
+
+    fn clone_definition(&self, ty: &Ty, name: &str) -> Result<String, String> {
+        let (result, params) = self.clone_signature(ty)?;
+        let mut lines = vec![
+            format!("define {result} @{name}({params}) {{"),
+            "entry:".to_string(),
+        ];
+        match ty {
+            Ty::Slice(element) => {
+                let element_llvm = self.llvm_type(element)?;
+                let element_size = self.element_size(element)?;
+                lines.push("%len = extractvalue %LoiSlice %src, 1".to_string());
+                lines.push(format!(
+                    "%result = call %LoiSlice @loi_alloc_slice(i64 %len, i64 {element_size}, i64 %line, i64 %column)"
+                ));
+                lines.push("%out = extractvalue %LoiSlice %result, 0".to_string());
+                lines.push("%in = extractvalue %LoiSlice %src, 0".to_string());
+                if self.ty_contains_slice(element) {
+                    let helper = self.clone_helper_name(element);
+                    lines.push("%i = alloca i64".to_string());
+                    lines.push("store i64 0, ptr %i".to_string());
+                    lines.push("br label %clone.cond".to_string());
+                    lines.push("clone.cond:".to_string());
+                    lines.push("%at = load i64, ptr %i".to_string());
+                    lines.push("%more = icmp ult i64 %at, %len".to_string());
+                    lines.push("br i1 %more, label %clone.body, label %clone.end".to_string());
+                    lines.push("clone.body:".to_string());
+                    lines.push(format!(
+                        "%src.elem = getelementptr {element_llvm}, ptr %in, i64 %at"
+                    ));
+                    lines.push(format!(
+                        "%dst.elem = getelementptr {element_llvm}, ptr %out, i64 %at"
+                    ));
+                    let argument = if matches!(&**element, Ty::Slice(_)) {
+                        lines.push(format!("%value = load {element_llvm}, ptr %src.elem"));
+                        format!("{element_llvm} %value")
+                    } else {
+                        "ptr %src.elem".to_string()
+                    };
+                    lines.push(format!(
+                        "%cloned = call {element_llvm} @{helper}({argument}, i64 %line, i64 %column)"
+                    ));
+                    lines.push(format!("store {element_llvm} %cloned, ptr %dst.elem"));
+                    lines.push("%next = add i64 %at, 1".to_string());
+                    lines.push("store i64 %next, ptr %i".to_string());
+                    lines.push("br label %clone.cond".to_string());
+                    lines.push("clone.end:".to_string());
+                } else {
+                    lines.push("%bytes = mul i64 %len, ".to_string() + &element_size.to_string());
+                    lines.push("call ptr @memcpy(ptr %out, ptr %in, i64 %bytes)".to_string());
+                }
+                lines.push("ret %LoiSlice %result".to_string());
+            }
+            Ty::Named(name) => {
+                let llvm = self.llvm_type(ty)?;
+                let fields = self
+                    .shapes
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                lines.push(format!("%result = alloca {llvm}"));
+                for (index, (_, field_type)) in fields.iter().enumerate() {
+                    let field = self.ast_type(field_type)?;
+                    let field_llvm = self.llvm_type(&field)?;
+                    lines.push(format!(
+                        "%src.field.{index} = getelementptr {llvm}, ptr %src, i32 0, i32 {index}"
+                    ));
+                    lines.push(format!(
+                        "%dst.field.{index} = getelementptr {llvm}, ptr %result, i32 0, i32 {index}"
+                    ));
+                    if self.ty_contains_slice(&field) {
+                        let helper = self.clone_helper_name(&field);
+                        let argument = if matches!(field, Ty::Slice(_)) {
+                            lines.push(format!(
+                                "%value.{index} = load {field_llvm}, ptr %src.field.{index}"
+                            ));
+                            format!("{field_llvm} %value.{index}")
+                        } else {
+                            format!("ptr %src.field.{index}")
+                        };
+                        lines.push(format!(
+                            "%cloned.{index} = call {field_llvm} @{helper}({argument}, i64 %line, i64 %column)"
+                        ));
+                        lines.push(format!(
+                            "store {field_llvm} %cloned.{index}, ptr %dst.field.{index}"
+                        ));
+                    } else {
+                        lines.push(format!(
+                            "%value.{index} = load {field_llvm}, ptr %src.field.{index}"
+                        ));
+                        lines.push(format!(
+                            "store {field_llvm} %value.{index}, ptr %dst.field.{index}"
+                        ));
+                    }
+                }
+                lines.push(format!("%done = load {llvm}, ptr %result"));
+                lines.push(format!("ret {llvm} %done"));
+            }
+            other => {
+                return Err(format!(
+                    "LLVM backend cannot build a clone helper for '{other}'"
+                ));
+            }
+        }
+        lines.push("}".to_string());
+        Ok(lines.join("\n"))
     }
 
     fn declared_return(&self, decl: &FunctionDecl) -> Ty {
@@ -1435,6 +3329,482 @@ impl<'a> Emitter<'a> {
         format!("loi_fn_{}", sanitize(&decl.name))
     }
 
+    fn cmp_helper_name(&self, ty: &Ty, ord: bool) -> String {
+        format!(
+            "loi_{}_{}",
+            if ord { "ord" } else { "eq" },
+            self.clone_suffix(ty)
+        )
+    }
+
+    fn native_eq(ty: &Ty) -> bool {
+        matches!(
+            ty,
+            Ty::I8
+                | Ty::U8
+                | Ty::I16
+                | Ty::U16
+                | Ty::I32
+                | Ty::U32
+                | Ty::I64
+                | Ty::U64
+                | Ty::Bool
+                | Ty::F32
+                | Ty::F64
+                | Ty::Mark(_)
+                | Ty::Opaque(_)
+                | Ty::IntLiteral
+                | Ty::FloatLiteral
+        )
+    }
+
+    fn native_ord(ty: &Ty) -> bool {
+        matches!(
+            ty,
+            Ty::I8
+                | Ty::U8
+                | Ty::I16
+                | Ty::U16
+                | Ty::I32
+                | Ty::U32
+                | Ty::I64
+                | Ty::U64
+                | Ty::Bool
+                | Ty::F32
+                | Ty::F64
+                | Ty::Mark(_)
+                | Ty::IntLiteral
+                | Ty::FloatLiteral
+        )
+    }
+
+    fn native_cmp(&self, ty: &Ty, ord: bool) -> bool {
+        if ord {
+            Self::native_ord(ty)
+        } else {
+            Self::native_eq(ty)
+        }
+    }
+
+    fn cmp_fresh(counter: &mut usize, prefix: &str) -> String {
+        *counter += 1;
+        format!("{prefix}{}", *counter)
+    }
+
+    fn cmp_label(counter: &mut usize, prefix: &str) -> String {
+        *counter += 1;
+        format!("{prefix}{}", *counter)
+    }
+
+    /// Collect composite types that need a structural comparison helper. The
+    /// root is emitted first, followed by its dependencies, so the textual IR
+    /// always contains a declaration before a helper is called.
+    fn collect_cmp_types(&self, ty: &Ty, ord: bool, out: &mut Vec<Ty>) {
+        if self.native_cmp(ty, ord) || out.contains(ty) {
+            return;
+        }
+        out.push(ty.clone());
+        match ty {
+            Ty::Slice(element) => self.collect_cmp_types(element, ord, out),
+            Ty::Named(name) => {
+                if let Some(fields) = self.shapes.get(name) {
+                    for (_, field) in fields {
+                        let field_ty = self.ast_type(field).unwrap_or(Ty::Error);
+                        self.collect_cmp_types(&field_ty, ord, out);
+                    }
+                }
+            }
+            Ty::Choice(name) => {
+                if let Some(info) = self.choices.get(name) {
+                    for variant in &info.variants {
+                        let payload = self.ast_type(&variant.ty).unwrap_or(Ty::Error);
+                        self.collect_cmp_types(&payload, ord, out);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ensure_cmp_helpers(&mut self, ty: &Ty, ord: bool) -> Result<(), String> {
+        let mut types = Vec::new();
+        self.collect_cmp_types(ty, ord, &mut types);
+        for item in types {
+            if self.native_cmp(&item, ord) {
+                continue;
+            }
+            let key = format!("{}:{}", ord, self.clone_suffix(&item));
+            if !self.cmp_helpers_emitted.insert(key) {
+                continue;
+            }
+            let name = self.cmp_helper_name(&item, ord);
+            if matches!(item, Ty::CStr) && !self.cmp_declarations.contains("@strcmp(") {
+                self.cmp_declarations
+                    .push_str("declare i32 @strcmp(ptr, ptr)\n");
+            }
+            let definition = self.cmp_definition(&item, ord, &name)?;
+            self.cmp_definitions.push_str(&definition);
+            self.cmp_definitions.push('\n');
+        }
+        Ok(())
+    }
+
+    /// Append instructions comparing two SSA values of `ty`. Composite values
+    /// call generated helpers mirroring the C11 contract: equality is
+    /// field-wise, ordering returns -1/0/1.
+    fn cmp_value(
+        &self,
+        out: &mut Vec<String>,
+        counter: &mut usize,
+        ty: &Ty,
+        ord: bool,
+        left: &str,
+        right: &str,
+    ) -> Result<String, String> {
+        if self.native_cmp(ty, ord) {
+            return self.native_cmp_value(out, counter, ty, ord, left, right);
+        }
+        let helper = self.cmp_helper_name(ty, ord);
+        let result = Self::cmp_fresh(counter, "%cmp.call");
+        let llvm = self.llvm_type(ty)?;
+        let result_ty = if ord { "i32" } else { "i1" };
+        out.push(format!(
+            "{result} = call {result_ty} @{helper}({llvm} {left}, {llvm} {right})"
+        ));
+        Ok(result)
+    }
+
+    fn native_cmp_value(
+        &self,
+        out: &mut Vec<String>,
+        counter: &mut usize,
+        ty: &Ty,
+        ord: bool,
+        left: &str,
+        right: &str,
+    ) -> Result<String, String> {
+        let llvm = self.llvm_type(ty)?;
+        let result = Self::cmp_fresh(counter, "%cmp");
+        let float = ty.is_float();
+        if !ord {
+            let opcode = if float { "fcmp oeq" } else { "icmp eq" };
+            out.push(format!("{result} = {opcode} {llvm} {left}, {right}"));
+            return Ok(result);
+        }
+        let less = Self::cmp_fresh(counter, "%cmp.lt");
+        let greater = Self::cmp_fresh(counter, "%cmp.gt");
+        let less_i = Self::cmp_fresh(counter, "%cmp.lt.i");
+        let greater_i = Self::cmp_fresh(counter, "%cmp.gt.i");
+        let (lt_op, gt_op) = if float {
+            ("fcmp olt", "fcmp ogt")
+        } else if is_signed(ty) {
+            ("icmp slt", "icmp sgt")
+        } else {
+            ("icmp ult", "icmp ugt")
+        };
+        out.push(format!("{less} = {lt_op} {llvm} {left}, {right}"));
+        out.push(format!("{greater} = {gt_op} {llvm} {left}, {right}"));
+        out.push(format!("{less_i} = zext i1 {less} to i32"));
+        out.push(format!("{greater_i} = zext i1 {greater} to i32"));
+        out.push(format!("{result} = sub i32 {greater_i}, {less_i}"));
+        Ok(result)
+    }
+
+    fn cmp_definition(&self, ty: &Ty, ord: bool, name: &str) -> Result<String, String> {
+        let llvm = self.llvm_type(ty)?;
+        let result_ty = if ord { "i32" } else { "i1" };
+        let mut out = vec![
+            format!("define {result_ty} @{name}({llvm} %loi_a, {llvm} %loi_b) {{"),
+            "entry:".to_string(),
+        ];
+        let mut counter = 0usize;
+        let result = match ty {
+            Ty::CStr => {
+                let call = Self::cmp_fresh(&mut counter, "%strcmp");
+                out.push(format!("{call} = call i32 @strcmp(ptr %loi_a, ptr %loi_b)"));
+                if ord {
+                    self.native_cmp_value(&mut out, &mut counter, &Ty::I32, true, &call, "0")?
+                } else {
+                    let equal = Self::cmp_fresh(&mut counter, "%cstr.eq");
+                    out.push(format!("{equal} = icmp eq i32 {call}, 0"));
+                    equal
+                }
+            }
+            Ty::Slice(element) => {
+                self.cmp_slice_definition(&mut out, &mut counter, element, ord)?
+            }
+            Ty::Named(shape) => {
+                let fields = self
+                    .shapes
+                    .get(shape)
+                    .cloned()
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{shape}'"))?;
+                if ord {
+                    for (index, (_, field_type)) in fields.iter().enumerate() {
+                        let field = self.ast_type(field_type)?;
+                        let left = Self::cmp_fresh(&mut counter, "%cmp.a");
+                        let right = Self::cmp_fresh(&mut counter, "%cmp.b");
+                        out.push(format!("{left} = extractvalue {llvm} %loi_a, {index}"));
+                        out.push(format!("{right} = extractvalue {llvm} %loi_b, {index}"));
+                        let value =
+                            self.cmp_value(&mut out, &mut counter, &field, true, &left, &right)?;
+                        let different = Self::cmp_fresh(&mut counter, "%cmp.different");
+                        let return_label = Self::cmp_label(&mut counter, "cmp.shape.return");
+                        let next_label = Self::cmp_label(&mut counter, "cmp.shape.next");
+                        out.push(format!("{different} = icmp ne i32 {value}, 0"));
+                        out.push(format!(
+                            "br i1 {different}, label %{return_label}, label %{next_label}"
+                        ));
+                        out.push(format!("{return_label}:"));
+                        out.push(format!("ret i32 {value}"));
+                        out.push(format!("{next_label}:"));
+                    }
+                    "0".to_string()
+                } else {
+                    let mut accumulated: Option<String> = None;
+                    for (index, (_, field_type)) in fields.iter().enumerate() {
+                        let field = self.ast_type(field_type)?;
+                        let left = Self::cmp_fresh(&mut counter, "%cmp.a");
+                        let right = Self::cmp_fresh(&mut counter, "%cmp.b");
+                        out.push(format!("{left} = extractvalue {llvm} %loi_a, {index}"));
+                        out.push(format!("{right} = extractvalue {llvm} %loi_b, {index}"));
+                        let equal =
+                            self.cmp_value(&mut out, &mut counter, &field, false, &left, &right)?;
+                        accumulated = Some(match accumulated {
+                            None => equal,
+                            Some(previous) => {
+                                let combined = Self::cmp_fresh(&mut counter, "%cmp.and");
+                                out.push(format!("{combined} = and i1 {previous}, {equal}"));
+                                combined
+                            }
+                        });
+                    }
+                    accumulated.unwrap_or_else(|| "true".to_string())
+                }
+            }
+            Ty::Choice(choice) => {
+                self.cmp_choice_definition(&mut out, &mut counter, choice, ord)?
+            }
+            other => {
+                return Err(format!(
+                    "LLVM backend cannot build a comparison helper for '{other}'"
+                ));
+            }
+        };
+        out.push(format!("ret {result_ty} {result}"));
+        out.push("}".to_string());
+        Ok(out.join("\n"))
+    }
+
+    fn cmp_slice_definition(
+        &self,
+        out: &mut Vec<String>,
+        counter: &mut usize,
+        element: &Ty,
+        ord: bool,
+    ) -> Result<String, String> {
+        let element_llvm = self.llvm_type(element)?;
+        let left_data = Self::cmp_fresh(counter, "%cmp.left.data");
+        let right_data = Self::cmp_fresh(counter, "%cmp.right.data");
+        let left_len = Self::cmp_fresh(counter, "%cmp.left.len");
+        let right_len = Self::cmp_fresh(counter, "%cmp.right.len");
+        out.push(format!("{left_len} = extractvalue %LoiSlice %loi_a, 1"));
+        out.push(format!("{right_len} = extractvalue %LoiSlice %loi_b, 1"));
+        out.push(format!("{left_data} = extractvalue %LoiSlice %loi_a, 0"));
+        out.push(format!("{right_data} = extractvalue %LoiSlice %loi_b, 0"));
+        let false_label = Self::cmp_label(counter, "cmp.slice.false");
+        let count = if ord {
+            let less = Self::cmp_fresh(counter, "%cmp.shorter");
+            out.push(format!("{less} = icmp ult i64 {left_len}, {right_len}"));
+            let select = Self::cmp_fresh(counter, "%cmp.count");
+            out.push(format!(
+                "{select} = select i1 {less}, i64 {left_len}, i64 {right_len}"
+            ));
+            select
+        } else {
+            let same = Self::cmp_fresh(counter, "%cmp.same.len");
+            out.push(format!("{same} = icmp eq i64 {left_len}, {right_len}"));
+            let loop_label = Self::cmp_label(counter, "cmp.slice.loop");
+            out.push(format!(
+                "br i1 {same}, label %{loop_label}, label %{false_label}"
+            ));
+            out.push(format!("{false_label}:"));
+            out.push("ret i1 false".to_string());
+            out.push(format!("{loop_label}:"));
+            left_len.clone()
+        };
+        let index_ptr = Self::cmp_fresh(counter, "%cmp.index");
+        out.push(format!("{index_ptr} = alloca i64"));
+        out.push(format!("store i64 0, ptr {index_ptr}"));
+        let cond_label = Self::cmp_label(counter, "cmp.slice.cond");
+        out.push(format!("br label %{cond_label}"));
+        out.push(format!("{cond_label}:"));
+        let at = Self::cmp_fresh(counter, "%cmp.at");
+        let more = Self::cmp_fresh(counter, "%cmp.more");
+        let body_label = Self::cmp_label(counter, "cmp.slice.body");
+        let done_label = Self::cmp_label(counter, "cmp.slice.done");
+        out.push(format!("{at} = load i64, ptr {index_ptr}"));
+        out.push(format!("{more} = icmp ult i64 {at}, {count}"));
+        out.push(format!(
+            "br i1 {more}, label %{body_label}, label %{done_label}"
+        ));
+        out.push(format!("{body_label}:"));
+        let left_element_ptr = Self::cmp_fresh(counter, "%cmp.left.elem");
+        let right_element_ptr = Self::cmp_fresh(counter, "%cmp.right.elem");
+        let left_element = Self::cmp_fresh(counter, "%cmp.left.value");
+        let right_element = Self::cmp_fresh(counter, "%cmp.right.value");
+        out.push(format!(
+            "{left_element_ptr} = getelementptr {element_llvm}, ptr {left_data}, i64 {at}"
+        ));
+        out.push(format!(
+            "{right_element_ptr} = getelementptr {element_llvm}, ptr {right_data}, i64 {at}"
+        ));
+        out.push(format!(
+            "{left_element} = load {element_llvm}, ptr {left_element_ptr}"
+        ));
+        out.push(format!(
+            "{right_element} = load {element_llvm}, ptr {right_element_ptr}"
+        ));
+        let value = self.cmp_value(out, counter, element, ord, &left_element, &right_element)?;
+        let next_label = Self::cmp_label(counter, "cmp.slice.next");
+        if ord {
+            let different = Self::cmp_fresh(counter, "%cmp.different");
+            out.push(format!("{different} = icmp ne i32 {value}, 0"));
+            out.push(format!(
+                "br i1 {different}, label %{done_label}, label %{next_label}"
+            ));
+        } else {
+            out.push(format!(
+                "br i1 {value}, label %{next_label}, label %{false_label}"
+            ));
+        }
+        out.push(format!("{next_label}:"));
+        let next = Self::cmp_fresh(counter, "%cmp.next");
+        out.push(format!("{next} = add i64 {at}, 1"));
+        out.push(format!("store i64 {next}, ptr {index_ptr}"));
+        out.push(format!("br label %{cond_label}"));
+        out.push(format!("{done_label}:"));
+        if ord {
+            self.native_cmp_value(out, counter, &Ty::U64, true, &left_len, &right_len)
+        } else {
+            Ok("true".to_string())
+        }
+    }
+
+    fn cmp_choice_definition(
+        &self,
+        out: &mut Vec<String>,
+        counter: &mut usize,
+        choice: &str,
+        ord: bool,
+    ) -> Result<String, String> {
+        let info = self
+            .choices
+            .get(choice)
+            .ok_or_else(|| format!("LLVM backend could not resolve choice '{choice}'"))?;
+        let llvm = llvm_type_name(choice);
+        let left_ptr = Self::cmp_fresh(counter, "%cmp.choice.a");
+        let right_ptr = Self::cmp_fresh(counter, "%cmp.choice.b");
+        out.push(format!("{left_ptr} = alloca {llvm}"));
+        out.push(format!("{right_ptr} = alloca {llvm}"));
+        out.push(format!("store {llvm} %loi_a, ptr {left_ptr}"));
+        out.push(format!("store {llvm} %loi_b, ptr {right_ptr}"));
+        let left_tag_ptr = Self::cmp_fresh(counter, "%cmp.choice.a.tag");
+        let right_tag_ptr = Self::cmp_fresh(counter, "%cmp.choice.b.tag");
+        let left_tag = Self::cmp_fresh(counter, "%cmp.choice.a.tag.value");
+        let right_tag = Self::cmp_fresh(counter, "%cmp.choice.b.tag.value");
+        out.push(format!(
+            "{left_tag_ptr} = getelementptr {llvm}, ptr {left_ptr}, i32 0, i32 0"
+        ));
+        out.push(format!(
+            "{right_tag_ptr} = getelementptr {llvm}, ptr {right_ptr}, i32 0, i32 0"
+        ));
+        out.push(format!("{left_tag} = load i32, ptr {left_tag_ptr}"));
+        out.push(format!("{right_tag} = load i32, ptr {right_tag_ptr}"));
+        let default_label = Self::cmp_label(counter, "cmp.choice.default");
+        let switch_label = Self::cmp_label(counter, "cmp.choice.switch");
+        if ord {
+            let tags =
+                self.native_cmp_value(out, counter, &Ty::I32, true, &left_tag, &right_tag)?;
+            let different = Self::cmp_fresh(counter, "%cmp.choice.different");
+            let different_label = Self::cmp_label(counter, "cmp.choice.different");
+            out.push(format!("{different} = icmp ne i32 {tags}, 0"));
+            out.push(format!(
+                "br i1 {different}, label %{different_label}, label %{switch_label}"
+            ));
+            out.push(format!("{different_label}:"));
+            out.push(format!("ret i32 {tags}"));
+        } else {
+            let same = Self::cmp_fresh(counter, "%cmp.choice.same");
+            out.push(format!("{same} = icmp eq i32 {left_tag}, {right_tag}"));
+            out.push(format!(
+                "br i1 {same}, label %{switch_label}, label %{default_label}"
+            ));
+        }
+        out.push(format!("{switch_label}:"));
+        let cases: Vec<(usize, String)> = info
+            .variants
+            .iter()
+            .map(|variant| {
+                (
+                    variant.index,
+                    Self::cmp_label(counter, &format!("cmp.choice.case{}", variant.index)),
+                )
+            })
+            .collect();
+        let switch_cases: Vec<String> = cases
+            .iter()
+            .map(|(index, label)| format!("i32 {index}, label %{label}"))
+            .collect();
+        let default_value = if ord { "0" } else { "true" };
+        out.push(format!(
+            "switch i32 {left_tag}, label %{default_label} [ {} ]",
+            switch_cases.join(" ")
+        ));
+        out.push(format!("{default_label}:"));
+        out.push(format!(
+            "ret {} {default_value}",
+            if ord { "i32" } else { "i1" }
+        ));
+        let ret_ty = if ord { "i32" } else { "i1" };
+        for (variant, (_, label)) in info.variants.iter().zip(cases) {
+            let payload_ty = self.ast_type(&variant.ty)?;
+            let payload_llvm = self.llvm_type(&payload_ty)?;
+            out.push(format!("{label}:"));
+            let left_backing = Self::cmp_fresh(counter, "%cmp.choice.a.payload");
+            let right_backing = Self::cmp_fresh(counter, "%cmp.choice.b.payload");
+            let left_typed = Self::cmp_fresh(counter, "%cmp.choice.a.typed");
+            let right_typed = Self::cmp_fresh(counter, "%cmp.choice.b.typed");
+            let left_value = Self::cmp_fresh(counter, "%cmp.choice.a.value");
+            let right_value = Self::cmp_fresh(counter, "%cmp.choice.b.value");
+            out.push(format!(
+                "{left_backing} = getelementptr {llvm}, ptr {left_ptr}, i32 0, i32 1"
+            ));
+            out.push(format!(
+                "{right_backing} = getelementptr {llvm}, ptr {right_ptr}, i32 0, i32 1"
+            ));
+            out.push(format!(
+                "{left_typed} = bitcast ptr {left_backing} to {payload_llvm}*"
+            ));
+            out.push(format!(
+                "{right_typed} = bitcast ptr {right_backing} to {payload_llvm}*"
+            ));
+            out.push(format!(
+                "{left_value} = load {payload_llvm}, ptr {left_typed}"
+            ));
+            out.push(format!(
+                "{right_value} = load {payload_llvm}, ptr {right_typed}"
+            ));
+            let value =
+                self.cmp_value(out, counter, &payload_ty, ord, &left_value, &right_value)?;
+            out.push(format!("ret {ret_ty} {value}"));
+        }
+        Ok(if ord {
+            "0".to_string()
+        } else {
+            "true".to_string()
+        })
+    }
     fn binary_code(
         &mut self,
         op: BinaryOp,
@@ -1446,23 +3816,49 @@ impl<'a> Emitter<'a> {
         if matches!(ty, Ty::Callback(_)) {
             return Err("LLVM backend does not support operations on callback values".to_string());
         }
-        if matches!(ty, Ty::Slice(_)) {
-            if !matches!(op, BinaryOp::Eq | BinaryOp::Neq) {
-                return Err(format!(
-                    "LLVM backend cannot lower operator '{op:?}' on slices"
-                ));
-            }
-            let equal = self.fresh("%slice.eq");
+        let comparison = match op {
+            BinaryOp::Eq | BinaryOp::Neq => Some(false),
+            BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte => Some(true),
+            _ => None,
+        };
+        if let Some(ord) = comparison
+            && !self.native_cmp(ty, ord)
+        {
+            self.ensure_cmp_helpers(ty, ord)?;
+            let llvm = self.llvm_type(ty)?;
+            let helper = self.cmp_helper_name(ty, ord);
+            let value = self.fresh("%cmp.result");
+            let result_ty = if ord { "i32" } else { "i1" };
             self.current.line(format!(
-                "{equal} = call i1 @loi_slice_eq(%LoiSlice {left}, %LoiSlice {right})"
+                "{value} = call {result_ty} @{helper}({llvm} {left}, {llvm} {right})"
             ));
-            if op == BinaryOp::Eq {
-                return Ok(equal);
-            }
-            let result = self.fresh("%slice.neq");
-            self.current
-                .line(format!("{result} = xor i1 {equal}, true"));
-            return Ok(result);
+            return match op {
+                BinaryOp::Eq => Ok(value),
+                BinaryOp::Neq => {
+                    let result = self.fresh("%cmp.neq");
+                    self.current
+                        .line(format!("{result} = xor i1 {value}, true"));
+                    Ok(result)
+                }
+                BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte => {
+                    let predicate = match op {
+                        BinaryOp::Lt => "slt",
+                        BinaryOp::Lte => "sle",
+                        BinaryOp::Gt => "sgt",
+                        _ => "sge",
+                    };
+                    let result = self.fresh("%cmp.order");
+                    self.current
+                        .line(format!("{result} = icmp {predicate} i32 {value}, 0"));
+                    Ok(result)
+                }
+                _ => unreachable!(),
+            };
+        }
+        if matches!(ty, Ty::Slice(_)) {
+            return Err(format!(
+                "LLVM backend cannot lower operator '{op:?}' on slices"
+            ));
         }
         let llvm = self.llvm_type(ty)?;
         let result = self.fresh("%bin");
@@ -1596,6 +3992,12 @@ impl<'a> Emitter<'a> {
         if from == to || to == Ty::Error || from == Ty::Error {
             return Ok(value.to_string());
         }
+        // A Loi string literal is normally `[u8]`, but `cstr` parameters use
+        // the same static null-terminated constant; allow the source-level
+        // conversion without emitting an instruction.
+        if matches!((&from, &to), (Ty::Slice(_), Ty::CStr)) {
+            return Ok(value.to_string());
+        }
         // Callback values all lower to opaque `ptr`; keep signature mismatches
         // as a backend error instead of silently erasing them in the IR.
         if let (Ty::Callback(from_sig), Ty::Callback(to_sig)) = (&from, &to) {
@@ -1656,7 +4058,17 @@ impl<'a> Emitter<'a> {
                 }
             }
             _ if from.is_float() && to.is_float() => {
-                format!("{result} = fpext {from_llvm} {value} to {to_llvm}")
+                let float_bits = |ty: &Ty| match ty {
+                    Ty::F32 => 32,
+                    Ty::F64 | Ty::FloatLiteral => 64,
+                    _ => 64,
+                };
+                let opcode = if float_bits(&from) > float_bits(&to) {
+                    "fptrunc"
+                } else {
+                    "fpext"
+                };
+                format!("{result} = {opcode} {from_llvm} {value} to {to_llvm}")
             }
             _ => {
                 return Err(format!("LLVM backend cannot convert '{from}' to '{to}'"));
@@ -1664,6 +4076,25 @@ impl<'a> Emitter<'a> {
         };
         self.current.line(instruction);
         Ok(result)
+    }
+
+    fn is_numeric_literal(expr: &Expr) -> bool {
+        matches!(expr.kind, ExprKind::Int(_) | ExprKind::Float(_))
+    }
+
+    /// Keep unsuffixed literals unsuffixed until the other operand supplies a
+    /// width. This mirrors `types::common_numeric`, which lets `0xc0 | u64`
+    /// lower to `i64` instead of defaulting the literal to `i32` first.
+    fn infer_binary_operand(&self, expr: &Expr, expected: Option<&Ty>) -> Result<Ty, String> {
+        match &expr.kind {
+            ExprKind::Int(_) if expected.is_none() || expected == Some(&Ty::IntLiteral) => {
+                Ok(Ty::IntLiteral)
+            }
+            ExprKind::Float(_) if expected.is_none() || expected == Some(&Ty::FloatLiteral) => {
+                Ok(Ty::FloatLiteral)
+            }
+            _ => self.infer(expr, expected).map(|ty| ty.concretize()),
+        }
     }
 
     fn infer(&self, expr: &Expr, expected: Option<&Ty>) -> Result<Ty, String> {
@@ -1678,11 +4109,19 @@ impl<'a> Emitter<'a> {
                 .cloned()
                 .unwrap_or(Ty::F64)),
             ExprKind::Bool(_) => Ok(Ty::Bool),
-            ExprKind::String(_) => Ok(Ty::Slice(Box::new(Ty::U8))),
-            ExprKind::Ident(name) => self
-                .lookup(name)
-                .map(|binding| binding.ty.clone())
-                .ok_or_else(|| format!("LLVM backend could not resolve binding '{name}'")),
+            ExprKind::String(_) => Ok(match expected {
+                Some(Ty::CStr) => Ty::CStr,
+                _ => Ty::Slice(Box::new(Ty::U8)),
+            }),
+            ExprKind::Ident(name) => {
+                if let Some(binding) = self.lookup(name) {
+                    return Ok(binding.ty);
+                }
+                if self.globals.contains_key(name) {
+                    return self.global_type(name);
+                }
+                Err(format!("LLVM backend could not resolve binding '{name}'"))
+            }
             ExprKind::Unary { operand, .. } => self.infer(operand, expected),
             ExprKind::Binary { op, left, right } => {
                 if matches!(
@@ -1699,12 +4138,17 @@ impl<'a> Emitter<'a> {
                 ) {
                     return Ok(Ty::Bool);
                 }
-                let left = self.infer(left, expected)?.concretize();
-                let right = self.infer(right, Some(&left))?.concretize();
-                Ok(types::common_numeric(&left, &right).unwrap_or(left))
+                let left = self.infer_binary_operand(left, expected)?;
+                let right = self.infer_binary_operand(right, Some(&left))?;
+                Ok(types::common_numeric(&left, &right)
+                    .unwrap_or_else(|| left.concretize())
+                    .concretize())
             }
             ExprKind::Cast { ty, .. } => self.ast_type(ty),
             ExprKind::Call { callee, args, .. } => {
+                if let Some((choice, _, _)) = self.choice_constructor(expr) {
+                    return Ok(Ty::Choice(choice.to_string()));
+                }
                 let ExprKind::Ident(name) = &callee.kind else {
                     return Err("LLVM backend cannot infer an indirect call".to_string());
                 };
@@ -1713,8 +4157,13 @@ impl<'a> Emitter<'a> {
                 }
                 if SUPPORTED_INTRINSICS.contains(&name.as_str()) {
                     Ok(match name.as_str() {
-                        "sqrt" | "floor" | "ceil" | "fabs" | "pow" => Ty::F64,
+                        "sqrt" | "floor" | "ceil" | "fabs" | "pow" | "fmod" => Ty::F64,
                         "len" => Ty::U64,
+                        "read_line" | "read_file" | "format" | "fmt::" => {
+                            Ty::Slice(Box::new(Ty::U8))
+                        }
+                        "write_file" => Ty::Bool,
+                        "clock_time" => Ty::I64,
                         "view" => {
                             let source = args.first().ok_or_else(|| {
                                 "LLVM backend: 'view' requires three arguments".to_string()
@@ -1749,19 +4198,44 @@ impl<'a> Emitter<'a> {
                 };
                 Ok(Ty::Slice(Box::new(element)))
             }
-            ExprKind::InterfaceLiteral { .. } => {
-                Err("LLVM backend does not support shape literals".to_string())
+            ExprKind::InterfaceLiteral { name, .. } => {
+                if !self.shapes.contains_key(name) {
+                    return Err(format!("LLVM backend could not resolve shape '{name}'"));
+                }
+                Ok(Ty::Named(name.clone()))
             }
             ExprKind::Alloc { .. } => Ok(Ty::Void),
             ExprKind::Member { base, field } => {
-                if field != "len" {
+                if let ExprKind::Ident(name) = &base.kind
+                    && let Some(variants) = self.marks.get(name)
+                    && variants.iter().any(|(variant, _)| variant == field)
+                {
+                    return Ok(Ty::Mark(name.clone()));
+                }
+                if let Some((name, _, _)) = self.choice_variant_reference(expr) {
+                    return Ok(Ty::Choice(name.to_string()));
+                }
+                let base_ty = self.infer(base, None)?.concretize();
+                if field == "len" && matches!(base_ty, Ty::Slice(_)) {
+                    return Ok(Ty::U64);
+                }
+                if let Ty::Choice(choice) = &base_ty {
+                    let info = self.choices.get(choice).ok_or_else(|| {
+                        format!("LLVM backend could not resolve choice '{choice}'")
+                    })?;
+                    let entry = info
+                        .variants
+                        .iter()
+                        .find(|variant| variant.name == *field)
+                        .ok_or_else(|| {
+                            format!("LLVM backend: choice '{choice}' has no variant '{field}'")
+                        })?;
+                    return self.ast_type(&entry.ty);
+                }
+                let Ty::Named(name) = base_ty else {
                     return Err("LLVM backend does not support field access".to_string());
-                }
-                if matches!(self.infer(base, None)?, Ty::Slice(_)) {
-                    Ok(Ty::U64)
-                } else {
-                    Err("LLVM backend: 'len' requires a slice".to_string())
-                }
+                };
+                Ok(self.shape_field(&name, field)?.1)
             }
             ExprKind::Index { base, .. } => match self.infer(base, None)? {
                 Ty::Slice(element) => Ok(*element),
@@ -1820,10 +4294,14 @@ impl<'a> Emitter<'a> {
     fn gen_place(&mut self, expr: &Expr) -> Result<(String, Ty), String> {
         match &expr.kind {
             ExprKind::Ident(name) => {
-                let binding = self
-                    .lookup(name)
-                    .ok_or_else(|| format!("LLVM backend could not resolve binding '{name}'"))?;
-                Ok((binding.value, binding.ty))
+                if let Some(binding) = self.lookup(name) {
+                    return Ok((binding.value, binding.ty));
+                }
+                if self.globals.contains_key(name) {
+                    let ty = self.global_type(name)?;
+                    return Ok((format!("@loi_g_{name}"), ty));
+                }
+                Err(format!("LLVM backend could not resolve binding '{name}'"))
             }
             ExprKind::Index { base, index } => {
                 let base_ty = self.infer(base, None)?;
@@ -1842,8 +4320,26 @@ impl<'a> Emitter<'a> {
                 ));
                 Ok((pointer, element.as_ref().clone()))
             }
+            ExprKind::Member { base, field } => {
+                let base_ty = self.infer(base, None)?.concretize();
+                let Ty::Named(name) = &base_ty else {
+                    return Err("LLVM backend: field assignment requires a shape".to_string());
+                };
+                let (index, ty) = self.shape_field(name, field)?;
+                // Any assignable place works here: a binding is an alloca,
+                // while an indexed slice element already resolves to a checked
+                // element pointer. Chained fields only need another GEP.
+                let (base_pointer, _) = self.gen_place(base)?;
+                let pointer = self.fresh("%field.ptr");
+                self.current.line(format!(
+                    "{pointer} = getelementptr {}, ptr {base_pointer}, i32 0, i32 {index}",
+                    llvm_type_name(name)
+                ));
+                Ok((pointer, ty))
+            }
             _ => Err(
-                "LLVM backend only supports assignment to a binding or slice element".to_string(),
+                "LLVM backend only supports assignment to a binding, slice element or shape field"
+                    .to_string(),
             ),
         }
     }
@@ -1851,6 +4347,44 @@ impl<'a> Emitter<'a> {
     fn load_binding(&mut self, binding: &Binding) -> String {
         let pointer = binding.value.clone();
         self.load_raw(&pointer, &binding.ty)
+    }
+
+    /// Call the conventional `<shape>_release` flow through the same inout ABI
+    /// used by explicit calls, so a guard observes writes to its resource.
+    fn emit_guard_release(&mut self, cleanup: &GuardCleanup) -> Result<(), String> {
+        if !self.functions.contains_key(&cleanup.release) {
+            return Err(format!(
+                "LLVM backend could not resolve guard release flow '{}'",
+                cleanup.release
+            ));
+        }
+        let call = Expr::new(
+            ExprKind::Call {
+                callee: Box::new(Expr::new(
+                    ExprKind::Ident(cleanup.release.clone()),
+                    cleanup.span,
+                )),
+                type_args: Vec::new(),
+                args: vec![CallArg {
+                    direction: Direction::Inout,
+                    value: Expr::new(ExprKind::Ident(cleanup.name.clone()), cleanup.span),
+                }],
+            },
+            cleanup.span,
+        );
+        self.gen_expr(&call, None)?;
+        Ok(())
+    }
+
+    /// Unwind active guards in LIFO order. Returns release every guard; loops
+    /// pass the guard depth at loop entry so `break`/`continue` only unwind
+    /// guards opened inside that loop.
+    fn emit_guard_releases(&mut self, from: usize) -> Result<(), String> {
+        let active = self.guards[from..].to_vec();
+        for cleanup in active.iter().rev() {
+            self.emit_guard_release(cleanup)?;
+        }
+        Ok(())
     }
 
     /// `stdout`/`stderr` are globals holding a `FILE*`, so the pointer must be
@@ -1917,6 +4451,12 @@ const SUPPORTED_INTRINSICS: &[&str] = &[
     "panic",
     "print_int",
     "print_float",
+    "printf",
+    "format",
+    "fmt::",
+    "read_line",
+    "read_file",
+    "write_file",
     "len",
     "view",
     "sqrt",
@@ -1924,6 +4464,9 @@ const SUPPORTED_INTRINSICS: &[&str] = &[
     "ceil",
     "fabs",
     "pow",
+    "fmod",
+    "clock_time",
+    "sleep_ms",
 ];
 
 fn is_signed(ty: &Ty) -> bool {
@@ -1981,24 +4524,36 @@ fn sanitize(name: &str) -> String {
         .collect()
 }
 
+/// LLVM local type identifiers cannot contain `::`, which qualified imports
+/// use in their Loi names. Mirror the C11 `loi_t_` prefix so both backends have
+/// a stable, collision-free spelling for each shape.
+fn llvm_type_name(name: &str) -> String {
+    format!("%loi_t_{}", sanitize(name))
+}
+
 /// Fold a negative integer literal into an LLVM constant of the expected
 /// signed width. Returns `None` if the literal is malformed or out of range.
 fn negative_int_literal(text: &str, ty: &Ty) -> Option<String> {
     let cleaned = text.replace('_', "");
-    let (radix, digits) = if let Some(rest) = cleaned
+    // Unquoted compile-time values carry their sign in the text, while source
+    // negation wraps a positive magnitude. In both cases the folded constant is
+    // the negation of the magnitude after stripping an optional leading '-'.
+    let magnitude = cleaned.strip_prefix('-').unwrap_or(cleaned.as_str());
+    let (radix, digits) = if let Some(rest) = magnitude
         .strip_prefix("0x")
-        .or_else(|| cleaned.strip_prefix("0X"))
+        .or_else(|| magnitude.strip_prefix("0X"))
     {
         (16, rest)
-    } else if let Some(rest) = cleaned
+    } else if let Some(rest) = magnitude
         .strip_prefix("0b")
-        .or_else(|| cleaned.strip_prefix("0B"))
+        .or_else(|| magnitude.strip_prefix("0B"))
     {
         (2, rest)
     } else {
-        (10, cleaned.as_str())
+        (10, magnitude)
     };
-    let value = i128::from_str_radix(digits, radix).ok()?.checked_neg()?;
+    let parsed = i128::from_str_radix(digits, radix).ok()?;
+    let value = parsed.checked_neg()?;
     let bits = match ty {
         Ty::I8 => 8,
         Ty::I16 => 16,
@@ -2014,8 +4569,16 @@ fn negative_int_literal(text: &str, ty: &Ty) -> Option<String> {
     Some(value.to_string())
 }
 
-fn int_literal(text: &str) -> Result<String, String> {
+fn int_literal(text: &str, ty: &Ty) -> Result<String, String> {
     let text = text.replace('_', "");
+    // Unquoting a compile-time integer can produce a signed literal directly,
+    // unlike the parser which wraps it in a unary negation. Accept that form so
+    // `splice require_range(-40, ...)` lowers to the same IR as `-40` in source.
+    if text.starts_with('-')
+        && let Some(negative) = negative_int_literal(&text, ty)
+    {
+        return Ok(negative);
+    }
     let value = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         u128::from_str_radix(hex, 16)
     } else if let Some(binary) = text.strip_prefix("0b").or_else(|| text.strip_prefix("0B")) {
@@ -2027,22 +4590,37 @@ fn int_literal(text: &str) -> Result<String, String> {
     Ok(value.to_string())
 }
 
+/// LLVM requires a decimal point in the mantissa even when an exponent is
+/// present: `1e-6` is parsed as an integer constant, while `1.0e-6` is valid.
+fn normalize_float_text(text: String) -> String {
+    if let Some(position) = text.find(['e', 'E']) {
+        if !text[..position].contains('.') {
+            let mut normalized = text;
+            normalized.insert_str(position, ".0");
+            return normalized;
+        }
+        return text;
+    }
+    if text.contains('.') {
+        text
+    } else {
+        format!("{text}.0")
+    }
+}
+
 fn float_literal(text: &str, ty: &Ty) -> String {
     let text = text.replace('_', "");
-    let parsed = if *ty == Ty::F32 {
-        text.parse::<f32>()
-            .map(|value| format!("{value:?}"))
-            .unwrap_or(text.clone())
-    } else {
-        text.parse::<f64>()
-            .map(|value| format!("{value:?}"))
-            .unwrap_or(text.clone())
-    };
-    if parsed.contains('.') || parsed.contains('e') || parsed.contains('E') {
-        parsed
-    } else {
-        format!("{parsed}.0")
+    if *ty == Ty::F32 {
+        return text
+            .parse::<f32>()
+            .map(|value| format!("0x{:016X}", (value as f64).to_bits()))
+            .unwrap_or_else(|_| normalize_float_text(text.clone()));
     }
+    let parsed = text
+        .parse::<f64>()
+        .map(|value| format!("{value:?}"))
+        .unwrap_or(text.clone());
+    normalize_float_text(parsed)
 }
 
 fn escape(text: &str) -> String {
@@ -2063,7 +4641,7 @@ fn escape(text: &str) -> String {
 }
 
 fn declare_float_helper_decls() -> String {
-    "@.loi_float_fmt = internal constant [5 x i8] c\"%.*g\\00\"\ndeclare i32 @snprintf(ptr, i64, ptr, ...)\n".to_string()
+    "@.loi_float_fmt = internal constant [5 x i8] c\"%.*g\\00\"\n".to_string()
 }
 
 const LOI_PRINT_FLOAT_HELPER: &str = r#"define void @loi_print_float(double %value) {
@@ -2107,22 +4685,861 @@ done:
 declare double @strtod(ptr, ptr)
 "#;
 
+/// POSIX millisecond sleep. The helper mirrors `nanosleep` retries from the
+/// C11 runtime so LLVM builds do not need a C shim for the clock package.
+const LOI_SLEEP_MS_HELPER: &str = r#"
+%LoiTimespec = type { i64, i64 }
+
+declare i32 @nanosleep(ptr, ptr)
+
+define void @loi_sleep_ms(i32 %millis) {
+entry:
+  %negative = icmp slt i32 %millis, 0
+  br i1 %negative, label %done, label %setup
+
+setup:
+  %ms64 = sext i32 %millis to i64
+  %seconds = sdiv i64 %ms64, 1000
+  %remainder = srem i64 %ms64, 1000
+  %nanos = mul i64 %remainder, 1000000
+  %request = alloca %LoiTimespec, align 8
+  %remaining = alloca %LoiTimespec, align 8
+  %sec_ptr = getelementptr %LoiTimespec, ptr %request, i32 0, i32 0
+  store i64 %seconds, ptr %sec_ptr, align 8
+  %nsec_ptr = getelementptr %LoiTimespec, ptr %request, i32 0, i32 1
+  store i64 %nanos, ptr %nsec_ptr, align 8
+  br label %loop
+
+loop:
+  %status = call i32 @nanosleep(ptr %request, ptr %remaining)
+  %finished = icmp eq i32 %status, 0
+  br i1 %finished, label %done, label %resume
+
+resume:
+  %rest_sec_ptr = getelementptr %LoiTimespec, ptr %remaining, i32 0, i32 0
+  %rest_sec = load i64, ptr %rest_sec_ptr, align 8
+  %rest_nsec_ptr = getelementptr %LoiTimespec, ptr %remaining, i32 0, i32 1
+  %rest_nsec = load i64, ptr %rest_nsec_ptr, align 8
+  store i64 %rest_sec, ptr %sec_ptr, align 8
+  store i64 %rest_nsec, ptr %nsec_ptr, align 8
+  br label %loop
+
+done:
+  ret void
+}
+"#;
+
+/// Symbols implemented by the LLVM backend itself, matching the C shim's ABI
+/// so `stdlib/stdio.loi` no longer needs `--c-source` on this path.
+const LLVM_STDIO_HELPERS: &[&str] = &[
+    "loi_stdio_read_exact",
+    "loi_stdio_write_all",
+    "loi_stdio_flush",
+];
+
+/// Byte-exact framed I/O on the C `FILE*` streams. The loop and error contract
+/// mirror `stdlib/stdio_shim.c`; LLVM calls libc directly instead of linking a
+/// C translation unit, preserving ordering with `print` and `printf`.
+const LOI_STDIO_HELPERS: &str = r#"
+declare i64 @fread(ptr, i64, i64, ptr)
+declare i32 @fflush(ptr)
+
+define i64 @loi_stdio_read_exact(ptr %data_ptr) {
+entry:
+  %data = load %LoiSlice, ptr %data_ptr
+  %len = extractvalue %LoiSlice %data, 1
+  %buffer = extractvalue %LoiSlice %data, 0
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %done, label %check_buffer
+
+check_buffer:
+  %missing = icmp eq ptr %buffer, null
+  br i1 %missing, label %invalid, label %loop
+
+invalid:
+  ret i64 -1
+
+loop:
+  %total = phi i64 [ 0, %check_buffer ], [ %next, %got ]
+  %remaining = sub i64 %len, %total
+  %complete = icmp eq i64 %remaining, 0
+  br i1 %complete, label %done, label %read
+
+read:
+  %dest = getelementptr i8, ptr %buffer, i64 %total
+  %stream = load ptr, ptr @stdin
+  %got_bytes = call i64 @fread(ptr %dest, i64 1, i64 %remaining, ptr %stream)
+  %stalled = icmp eq i64 %got_bytes, 0
+  br i1 %stalled, label %eof, label %got
+
+eof:
+  %error = call i32 @ferror(ptr %stream)
+  %failed = icmp ne i32 %error, 0
+  br i1 %failed, label %invalid, label %done
+
+got:
+  %next = add i64 %total, %got_bytes
+  br label %loop
+
+done:
+  %result = phi i64 [ 0, %entry ], [ %total, %loop ], [ %total, %eof ]
+  ret i64 %result
+}
+
+define i64 @loi_stdio_write_all(%LoiSlice %data) {
+entry:
+  %len = extractvalue %LoiSlice %data, 1
+  %buffer = extractvalue %LoiSlice %data, 0
+  %has_data = icmp ne i64 %len, 0
+  %missing = icmp eq ptr %buffer, null
+  %invalid_buffer = and i1 %has_data, %missing
+  br i1 %invalid_buffer, label %invalid, label %loop
+
+invalid:
+  ret i64 -1
+
+loop:
+  %total = phi i64 [ 0, %entry ], [ %next, %got ]
+  %remaining = sub i64 %len, %total
+  %complete = icmp eq i64 %remaining, 0
+  br i1 %complete, label %done, label %write
+
+write:
+  %source = getelementptr i8, ptr %buffer, i64 %total
+  %stream = load ptr, ptr @stdout
+  %put_bytes = call i64 @fwrite(ptr %source, i64 1, i64 %remaining, ptr %stream)
+  %stalled = icmp eq i64 %put_bytes, 0
+  br i1 %stalled, label %eof, label %got
+
+eof:
+  %error = call i32 @ferror(ptr %stream)
+  %failed = icmp ne i32 %error, 0
+  br i1 %failed, label %invalid, label %done
+
+got:
+  %next = add i64 %total, %put_bytes
+  br label %loop
+
+done:
+  %result = phi i64 [ %total, %loop ], [ %total, %eof ]
+  ret i64 %result
+}
+
+define void @loi_stdio_flush() {
+entry:
+  %stream = load ptr, ptr @stdout
+  %result = call i32 @fflush(ptr %stream)
+  ret void
+}
+"#;
+
+/// Symbols already declared by the emitted runtime, so the extern-flow
+/// declaration pass must not emit a second `declare`.
+const LLVM_PREDECLARED_EXTERNS: &[&str] = &["exit", "close", "malloc", "free"];
+
+/// Symbols implemented by the LLVM backend for `stdlib/os/env.loi`.
+const LLVM_ENV_HELPERS: &[&str] = &[
+    "loi_os_has_env",
+    "loi_os_env_i32",
+    "loi_os_getenv",
+    "loi_os_errno",
+];
+
+/// Environment access that mirrors `stdlib/os_shim.c`. `loi_os_pid` and
+/// `loi_os_exit` already bind to libc directly and need no local helper.
+const LOI_ENV_HELPERS: &str = r#"
+declare extern_weak ptr @__errno_location()
+declare extern_weak ptr @__errno()
+
+define i1 @loi_os_has_env(ptr %name) {
+entry:
+  %missing_name = icmp eq ptr %name, null
+  br i1 %missing_name, label %absent, label %lookup
+
+lookup:
+  %value = call ptr @getenv(ptr %name)
+  %found = icmp ne ptr %value, null
+  ret i1 %found
+
+absent:
+  ret i1 false
+}
+
+define i32 @loi_os_env_i32(ptr %name, i32 %fallback) {
+entry:
+  %missing_name = icmp eq ptr %name, null
+  br i1 %missing_name, label %fallback_block, label %lookup
+
+lookup:
+  %text = call ptr @getenv(ptr %name)
+  %missing = icmp eq ptr %text, null
+  br i1 %missing, label %fallback_block, label %first_byte
+
+first_byte:
+  %first = load i8, ptr %text
+  %empty = icmp eq i8 %first, 0
+  br i1 %empty, label %fallback_block, label %convert
+
+convert:
+  %end = alloca ptr
+  %value = call i64 @strtol(ptr %text, ptr %end, i32 10)
+  %endptr = load ptr, ptr %end
+  %no_digits = icmp eq ptr %endptr, %text
+  %terminator = load i8, ptr %endptr
+  %trailing = icmp ne i8 %terminator, 0
+  %too_small = icmp slt i64 %value, -2147483648
+  %too_large = icmp sgt i64 %value, 2147483647
+  %invalid_end = or i1 %no_digits, %trailing
+  %invalid_low = or i1 %invalid_end, %too_small
+  %invalid = or i1 %invalid_low, %too_large
+  br i1 %invalid, label %fallback_block, label %ok
+
+fallback_block:
+  ret i32 %fallback
+
+ok:
+  %result = trunc i64 %value to i32
+  ret i32 %result
+}
+
+define i64 @loi_os_getenv(%LoiSlice %name, ptr %data_ptr) {
+entry:
+  %data = load %LoiSlice, ptr %data_ptr
+  %name_len = extractvalue %LoiSlice %name, 1
+  %name_data = extractvalue %LoiSlice %name, 0
+  %data_len = extractvalue %LoiSlice %data, 1
+  %data_data = extractvalue %LoiSlice %data, 0
+  %name_nonempty = icmp ne i64 %name_len, 0
+  %name_missing = icmp eq ptr %name_data, null
+  %bad_name = and i1 %name_nonempty, %name_missing
+  br i1 %bad_name, label %invalid, label %allocate
+
+allocate:
+  %key_size = add i64 %name_len, 1
+  %key = call ptr @malloc(i64 %key_size)
+  %alloc_failed = icmp eq ptr %key, null
+  br i1 %alloc_failed, label %invalid, label %copy_key
+
+copy_key:
+  %nonempty = icmp ne i64 %name_len, 0
+  br i1 %nonempty, label %copy_bytes, label %terminate
+
+copy_bytes:
+  %copied = call ptr @memcpy(ptr %key, ptr %name_data, i64 %name_len)
+  br label %terminate
+
+terminate:
+  %end = getelementptr i8, ptr %key, i64 %name_len
+  store i8 0, ptr %end
+  %value = call ptr @getenv(ptr %key)
+  call void @free(ptr %key)
+  %missing = icmp eq ptr %value, null
+  br i1 %missing, label %invalid, label %length
+
+length:
+  %full = call i64 @strlen(ptr %value)
+  %fits = icmp ult i64 %full, %data_len
+  %count = select i1 %fits, i64 %full, i64 %data_len
+  %has_bytes = icmp ne i64 %count, 0
+  br i1 %has_bytes, label %check_data, label %done
+
+check_data:
+  %null_data = icmp eq ptr %data_data, null
+  br i1 %null_data, label %invalid, label %copy_value
+
+copy_value:
+  %written = call ptr @memcpy(ptr %data_data, ptr %value, i64 %count)
+  br label %done
+
+done:
+  ret i64 %full
+
+invalid:
+  ret i64 -1
+}
+
+define i32 @loi_os_errno() {
+entry:
+  %glibc = icmp ne ptr @__errno_location, null
+  br i1 %glibc, label %glibc_call, label %bionic_call
+
+glibc_call:
+  %location = call ptr @__errno_location()
+  %value = load i32, ptr %location
+  ret i32 %value
+
+bionic_call:
+  %bionic_location = call ptr @__errno()
+  %bionic_value = load i32, ptr %bionic_location
+  ret i32 %bionic_value
+}
+"#;
+
+/// Symbols implemented by the LLVM backend for `stdlib/os/file.loi`. `close`
+/// binds directly to libc and needs no local helper.
+const LLVM_FILE_HELPERS: &[&str] = &[
+    "loi_io_open",
+    "loi_os_path_exists",
+    "loi_io_read",
+    "loi_io_write",
+];
+
+/// POSIX file helpers mirroring `stdlib/os_shim.c`. Paths arrive as Loi slices
+/// and are copied into NUL-terminated buffers before entering libc.
+const LOI_FILE_HELPERS: &str = r#"
+declare i32 @open(ptr, i32, ...)
+declare i32 @access(ptr, i32)
+declare i64 @read(i32, ptr, i64)
+declare i64 @write(i32, ptr, i64)
+
+define i32 @loi_io_open(ptr %path, i32 %write) {
+entry:
+  %missing = icmp eq ptr %path, null
+  br i1 %missing, label %invalid, label %flags
+
+flags:
+  %writing = icmp ne i32 %write, 0
+  %read_flags = select i1 %writing, i32 577, i32 0
+  %fd = call i32 (ptr, i32, ...) @open(ptr %path, i32 %read_flags, i32 420)
+  %failed = icmp slt i32 %fd, 0
+  br i1 %failed, label %invalid, label %ok
+
+invalid:
+  ret i32 -1
+
+ok:
+  ret i32 %fd
+}
+
+define i1 @loi_os_path_exists(%LoiSlice %path) {
+entry:
+  %len = extractvalue %LoiSlice %path, 1
+  %data = extractvalue %LoiSlice %path, 0
+  %empty = icmp eq i64 %len, 0
+  br i1 %empty, label %absent, label %check_data
+
+check_data:
+  %missing = icmp eq ptr %data, null
+  br i1 %missing, label %absent, label %copy
+
+copy:
+  %size = add i64 %len, 1
+  %buffer = call ptr @malloc(i64 %size)
+  %alloc_failed = icmp eq ptr %buffer, null
+  br i1 %alloc_failed, label %absent, label %memcpy
+
+memcpy:
+  %copied = call ptr @memcpy(ptr %buffer, ptr %data, i64 %len)
+  %end = getelementptr i8, ptr %buffer, i64 %len
+  store i8 0, ptr %end
+  %status = call i32 @access(ptr %buffer, i32 0)
+  call void @free(ptr %buffer)
+  %found = icmp eq i32 %status, 0
+  br i1 %found, label %present, label %absent
+
+present:
+  ret i1 true
+
+absent:
+  ret i1 false
+}
+
+define i64 @loi_io_read(i32 %fd, ptr %data_ptr) {
+entry:
+  %data = load %LoiSlice, ptr %data_ptr
+  %invalid_fd = icmp slt i32 %fd, 0
+  br i1 %invalid_fd, label %invalid, label %check_data
+
+check_data:
+  %len = extractvalue %LoiSlice %data, 1
+  %buffer = extractvalue %LoiSlice %data, 0
+  %has_data = icmp ne i64 %len, 0
+  %missing = icmp eq ptr %buffer, null
+  %invalid_buffer = and i1 %has_data, %missing
+  br i1 %invalid_buffer, label %invalid, label %loop
+
+invalid:
+  ret i64 -1
+
+loop:
+  %total = phi i64 [ 0, %check_data ], [ %next, %got ]
+  %remaining = sub i64 %len, %total
+  %complete = icmp eq i64 %remaining, 0
+  br i1 %complete, label %done, label %read
+
+read:
+  %dest = getelementptr i8, ptr %buffer, i64 %total
+  %got_bytes = call i64 @read(i32 %fd, ptr %dest, i64 %remaining)
+  %stalled = icmp slt i64 %got_bytes, 1
+  br i1 %stalled, label %check_error, label %got
+
+check_error:
+  %negative = icmp slt i64 %got_bytes, 0
+  br i1 %negative, label %invalid, label %done
+
+got:
+  %next = add i64 %total, %got_bytes
+  br label %loop
+
+done:
+  %result = phi i64 [ %total, %loop ], [ %total, %check_error ]
+  ret i64 %result
+}
+
+define i64 @loi_io_write(i32 %fd, %LoiSlice %data) {
+entry:
+  %invalid_fd = icmp slt i32 %fd, 0
+  br i1 %invalid_fd, label %invalid, label %check_data
+
+check_data:
+  %len = extractvalue %LoiSlice %data, 1
+  %buffer = extractvalue %LoiSlice %data, 0
+  %has_data = icmp ne i64 %len, 0
+  %missing = icmp eq ptr %buffer, null
+  %invalid_buffer = and i1 %has_data, %missing
+  br i1 %invalid_buffer, label %invalid, label %loop
+
+invalid:
+  ret i64 -1
+
+loop:
+  %total = phi i64 [ 0, %check_data ], [ %next, %got ]
+  %remaining = sub i64 %len, %total
+  %complete = icmp eq i64 %remaining, 0
+  br i1 %complete, label %done, label %write
+
+write:
+  %source = getelementptr i8, ptr %buffer, i64 %total
+  %put_bytes = call i64 @write(i32 %fd, ptr %source, i64 %remaining)
+  %stalled = icmp slt i64 %put_bytes, 1
+  br i1 %stalled, label %check_error_write, label %got
+
+check_error_write:
+  %negative = icmp slt i64 %put_bytes, 0
+  br i1 %negative, label %invalid, label %done
+
+got:
+  %next = add i64 %total, %put_bytes
+  br label %loop
+
+done:
+  %result = phi i64 [ %total, %loop ], [ %total, %check_error_write ]
+  ret i64 %result
+}
+"#;
+
+/// Symbols implemented by the LLVM backend for `stdlib/net/socket.loi`.
+const LLVM_NET_HELPERS: &[&str] = &["loi_net_tcp_connect", "loi_net_send", "loi_net_recv"];
+
+const ALL_HELPER_SYMBOLS: &[&str] = &[
+    "loi_stdio_read_exact",
+    "loi_stdio_write_all",
+    "loi_stdio_flush",
+    "loi_os_has_env",
+    "loi_os_env_i32",
+    "loi_os_getenv",
+    "loi_os_errno",
+    "loi_io_open",
+    "loi_os_path_exists",
+    "loi_io_read",
+    "loi_io_write",
+    "loi_net_tcp_connect",
+    "loi_net_send",
+    "loi_net_recv",
+];
+
+/// TCP client helpers matching `stdlib/net_shim.c`. The 16-byte `sockaddr_in`
+/// is assembled with explicit stores so no C header layout leaks into IR.
+const LOI_NET_HELPERS: &str = r#"
+declare i32 @socket(i32, i32, i32)
+declare i32 @connect(ptr, ptr, i32)
+declare i32 @htons(i32)
+declare i32 @inet_addr(ptr)
+declare i64 @send(i32, ptr, i64, i32)
+declare i64 @recv(i32, ptr, i64, i32)
+
+define i32 @loi_net_tcp_connect(ptr %host, i32 %port) {
+entry:
+  %missing = icmp eq ptr %host, null
+  %zero_port = icmp eq i32 %port, 0
+  %too_large = icmp ugt i32 %port, 65535
+  %invalid_port = or i1 %zero_port, %too_large
+  %invalid = or i1 %missing, %invalid_port
+  br i1 %invalid, label %fail, label %socket
+
+socket:
+  %fd = call i32 @socket(i32 2, i32 1, i32 0)
+  %failed = icmp slt i32 %fd, 0
+  br i1 %failed, label %fail, label %address
+
+address:
+  %sockaddr = alloca [16 x i8]
+  %base = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 0
+  store i8 2, ptr %base
+  %zero = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 1
+  store i8 0, ptr %zero
+  %port_word = call i32 @htons(i32 %port)
+  %port_net = trunc i32 %port_word to i16
+  %port_ptr = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 2
+  store i16 %port_net, ptr %port_ptr
+  %addr = call i32 @inet_addr(ptr %host)
+  %bad_addr = icmp eq i32 %addr, -1
+  br i1 %bad_addr, label %close, label %addr_store
+
+addr_store:
+  %addr_ptr = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 4
+  store i32 %addr, ptr %addr_ptr
+  %status = call i32 @connect(i32 %fd, ptr %base, i32 16)
+  %connected = icmp eq i32 %status, 0
+  br i1 %connected, label %ok, label %close
+
+close:
+  %closed = call i32 @close(i32 %fd)
+  br label %fail
+
+fail:
+  ret i32 -1
+
+ok:
+  ret i32 %fd
+}
+
+define i64 @loi_net_send(i32 %fd, %LoiSlice %data) {
+entry:
+  %invalid_fd = icmp slt i32 %fd, 0
+  br i1 %invalid_fd, label %fail, label %check_data
+
+check_data:
+  %len = extractvalue %LoiSlice %data, 1
+  %buffer = extractvalue %LoiSlice %data, 0
+  %has_data = icmp ne i64 %len, 0
+  %missing = icmp eq ptr %buffer, null
+  %bad_buffer = and i1 %has_data, %missing
+  br i1 %bad_buffer, label %fail, label %send
+
+send:
+  %written = call i64 @send(i32 %fd, ptr %buffer, i64 %len, i32 0)
+  ret i64 %written
+
+fail:
+  ret i64 -1
+}
+
+define i64 @loi_net_recv(i32 %fd, ptr %data_ptr) {
+entry:
+  %data = load %LoiSlice, ptr %data_ptr
+  %invalid_fd = icmp slt i32 %fd, 0
+  br i1 %invalid_fd, label %fail, label %check_data
+
+check_data:
+  %len = extractvalue %LoiSlice %data, 1
+  %buffer = extractvalue %LoiSlice %data, 0
+  %has_data = icmp ne i64 %len, 0
+  %missing = icmp eq ptr %buffer, null
+  %bad_buffer = and i1 %has_data, %missing
+  br i1 %bad_buffer, label %fail, label %recv
+
+recv:
+  %received = call i64 @recv(i32 %fd, ptr %buffer, i64 %len, i32 0)
+  ret i64 %received
+
+fail:
+  ret i64 -1
+}
+"#;
+
+/// Reads one line from stdin into the caller's `protect` region. The loop and
+/// CRLF handling mirror `loi_read_line` in the C11 prelude; the temporary buffer
+/// is heap allocated and released before the arena slice is returned.
+const LOI_READ_LINE_HELPER: &str = r#"
+declare i32 @getchar()
+
+@.loi_read_line_oom = internal constant [28 x i8] c"out of memory reading stdin\00"
+@.loi_read_line_large = internal constant [25 x i8] c"stdin input is too large\00"
+@.loi_read_line_error = internal constant [21 x i8] c"could not read stdin\00"
+
+define %LoiSlice @loi_read_line(i64 %line, i64 %column) {
+entry:
+  %cap = alloca i64
+  %len = alloca i64
+  %buf = alloca ptr
+  store i64 128, ptr %cap
+  store i64 0, ptr %len
+  %initial = call ptr @malloc(i64 128)
+  %initial_failed = icmp eq ptr %initial, null
+  br i1 %initial_failed, label %fail_oom, label %ready
+
+ready:
+  store ptr %initial, ptr %buf
+  br label %read_loop
+
+read_loop:
+  %ch = call i32 @getchar()
+  %at_eof = icmp eq i32 %ch, -1
+  br i1 %at_eof, label %finish, label %newline_check
+
+newline_check:
+  %is_newline = icmp eq i32 %ch, 10
+  br i1 %is_newline, label %finish, label %capacity_check
+
+capacity_check:
+  %cur_len = load i64, ptr %len
+  %cur_cap = load i64, ptr %cap
+  %is_full = icmp eq i64 %cur_len, %cur_cap
+  br i1 %is_full, label %grow_check, label %append
+
+grow_check:
+  %too_large = icmp ugt i64 %cur_cap, 9223372036854775807
+  br i1 %too_large, label %fail_large, label %grow
+
+grow:
+  %new_cap = shl i64 %cur_cap, 1
+  %cur_buf = load ptr, ptr %buf
+  %grown = call ptr @realloc(ptr %cur_buf, i64 %new_cap)
+  %realloc_failed = icmp eq ptr %grown, null
+  br i1 %realloc_failed, label %fail_oom, label %grown_ok
+
+grown_ok:
+  store ptr %grown, ptr %buf
+  store i64 %new_cap, ptr %cap
+  br label %append
+
+append:
+  %append_buf = load ptr, ptr %buf
+  %append_len = load i64, ptr %len
+  %slot = getelementptr inbounds i8, ptr %append_buf, i64 %append_len
+  %byte = trunc i32 %ch to i8
+  store i8 %byte, ptr %slot
+  %next_len = add i64 %append_len, 1
+  store i64 %next_len, ptr %len
+  br label %read_loop
+
+finish:
+  %stream = load ptr, ptr @stdin
+  %read_error = call i32 @ferror(ptr %stream)
+  %failed = icmp ne i32 %read_error, 0
+  br i1 %failed, label %fail_error, label %strip_cr
+
+strip_cr:
+  %final_len = load i64, ptr %len
+  %empty = icmp eq i64 %final_len, 0
+  br i1 %empty, label %copy, label %last_byte
+
+last_byte:
+  %final_buf = load ptr, ptr %buf
+  %last_index = sub i64 %final_len, 1
+  %last_ptr = getelementptr inbounds i8, ptr %final_buf, i64 %last_index
+  %last = load i8, ptr %last_ptr
+  %is_cr = icmp eq i8 %last, 13
+  br i1 %is_cr, label %shorten, label %copy
+
+shorten:
+  %shorter = sub i64 %final_len, 1
+  store i64 %shorter, ptr %len
+  br label %copy
+
+copy:
+  %copy_len = load i64, ptr %len
+  %copy_buf = load ptr, ptr %buf
+  %memory = call ptr @loi_alloc(i64 %copy_len, i64 %line, i64 %column)
+  %nonempty = icmp ne i64 %copy_len, 0
+  br i1 %nonempty, label %do_copy, label %release
+
+do_copy:
+  %copied = call ptr @memcpy(ptr %memory, ptr %copy_buf, i64 %copy_len)
+  br label %release
+
+release:
+  %old_buf = load ptr, ptr %buf
+  call void @free(ptr %old_buf)
+  %slice = insertvalue %LoiSlice undef, ptr %memory, 0
+  %result = insertvalue %LoiSlice %slice, i64 %copy_len, 1
+  ret %LoiSlice %result
+
+fail_large:
+  %large_text = getelementptr inbounds [25 x i8], ptr @.loi_read_line_large, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %large_text, i64 %line, i64 %column)
+  unreachable
+
+fail_oom:
+  %oom_text = getelementptr inbounds [28 x i8], ptr @.loi_read_line_oom, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %oom_text, i64 %line, i64 %column)
+  unreachable
+
+fail_error:
+  %error_text = getelementptr inbounds [21 x i8], ptr @.loi_read_line_error, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %error_text, i64 %line, i64 %column)
+  unreachable
+}
+"#;
+
+/// File I/O for the `read_file` / `write_file` intrinsics. This mirrors the
+/// C11 prelude: paths are copied to a NUL-terminated temporary buffer, reads are
+/// allocated in the caller's `protect` arena and write failures are reported as
+/// `false` rather than trapped.
+const LOI_FILE_IO_HELPERS: &str = r#"
+declare ptr @fopen(ptr, ptr)
+declare i32 @fclose(ptr)
+declare i32 @fseek(ptr, i64, i32)
+declare i64 @ftell(ptr)
+declare i64 @fread(ptr, i64, i64, ptr)
+
+@.loi_path_oom = internal constant [32 x i8] c"out of memory reading file path\00"
+@.loi_file_open_fail = internal constant [20 x i8] c"could not open file\00"
+@.loi_file_read_fail = internal constant [20 x i8] c"could not read file\00"
+@.loi_file_rb = internal constant [3 x i8] c"rb\00"
+@.loi_file_wb = internal constant [3 x i8] c"wb\00"
+
+define ptr @loi_temp_path(%LoiSlice %path, i64 %line, i64 %column) {
+entry:
+  %len = extractvalue %LoiSlice %path, 1
+  %size = add i64 %len, 1
+  %name = call ptr @malloc(i64 %size)
+  %failed = icmp eq ptr %name, null
+  br i1 %failed, label %fail, label %copy
+
+fail:
+  %msg = getelementptr inbounds [32 x i8], ptr @.loi_path_oom, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
+  unreachable
+
+copy:
+  %data = extractvalue %LoiSlice %path, 0
+  %nonempty = icmp ne i64 %len, 0
+  br i1 %nonempty, label %do_copy, label %terminate
+
+do_copy:
+  call ptr @memcpy(ptr %name, ptr %data, i64 %len)
+  br label %terminate
+
+terminate:
+  %end = getelementptr inbounds i8, ptr %name, i64 %len
+  store i8 0, ptr %end
+  ret ptr %name
+}
+
+define %LoiSlice @loi_read_file(%LoiSlice %path, i64 %line, i64 %column) {
+entry:
+  %name = call ptr @loi_temp_path(%LoiSlice %path, i64 %line, i64 %column)
+  %mode = getelementptr inbounds [3 x i8], ptr @.loi_file_rb, i64 0, i64 0
+  %file = call ptr @fopen(ptr %name, ptr %mode)
+  call void @free(ptr %name)
+  %open_failed = icmp eq ptr %file, null
+  br i1 %open_failed, label %fail_open, label %seek_end
+
+fail_open:
+  %open_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_open_fail, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %open_msg, i64 %line, i64 %column)
+  unreachable
+
+seek_end:
+  %seeked = call i32 @fseek(ptr %file, i64 0, i32 2)
+  %seek_failed = icmp ne i32 %seeked, 0
+  br i1 %seek_failed, label %fail_read, label %tell
+
+tell:
+  %end = call i64 @ftell(ptr %file)
+  %invalid = icmp slt i64 %end, 0
+  br i1 %invalid, label %fail_read, label %rewind
+
+rewind:
+  %reset = call i32 @fseek(ptr %file, i64 0, i32 0)
+  %reset_failed = icmp ne i32 %reset, 0
+  br i1 %reset_failed, label %fail_read, label %allocate
+
+allocate:
+  %memory = call ptr @loi_alloc(i64 %end, i64 %line, i64 %column)
+  %with_data = insertvalue %LoiSlice undef, ptr %memory, 0
+  %slice = insertvalue %LoiSlice %with_data, i64 %end, 1
+  %nonempty = icmp ne i64 %end, 0
+  br i1 %nonempty, label %read, label %close
+
+read:
+  %got = call i64 @fread(ptr %memory, i64 1, i64 %end, ptr %file)
+  %short = icmp ne i64 %got, %end
+  br i1 %short, label %fail_read, label %close
+
+close:
+  %closed = call i32 @fclose(ptr %file)
+  %close_failed = icmp ne i32 %closed, 0
+  br i1 %close_failed, label %fail_after_close, label %done
+
+done:
+  ret %LoiSlice %slice
+
+fail_after_close:
+  %late_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_read_fail, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %late_msg, i64 %line, i64 %column)
+  unreachable
+
+fail_read:
+  %discard = call i32 @fclose(ptr %file)
+  %read_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_read_fail, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %read_msg, i64 %line, i64 %column)
+  unreachable
+}
+
+define i1 @loi_write_file(%LoiSlice %path, %LoiSlice %data, i64 %line, i64 %column) {
+entry:
+  %result = alloca i1
+  store i1 true, ptr %result
+  %name = call ptr @loi_temp_path(%LoiSlice %path, i64 %line, i64 %column)
+  %mode = getelementptr inbounds [3 x i8], ptr @.loi_file_wb, i64 0, i64 0
+  %file = call ptr @fopen(ptr %name, ptr %mode)
+  call void @free(ptr %name)
+  %failed = icmp eq ptr %file, null
+  br i1 %failed, label %no, label %write_check
+
+write_check:
+  %len = extractvalue %LoiSlice %data, 1
+  %nonempty = icmp ne i64 %len, 0
+  br i1 %nonempty, label %write, label %close
+
+write:
+  %ptr = extractvalue %LoiSlice %data, 0
+  %written = call i64 @fwrite(ptr %ptr, i64 1, i64 %len, ptr %file)
+  %ok = icmp eq i64 %written, %len
+  store i1 %ok, ptr %result
+  br label %close
+
+close:
+  %closed = call i32 @fclose(ptr %file)
+  %close_failed = icmp ne i32 %closed, 0
+  br i1 %close_failed, label %no, label %yes
+
+yes:
+  %final = load i1, ptr %result
+  ret i1 %final
+
+no:
+  ret i1 false
+}
+"#;
+
 /// Runtime helpers for the slice ABI. They mirror the C11 contracts: a bump
 /// arena with a restorable top, checked indexing and byte-wise comparison.
 /// `protect` saves and restores `@loi_arena_ptr` from generated code.
 const LOI_SLICE_RUNTIME: &str = r#"
+%LoiCapEntry = type { ptr, i64, i64 }
+
 declare i32 @fprintf(ptr, ptr, ...)
 declare void @exit(i32)
 declare ptr @malloc(i64)
+declare ptr @realloc(ptr, i64)
 declare i32 @memcmp(ptr, ptr, i64)
 
 @loi_arena_ptr = internal global ptr null
 @loi_arena_end = internal global ptr null
+@loi_cap_entries = internal global ptr null
+@loi_cap_count = internal global i64 0
+@loi_cap_capacity = internal global i64 0
 @.loi_fail_fmt = internal constant [20 x i8] c"loi: %s at %zu:%zu\0A\00"
 @.loi_arena_fail = internal constant [24 x i8] c"arena allocation failed\00"
 @.loi_slice_alloc_fail = internal constant [26 x i8] c"slice allocation overflow\00"
 @.loi_index_fail = internal constant [26 x i8] c"slice index out of bounds\00"
 @.loi_view_fail = internal constant [25 x i8] c"view range out of bounds\00"
+@.loi_len_fail = internal constant [30 x i8] c"slice length exceeds capacity\00"
+@.loi_cap_fail = internal constant [29 x i8] c"capacity table out of memory\00"
 
 define void @loi_runtime_fail(ptr %message, i64 %line, i64 %column) {
 entry:
@@ -2131,6 +5548,161 @@ entry:
   %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, ptr %message, i64 %line, i64 %column)
   call void @exit(i32 1)
   unreachable
+}
+
+define void @loi_cap_set(ptr %data, i64 %len, i64 %cap) {
+entry:
+  %empty = icmp eq ptr %data, null
+  br i1 %empty, label %done, label %scan
+
+scan:
+  %i = alloca i64
+  store i64 0, ptr %i
+  br label %scan.cond
+
+scan.cond:
+  %at = load i64, ptr %i
+  %count = load i64, ptr @loi_cap_count
+  %more = icmp ult i64 %at, %count
+  br i1 %more, label %scan.body, label %append
+
+scan.body:
+  %base = load ptr, ptr @loi_cap_entries
+  %slot = getelementptr %LoiCapEntry, ptr %base, i64 %at
+  %data.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 0
+  %stored.data = load ptr, ptr %data.ptr
+  %same.data = icmp eq ptr %stored.data, %data
+  br i1 %same.data, label %check.len, label %next
+
+check.len:
+  %len.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 1
+  %stored.len = load i64, ptr %len.ptr
+  %same.len = icmp eq i64 %stored.len, %len
+  br i1 %same.len, label %update, label %next
+
+update:
+  %cap.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 2
+  store i64 %cap, ptr %cap.ptr
+  ret void
+
+next:
+  %advance = add i64 %at, 1
+  store i64 %advance, ptr %i
+  br label %scan.cond
+
+append:
+  %current.count = load i64, ptr @loi_cap_count
+  %current.capacity = load i64, ptr @loi_cap_capacity
+  %full = icmp uge i64 %current.count, %current.capacity
+  br i1 %full, label %grow, label %store
+
+grow:
+  %doubled = mul i64 %current.capacity, 2
+  %is.zero = icmp eq i64 %current.capacity, 0
+  %next.capacity = select i1 %is.zero, i64 16, i64 %doubled
+  %bytes = mul i64 %next.capacity, 24
+  %old = load ptr, ptr @loi_cap_entries
+  %grown = call ptr @realloc(ptr %old, i64 %bytes)
+  %failed = icmp eq ptr %grown, null
+  br i1 %failed, label %fail, label %install
+
+fail:
+  %message = getelementptr inbounds [29 x i8], ptr @.loi_cap_fail, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %message, i64 0, i64 0)
+  unreachable
+
+install:
+  store ptr %grown, ptr @loi_cap_entries
+  store i64 %next.capacity, ptr @loi_cap_capacity
+  br label %store
+
+store:
+  %base2 = load ptr, ptr @loi_cap_entries
+  %where = load i64, ptr @loi_cap_count
+  %new.slot = getelementptr %LoiCapEntry, ptr %base2, i64 %where
+  %slot.data = getelementptr %LoiCapEntry, ptr %new.slot, i64 0, i32 0
+  %slot.len = getelementptr %LoiCapEntry, ptr %new.slot, i64 0, i32 1
+  %slot.cap = getelementptr %LoiCapEntry, ptr %new.slot, i64 0, i32 2
+  store ptr %data, ptr %slot.data
+  store i64 %len, ptr %slot.len
+  store i64 %cap, ptr %slot.cap
+  %new.count = add i64 %where, 1
+  store i64 %new.count, ptr @loi_cap_count
+  ret void
+
+done:
+  ret void
+}
+
+define i64 @loi_cap_get(ptr %data, i64 %len) {
+entry:
+  %empty = icmp eq ptr %data, null
+  br i1 %empty, label %fallback, label %scan
+
+scan:
+  %i = alloca i64
+  store i64 0, ptr %i
+  br label %scan.cond
+
+scan.cond:
+  %at = load i64, ptr %i
+  %count = load i64, ptr @loi_cap_count
+  %more = icmp ult i64 %at, %count
+  br i1 %more, label %scan.body, label %fallback
+
+scan.body:
+  %base = load ptr, ptr @loi_cap_entries
+  %slot = getelementptr %LoiCapEntry, ptr %base, i64 %at
+  %data.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 0
+  %stored.data = load ptr, ptr %data.ptr
+  %same.data = icmp eq ptr %stored.data, %data
+  br i1 %same.data, label %check.len, label %next
+
+check.len:
+  %len.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 1
+  %stored.len = load i64, ptr %len.ptr
+  %same.len = icmp eq i64 %stored.len, %len
+  br i1 %same.len, label %found, label %next
+
+found:
+  %cap.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 2
+  %cap = load i64, ptr %cap.ptr
+  ret i64 %cap
+
+next:
+  %advance = add i64 %at, 1
+  store i64 %advance, ptr %i
+  br label %scan.cond
+
+fallback:
+  ret i64 %len
+}
+
+define void @loi_cap_restore(i64 %count) {
+entry:
+  store i64 %count, ptr @loi_cap_count
+  ret void
+}
+
+define i64 @loi_set_len(ptr %slice, i64 %length, i64 %line, i64 %column) {
+entry:
+  %data.ptr = getelementptr %LoiSlice, ptr %slice, i64 0, i32 0
+  %data = load ptr, ptr %data.ptr
+  %len.ptr = getelementptr %LoiSlice, ptr %slice, i64 0, i32 1
+  %len = load i64, ptr %len.ptr
+  %cap = call i64 @loi_cap_get(ptr %data, i64 %len)
+  %valid = icmp ule i64 %length, %cap
+  br i1 %valid, label %ok, label %fail
+
+fail:
+  %message = getelementptr inbounds [30 x i8], ptr @.loi_len_fail, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %message, i64 %line, i64 %column)
+  unreachable
+
+ok:
+  call void @loi_cap_set(ptr %data, i64 %length, i64 %cap)
+  store i64 %length, ptr %len.ptr
+  ret i64 %length
 }
 
 define ptr @loi_alloc(i64 %size, i64 %line, i64 %column) {
@@ -2190,6 +5762,7 @@ fail:
 allocate:
   %bytes = mul i64 %count, %element_size
   %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
+  call void @loi_cap_set(ptr %data, i64 %count, i64 %count)
   %with_data = insertvalue %LoiSlice undef, ptr %data, 0
   %result = insertvalue %LoiSlice %with_data, i64 %count, 1
   ret %LoiSlice %result

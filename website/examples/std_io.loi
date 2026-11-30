@@ -1,0 +1,70 @@
+// File bytes, one stdin line, stdout and a linear `File` resource guarded by
+// `guard`. The release flow closes the descriptor on every exit path.
+//
+// Preferred: loi build examples/std_io.loi --backend llvm -o std_io
+// C11 oracle: loi build examples/std_io.loi -o std_io_c --c-source stdlib/os_shim.c
+import os
+
+open flow same_bytes
+    <- left: [u8]
+    <- right: [u8]
+    => bool
+{
+    if left.len != right.len {
+        => false
+    }
+    for i in 0..left.len {
+        if left[i] != right[i] {
+            => false
+        }
+    }
+    => true
+}
+
+open flow main
+    => i32
+{
+    protect {
+        payload: [u8] <- "line one\nline two\n"
+        log_path: [u8] <- "/tmp/loi-std-io.log"
+        log_cstr: cstr <- "/tmp/loi-std-io.log"
+
+        guard out <- file_open_write(log_cstr) {
+            if out.fd < 0 {
+                => 1
+            }
+            written <- file_write(out, payload)
+            if written != payload.len as i64 {
+                => 2
+            }
+
+            // `read_line` strips the newline and any CR; EOF gives an empty
+            // slice, so the example works with piped input or a closed stdin.
+            line <- read_line()
+            print("stdin=")
+            print(line)
+            print("\n")
+        }
+
+        stored <- read_file(log_path)
+        if len(stored) != payload.len {
+            => 3
+        }
+        if not same_bytes(stored, payload) {
+            => 4
+        }
+
+        guard input <- file_open_read(log_cstr) {
+            mut buffer: [u8]
+            alloc(-> buffer, u8, stored.len)
+            got <- file_read(input, <-> buffer)
+            if got != stored.len as i64 {
+                => 5
+            }
+            print("file=")
+            print(buffer)
+            print("\n")
+        }
+    }
+    => 0
+}

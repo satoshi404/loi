@@ -30,7 +30,7 @@ fn write_program(dir: &Path, imports: &[&str], body: &str) -> PathBuf {
     for name in imports {
         source.push_str(&format!(
             "import \"{}\"\n",
-            repo_root().join("lib").join(name).display()
+            repo_root().join("stdlib").join(name).display()
         ));
     }
     source.push_str(body);
@@ -76,7 +76,7 @@ fn build_and_run(name: &str, imports: &[&str], body: &str) -> Option<Output> {
     ] {
         build
             .arg("--c-source")
-            .arg(repo_root().join("lib").join(shim));
+            .arg(repo_root().join("stdlib").join(shim));
     }
     let built = build.output().expect("loi build should run");
     assert!(
@@ -281,7 +281,7 @@ fn every_library_source_checks_cleanly() {
         "lsp.loi",
         "process.loi",
     ] {
-        let path = repo_root().join("lib").join(name);
+        let path = repo_root().join("stdlib").join(name);
         let output = check(&path);
         assert!(
             output.status.success(),
@@ -306,7 +306,7 @@ fn library_shims_compile_as_strict_c11() {
     ] {
         let output = Command::new("cc")
             .args(["-std=c11", "-Wall", "-Wextra", "-fsyntax-only"])
-            .arg(repo_root().join("lib").join(name))
+            .arg(repo_root().join("stdlib").join(name))
             .output()
             .expect("cc should run");
         assert!(
@@ -1045,8 +1045,8 @@ open flow main
 #[test]
 fn two_libraries_can_import_vec_and_slice() {
     let dir = test_dir("cross-library-imports");
-    let vec_path = repo_root().join("lib").join("vec.loi");
-    let slice_path = repo_root().join("lib").join("slice.loi");
+    let vec_path = repo_root().join("stdlib").join("vec.loi");
+    let slice_path = repo_root().join("stdlib").join("slice.loi");
     let a = write_source(
         &dir,
         "wrapper_a.loi",
@@ -1466,8 +1466,8 @@ open flow main
     );
 
     let dir = test_dir("string-hash-cross-library");
-    let string_path = repo_root().join("lib").join("string.loi");
-    let hash_path = repo_root().join("lib").join("hash.loi");
+    let string_path = repo_root().join("stdlib").join("string.loi");
+    let hash_path = repo_root().join("stdlib").join("hash.loi");
     let a = write_source(
         &dir,
         "wrapper_a.loi",
@@ -1697,7 +1697,7 @@ open flow main
     );
 
     let dir = test_dir("crc32-cross-library");
-    let crc_path = repo_root().join("lib").join("crc32.loi");
+    let crc_path = repo_root().join("stdlib").join("crc32.loi");
     let a = write_source(
         &dir,
         "wrapper_a.loi",
@@ -2060,7 +2060,7 @@ open flow main
     );
 
     let dir = test_dir("map-cross-library");
-    let map_path = repo_root().join("lib").join("map.loi");
+    let map_path = repo_root().join("stdlib").join("map.loi");
     let a = write_source(
         &dir,
         "wrapper_a.loi",
@@ -2319,7 +2319,7 @@ open flow main
     );
 
     let dir = test_dir("random-cross-library");
-    let random_path = repo_root().join("lib").join("random.loi");
+    let random_path = repo_root().join("stdlib").join("random.loi");
     let a = write_source(
         &dir,
         "wrapper_a.loi",

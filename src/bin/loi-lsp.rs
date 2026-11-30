@@ -11,7 +11,7 @@ use std::process::{Command, Stdio};
 
 const SERVER_SOURCE: &str = include_str!("../../examples/lsp_server.loi");
 
-// `build.rs` discovers every `.loi` and `_shim.c` under `lib/`, including
+// `build.rs` discovers every `.loi` and `_shim.c` under `stdlib/`, including
 // package subdirectories, and emits the two asset tables with `include_str!`.
 include!(concat!(env!("OUT_DIR"), "/lib_assets.rs"));
 
@@ -119,7 +119,7 @@ fn build_server(
     let staging = cache.join(format!("build-{fingerprint}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&staging);
     let examples = staging.join("examples");
-    let lib = staging.join("lib");
+    let lib = staging.join("stdlib");
     fs::create_dir_all(&examples).map_err(|error| format!("{}: {error}", examples.display()))?;
     fs::create_dir_all(&lib).map_err(|error| format!("{}: {error}", lib.display()))?;
     fs::write(examples.join("loi-lsp.loi"), SERVER_SOURCE)
@@ -144,7 +144,7 @@ fn build_server(
         .arg("--color=never")
         .current_dir(&staging);
     for (name, _) in SHIM_FILES {
-        command.arg("--c-source").arg(format!("lib/{name}"));
+        command.arg("--c-source").arg(format!("stdlib/{name}"));
     }
     let output = command
         .output()

@@ -139,6 +139,14 @@ Formato de cada contrato: descrição, fase, pré-condição, permitido, proibid
 - **Testes:** `tests/checker.rs`, `tests/codegen.rs::compiled_protect_restores_the_arena`, `tests/llvm.rs`.
 - **C11/LLVM:** ✓ / parcial. **Spec:** `LOI_SPEC.md` §4.9; `SINTAXE.md` §11.
 
+## CONTRACT-PROT-003 — Capacidade de slice em `xs.len`
+
+- **Fase:** codegen + runtime.
+- **Permitido:** `xs.len = n` e `xs.len += n` quando `n <= cap`; `alloc` registra `cap`; fatias sem entrada na tabela interna (literal, `view`, I/O, `clone`, shim) usam `cap == len`. Sair de `protect` restaura as entradas criadas na região.
+- **Proibido:** escrever `n > cap`, expor `.cap`, criar intrinsic, sintaxe ou API pública nova.
+- **Testes:** `tests/slice_capacity.rs` (4 testes C11 ↔ LLVM, inclusive `protect` aninhado); `tests/abi_golden.rs`, `tests/bindgen.rs`, `tests/llvm.rs::process_shims_link_in_both_backends`.
+- **C11/LLVM:** ✓ / ✓. **Spec:** `LOI_SPEC.md` §4 «Length» e §6.2; `SINTAXE.md` §12; `DECISIONS.md` 2026-11-30 (tabela lateral). **Status:** IMPLEMENTADO — provisório sob `OPEN-02`.
+
 ## CONTRACT-PROT-002 — Taint através de `<->`
 
 - **Fase:** checker.
@@ -197,7 +205,7 @@ Formato de cada contrato: descrição, fase, pré-condição, permitido, proibid
 ## CONTRACT-MOD-001 — Import, reexport e visibilidade
 
 - **Fase:** modules.
-- **Permitido:** `import`, `open import`, reexports transitives de `open`, aliases, paths relativos/absolutos, imports lógicos/agrupados resolvidos para arquivos estreitos da `lib/` mais próxima, raízes explícitas via `--lib-dir` (em ordem, após a `lib/` do projeto), mesmo nome em módulos distintos.
+- **Permitido:** `import`, `open import`, reexports transitives de `open`, aliases, paths relativos/absolutos, imports lógicos/agrupados resolvidos para arquivos estreitos da `stdlib/` mais próxima, raízes explícitas via `--lib-dir` (em ordem, após a `stdlib/` do projeto), mesmo nome em módulos distintos.
 - **Proibido:** `sealed import`; item `sealed` de outro módulo; ambiguidade sem qualificação; ciclos; `import std` isolado; manifesto, cwd implícito ou busca global para nomes lógicos; `--lib-dir` em modos que não resolvem imports.
 - **Testes:** `tests/modules.rs`, `tests/mangling.rs`, `tests/packages.rs`, `tests/namespace_imports.rs`, `tests/lib_dir.rs`.
 - **C11/LLVM:** ✓ / parcial. **Spec:** `SINTAXE.md` §13; `LOI_SPEC.md` §4.8.
@@ -265,6 +273,6 @@ Formato de cada contrato: descrição, fase, pré-condição, permitido, proibid
 - **CONTRACT-TYPE-003:** resolvido — mark/choice como argumento direto passam a ser tratados como valores (AUD-014).
 - **CONTRACT-TYPE-001 / OPEN-04:** resolvido — literal negativo é dobrado na largura esperada nos dois backends (AUD-015).
 - **CONTRACT-GUARD-002 / OPEN-07:** convenção de release para recursos genéricos.
-- **OPEN-02:** `xs.len` escrito além da capacidade (trap, unchecked ou type-level).
+- **OPEN-02:** resolvido provisoriamente na Frente 5 — escrita além da capacidade trap em C11/LLVM; veja `CONTRACT-PROT-003`. Uma capacidade de primeira classe ainda poderia substituir a tabela lateral.
 - **OPEN-05:** conversão slice ↔ `cstr` além de literais.
 - **OPEN-06:** `<-` de composto (endereço vs valor no C11).

@@ -3,7 +3,7 @@
 // tool would emit, then prints compact JSON.
 //
 // Build: loi build examples/json_builder.loi -o json_builder
-import "../lib/json.loi"
+import "../stdlib/json.loi"
 
 open flow main
     => i32

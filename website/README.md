@@ -47,7 +47,7 @@ address. `CC` and `AR` are passed through to `loi build`.
 Each compiler request:
 
 1. creates a fresh temporary directory;
-2. copies every `lib/*.loi` module and shim to both `lib/` and `examples/lib/`,
+2. copies every `stdlib/*.loi` module and shim to both `stdlib/` and `examples/stdlib/`,
    plus `vendor/raylib/raylib.loi` to `vendor/raylib/`;
 3. writes the submitted program to `examples/main.loi`;
 4. runs `loi check`, `loi fmt` or `loi build` there;

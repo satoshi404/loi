@@ -1,0 +1,49 @@
+//! Clock helpers provided by the compiler, with no C shim.
+//!
+//! Import through the package root or directly:
+//!
+//! ```loi
+//! import "stdlib/os.loi"        // os::os_unix_time
+//! import "stdlib/os/time.loi"   // fine-grained import
+//! ```
+//!
+//! Both backends lower `clock_time` and `sleep_ms` directly: the C11 backend
+//! uses the platform's `time`/`nanosleep`, and the LLVM backend emits the
+//! corresponding libc calls. No foreign value enters ordinary Loi code.
+
+/// Seconds since the Unix epoch, or -1 when the platform cannot provide it.
+open flow os_unix_time
+    => i64
+{
+    => clock_time()
+}
+
+/// Sleep for whole milliseconds. Returns false for a negative duration.
+open flow os_sleep
+    <- millis: i32
+    => bool
+{
+    if millis < 0 {
+        => false
+    }
+    sleep_ms(millis)
+    => true
+}
+
+// Short aliases: the module name already supplies the namespace, so the
+// repeated prefix is redundant here. The original names remain public for
+// broad imports and existing programs.
+/// Short alias of `os_unix_time`.
+open flow unix_time
+=> i64
+{
+    => os_unix_time()
+}
+
+/// Short alias of `os_sleep`.
+open flow sleep
+<- millis: i32
+=> bool
+{
+    => os_sleep(millis)
+}

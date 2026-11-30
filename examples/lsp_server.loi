@@ -2,10 +2,10 @@
 // It reads framed requests from stdin and writes framed replies to stdout.
 // Build with:
 //   loi build examples/lsp_server.loi -o lsp_server \
-//       --c-source lib/stdio_shim.c \
-//       --c-source lib/process_shim.c \
-//       --c-source lib/os_shim.c \
-//       --c-source lib/lsp_shim.c
+//       --c-source stdlib/stdio_shim.c \
+//       --c-source stdlib/process_shim.c \
+//       --c-source stdlib/os_shim.c \
+//       --c-source stdlib/lsp_shim.c
 // A zero-length frame or EOF ends the loop.
 //
 // Diagnostics come from the real compiler: on `didOpen`, `didChange` and
@@ -15,26 +15,26 @@
 // after the check, so the editor's file is never overwritten and relative
 // imports still resolve. Set LOI_COMPILER to choose the compiler binary
 // (default: `loi`). The process is a guarded resource, so its captured output
-// is released on every exit path. Build with `lib/lsp_shim.c` as well.
-import "../lib/ctype.loi"
+// is released on every exit path. Build with `stdlib/lsp_shim.c` as well.
+import "../stdlib/ctype.loi"
 
-import "../lib/hash.loi"
+import "../stdlib/hash.loi"
 
-import "../lib/json.loi"
+import "../stdlib/json.loi"
 
-import "../lib/jsonrpc.loi"
+import "../stdlib/jsonrpc.loi"
 
-import "../lib/lsp.loi"
+import "../stdlib/lsp.loi"
 
-import "../lib/os.loi"
+import "../stdlib/os.loi"
 
-import "../lib/process.loi"
+import "../stdlib/process.loi"
 
-import "../lib/std.loi"
+import "../stdlib/std.loi"
 
-import "../lib/string.loi"
+import "../stdlib/string.loi"
 
-import "../lib/vec.loi"
+import "../stdlib/vec.loi"
 
 /// Decode `%XX` escapes from a URI path. VS Code percent-encodes spaces and
 /// non-ASCII bytes in `file://` URIs; the compiler checks ordinary paths.
@@ -125,7 +125,7 @@ flow last_slash
 }
 
 /// Deterministic shadow path for a document URI. It lives in the same directory
-/// as the real file so imports such as `import "../lib/std.loi"` still resolve,
+/// as the real file so imports such as `import "../stdlib/std.loi"` still resolve,
 /// but its name can never collide with the editor's file.
 open flow document_shadow_path
     <- uri: [u8]

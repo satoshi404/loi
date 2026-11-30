@@ -1,0 +1,4 @@
+//! Compatibility facade for `stdlib/std/map.loi`.
+//!
+//! New code should prefer `import "stdlib/std.loi"` or the narrow path below.
+open import "std/map.loi" as map_api

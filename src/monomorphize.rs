@@ -37,8 +37,18 @@ const MAX_INSTANTIATION_DEPTH: usize = 64;
 /// The returned program contains no `ast::Type::Generic`, no type parameters
 /// and no generic templates.
 pub fn monomorphize(program: &Program) -> (Program, Vec<MonoError>) {
-    let (program, errors, _) = run(program, false);
+    let (program, errors, _, _) = run(program, false);
     (program, errors)
+}
+
+/// Like [`monomorphize`], but also reports which template declared each
+/// generated instance. Multi-object builds use the map to give the generated
+/// declarations to the translation unit that owns the template.
+pub fn monomorphize_with_instances(
+    program: &Program,
+) -> (Program, Vec<MonoError>, HashMap<String, String>) {
+    let (program, errors, _, instances) = run(program, false);
+    (program, errors, instances)
 }
 
 /// Like [`monomorphize`], but also instantiates templates that the program
@@ -54,13 +64,19 @@ pub fn monomorphize(program: &Program) -> (Program, Vec<MonoError>) {
 pub fn monomorphize_for_check(
     program: &Program,
 ) -> (Program, Vec<MonoError>, HashMap<String, String>) {
-    run(program, true)
+    let (program, errors, requested, _) = run(program, true);
+    (program, errors, requested)
 }
 
 fn run(
     program: &Program,
     validate_unused_templates: bool,
-) -> (Program, Vec<MonoError>, HashMap<String, String>) {
+) -> (
+    Program,
+    Vec<MonoError>,
+    HashMap<String, String>,
+    HashMap<String, String>,
+) {
     let mut pass = Monomorphizer {
         interfaces: HashMap::new(),
         functions: HashMap::new(),
@@ -72,6 +88,7 @@ fn run(
         shape_fields: HashMap::new(),
         choice_payloads: HashMap::new(),
         requested: HashMap::new(),
+        instance_bases: HashMap::new(),
         instantiated: HashSet::new(),
         queue: Vec::new(),
         generated: Vec::new(),
@@ -157,7 +174,12 @@ fn run(
     }
 
     items.append(&mut pass.generated);
-    (Program { items }, pass.errors, pass.requested)
+    (
+        Program { items },
+        pass.errors,
+        pass.requested,
+        pass.instance_bases,
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -193,6 +215,8 @@ struct Monomorphizer<'a> {
     /// Concrete name -> readable instantiation, used to detect mangling
     /// collisions as well as collisions with user declarations.
     requested: HashMap<String, String>,
+    /// Concrete name -> declaring template, used by multi-object builds.
+    instance_bases: HashMap<String, String>,
     instantiated: HashSet<(RequestKind, String)>,
     queue: Vec<Request>,
     generated: Vec<Item>,
@@ -511,6 +535,7 @@ impl<'a> Monomorphizer<'a> {
             return name;
         }
         self.requested.insert(name.clone(), display);
+        self.instance_bases.insert(name.clone(), base.to_string());
 
         let depth = self.current_depth + 1;
         if depth > MAX_INSTANTIATION_DEPTH {

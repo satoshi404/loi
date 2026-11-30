@@ -32,7 +32,7 @@ fn write_program(dir: &Path, source: impl AsRef<str>) -> PathBuf {
 }
 
 fn lib_path() -> String {
-    repo_root().join("lib").to_string_lossy().into_owned()
+    repo_root().join("stdlib").to_string_lossy().into_owned()
 }
 
 fn check(path: &Path) -> Output {

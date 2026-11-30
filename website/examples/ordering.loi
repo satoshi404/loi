@@ -4,7 +4,7 @@
 // Build and run with:
 //     loi build examples/ordering.loi -o ordering
 //     ./ordering
-import "../lib/vec.loi"
+import "../stdlib/vec.loi"
 
 open mark Priority { Low, Normal, High }
 

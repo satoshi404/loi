@@ -24,7 +24,7 @@ fi
 
 cd "$ROOT"
 exec "$COMPILER" build examples/lsp_server.loi -o "$OUT" \
-    --c-source lib/stdio_shim.c \
-    --c-source lib/process_shim.c \
-    --c-source lib/os_shim.c \
-    --c-source lib/lsp_shim.c
+    --c-source stdlib/stdio_shim.c \
+    --c-source stdlib/process_shim.c \
+    --c-source stdlib/os_shim.c \
+    --c-source stdlib/lsp_shim.c

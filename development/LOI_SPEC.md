@@ -2,7 +2,7 @@
 
 **Version:** 0.3.0-draft
 **Status:** Active Development
-**Last Updated:** 2026-11-22
+**Last Updated:** 2026-11-29
 **Author:** Clayton Pedro (Satoshi)
 
 Items marked **(provisional)** are temporary decisions made to close a gap. They can change. The nine former *Open Design Questions* are resolved in section 5. The distinctive surface (Loi Flow Syntax) is the only surface, adopted in 5.10 and fully cleaned up: legacy forms are no longer accepted, and `fmt` emits the canonical Flow Syntax.
@@ -10,7 +10,8 @@ Items marked **(provisional)** are temporary decisions made to close a gap. They
 The canonical surface reference is [`SINTAXE.md`](../SINTAXE.md). This file defines the language rules; when a syntax example here and `SINTAXE.md` disagree, `SINTAXE.md` wins for the surface form and both must be corrected in the same change.
 
 The implementation requires Rust 1.88 or newer (the verified MSRV declared in
-`Cargo.toml`) and a C11 compiler for the production backend.
+`Cargo.toml`), `clang` for the preferred LLVM backend and a C11 compiler for the
+default backend, compatibility path and semantic oracle.
 
 ---
 
@@ -295,7 +296,7 @@ the storage borrowed by every live view with **lexical loans**:
 - The ordinary region rules still apply. A view of a block-local slice literal
   cannot be stored in a variable that outlives the block, and a view of a
   `protect`-allocated slice cannot escape that `protect`.
-- `lib/slice.loi`'s `slice_view<T>` and `lib/vec.loi`'s `vec_view<T>` expose the
+- `stdlib/slice.loi`'s `slice_view<T>` and `stdlib/vec.loi`'s `vec_view<T>` expose the
   same operation as ordinary library flows. `vec_as_slice<T>` keeps its
   historical detached-copy behaviour.
 
@@ -360,7 +361,7 @@ These rules were added to unblock real programs and are implemented and tested. 
 **Length**
 
 - `len(xs)` is a compiler intrinsic and `xs.len` is member syntax; both require `[T]` and have type `u64`.
-- `xs.len` is a writable place when `xs` is mutable (including `->`/`<->` parameters). Writing it changes the length used by runtime bounds checks; the checker does not track capacity, so setting a length larger than the allocated storage is the programmer's responsibility. A `<-` parameter remains read-only (Block A4).
+- `xs.len` is a writable place when `xs` is mutable (including `->`/`<->` parameters). Writing it changes the length used by runtime bounds checks. The checker does not track capacity, but runtime does: `alloc` records the allocated capacity, and a slice with no recorded capacity (literal, `view`, I/O result, `clone` or shim-owned slice) has capacity equal to its current length. A write beyond capacity traps with `loi: slice length exceeds capacity at <line>:<column>` in both backends. `.cap` is not a member and no new syntax is involved. A `<-` parameter remains read-only; leaving a `protect` restores both the arena offset and the capacity entries created inside it (Block A4; Frente 5).
 - `len` is a reserved intrinsic name; user code may not redeclare it (5.9).
 
 **Globals**
@@ -401,21 +402,22 @@ These rules were added to unblock real programs and are implemented and tested. 
   namespaces.
 - **Logical imports (FASE 3):** logical (`std::fmt`, optionally `as name`) and
   grouped (`std::{fmt, vec as v}`) spellings resolve to the narrow module file
-  `lib/<package>/<module>.loi` (deeper paths append segments before the file
-  name). The `lib/` root is the nearest one found by walking ancestors of the
+  `stdlib/<package>/<module>.loi` (deeper paths append segments before the file
+  name). The `stdlib/` root is the nearest one found by walking ancestors of the
   importing file, so resolution is deterministic and independent of the process
   cwd; there is no manifest, global search path, download or generated index.
   The local module name is the last path segment or group item, overridden by
   `as`. Alias collisions, cycles and missing modules are errors, and explicit
   path imports keep the rules above. A bare package root (`import std`) resolves
-  to `lib/std.loi`, binds the package name (overridable with `as`), and exposes
+  to `stdlib/std.loi`, binds the package name (overridable with `as`), and exposes
   the root's `open import` declarations; it does not create submodule aliases.
   Declaration visibility, ABI and mangling are unchanged here.
-- **Explicit library roots:** `--lib-dir DIR` adds a root checked after the
+- **Explicit library roots:** `--stdlib-dir DIR` (`--lib-dir` is a legacy alias)
+  adds a root checked after the
   ancestors of the importing file, in the order given. A root contains
   `<package>.loi` or `<package>/`; it lets a project outside the compiler tree
   use the shipped library without copying it or relying on the process cwd.
-  Project-local `lib/` directories always take precedence. The flag is
+  Project-local `stdlib/` directories always take precedence. The flag is
   repeatable and supported by `check`, `gen` and `build`; the linker's
   `extern flow` collector and `--auto-c-source` use the same roots.
 - **Same names in several modules:** a declaration name may repeat in different
@@ -462,7 +464,7 @@ These rules were added to unblock real programs and are implemented and tested. 
   element type is restricted to numeric scalars, `bool`, `cstr` and opaque
   handles. `extern flow`, callbacks and the LLVM backend reject variadics with
   a diagnostic. The canonical spelling is in `SINTAXE.md` §6.
-- The library is a set of explicitly imported files: `lib/std.loi` (integer/float and byte-string helpers, including integer-to-decimal conversion), `lib/math.loi` (generic and `comptime` math), `lib/ctype.loi` (ASCII byte helpers), `lib/option.loi` and `lib/result.loi` (optional and error-carrying values), `lib/json.loi` (JSON documents), `lib/jsonrpc.loi` (JSON-RPC 2.0 transport), `lib/lsp.loi` (LSP diagnostics and completion bridge), `lib/process.loi` (process spawning with captured output), `lib/os.loi` and `lib/net.loi` (thin POSIX bindings with C shims), and `lib/stdio.loi` (deterministic byte I/O on the standard streams, also via a C shim). The pure files use only the features above; the five shim-backed files (`os`, `net`, `stdio`, `process`, `lsp`) use `extern flow` declarations and must be linked with their shims in native/trusted builds. Browser-submitted playground programs never link `process_shim.c` or `lsp_shim.c` (see `DECISIONS.md`).
+- The library is a set of explicitly imported files: `stdlib/std.loi` (integer/float and byte-string helpers, including integer-to-decimal conversion), `stdlib/math.loi` (generic and `comptime` math), `stdlib/ctype.loi` (ASCII byte helpers), `stdlib/option.loi` and `stdlib/result.loi` (optional and error-carrying values), `stdlib/encoding/base64.loi` (pure RFC 4648 encoding), `stdlib/json.loi` (JSON documents), `stdlib/jsonrpc.loi` (JSON-RPC 2.0 transport), `stdlib/lsp.loi` (LSP diagnostics and completion bridge), `stdlib/process.loi` (process spawning with captured output), `stdlib/os.loi` and `stdlib/net.loi` (thin POSIX bindings with C shims), and `stdlib/stdio.loi` (deterministic byte I/O on the standard streams, also via a C shim). The pure files use only the features above; the five shim-backed files (`os`, `net`, `stdio`, `process`, `lsp`) use `extern flow` declarations and must be linked with their shims in native/trusted builds. Browser-submitted playground programs never link `process_shim.c` or `lsp_shim.c` (see `DECISIONS.md`).
 
 **Optional and error values (Block A6).**
 
@@ -705,7 +707,7 @@ identifiers, not keywords, and an unknown name is a parse error.
 - Expansion runs after module resolution but before monomorphization, type checking, linting and both backends. Every later phase sees the expanded program. Comptime flows that produce `Code` are stripped before C and LLVM emission because they have no runtime body.
 - Templates insert already-instantiated statements. There is no hygiene or generated-name facility: identifiers written in a quoted block resolve at the splice site, and a splice expression cannot depend on runtime state.
 
-**Status:** implemented. The parser, AST, pretty-printer and type system accept the three forms; `src/expand.rs` validates placement and expands splices through the pure const evaluator. The C11 production backend and the opt-in LLVM backend lower the expanded program. Positive and negative tests cover parsing, formatting, expansion, placement errors and value-kind errors; `examples/code_as_value.loi` is the realistic two-caller template. Remaining limitations are recorded in `FRICTION.md`.
+**Status:** implemented. The parser, AST, pretty-printer and type system accept the three forms; `src/expand.rs` validates placement and expands splices through the pure const evaluator. The C11 backend and the preferred LLVM backend lower the expanded program. Positive and negative tests cover parsing, formatting, expansion, placement errors and value-kind errors; `examples/code_as_value.loi` is the realistic two-caller template. Remaining limitations are recorded in `FRICTION.md`.
 
 ### 5.2 Pointers — none (question 2)
 
@@ -831,10 +833,10 @@ checks the synthesized release name against `open`/`sealed`, so a release flow
 used by `guard` across modules must be `open`. The standard library provides
 linear `File` and `TcpStream` handles backed by thin POSIX shims; whole-file and
 stdin access still goes through the `read_file`, `write_file`, `read_stdin` and
-`read_line` intrinsics. `lib/stdio.loi` adds incremental `stdio_read_exact`,
+`read_line` intrinsics. `stdlib/stdio.loi` adds incremental `stdio_read_exact`,
 `stdio_write_all` and `stdio_flush` flows for framed protocols; they share the C
-stdio streams with the print intrinsics and require `lib/stdio_shim.c`.
-`lib/json.loi` adds pure-Loi JSON documents: a node table with a decoded-string
+stdio streams with the print intrinsics and require `stdlib/stdio_shim.c`.
+`stdlib/json.loi` adds pure-Loi JSON documents: a node table with a decoded-string
 arena and a separate child-handle arena, `json_*` accessors, and compact
 `json_stringify` output. Strings decode the standard escapes (including
 `\uXXXX` surrogate pairs), numbers keep their raw lexeme, object order is
@@ -844,23 +846,23 @@ preserved, and malformed input or trailing bytes make `json_parse` return
 `json_set_root`; builder numbers keep their lexeme in the string arena, marked
 by `JsonNode.from_strings`, so the read accessors work on parsed and built nodes
 alike. `json_stringify` escapes every control byte in strings and keys.
-`lib/std.loi` provides `i64_to_bytes` and `u64_to_bytes` for the shortest
+`stdlib/std.loi` provides `i64_to_bytes` and `u64_to_bytes` for the shortest
 decimal representation, including `i64::MIN` without signed overflow. Parsing,
 building, stringifying and integer conversion allocate, so callers need a
 `protect` region.
-`lib/jsonrpc.loi` composes the framing of `lib/stdio.loi` with the validation of
-`lib/json.loi`: `jsonrpc_read_frame` reads one `Content-Length` body,
+`stdlib/jsonrpc.loi` composes the framing of `stdlib/stdio.loi` with the validation of
+`stdlib/json.loi`: `jsonrpc_read_frame` reads one `Content-Length` body,
 `jsonrpc_parse_request` fills a `JsonRpcRequest` (`doc`, `id`, `method`,
 `has_id`) after checking the JSON-RPC 2.0 envelope; `id` is optional for
 notifications. `jsonrpc_send_result` / `jsonrpc_send_error` emit framed, flushed
 replies and `jsonrpc_send_notification` emits a framed message without an `id`.
 EOF, a malformed header and a zero-length frame end the exchange; all allocating
-flows require `protect`. `lib/process.loi` spawns a child through
-`lib/process_shim.c` (`fork`, `/bin/sh -c`, output redirected to temporary files,
+flows require `protect`. `stdlib/process.loi` spawns a child through
+`stdlib/process_shim.c` (`fork`, `/bin/sh -c`, output redirected to temporary files,
 `waitpid`) and exposes it as a linear `Process` used with `guard`:
 `process_spawn_args` shell-quotes an explicit program and argument list,
 `process_stdout` / `process_stderr` copy the captured streams into the caller's
-`protect` region, and `process_exit_code` reports the status. `lib/lsp.loi`
+`protect` region, and `process_exit_code` reports the status. `stdlib/lsp.loi`
 bridges the compiler's `--error-format json` diagnostics to
 `textDocument/publishDiagnostics`: an LSP server spawns
 `loi check FILE --error-format json` with `process_spawn_args`, reads the
@@ -869,7 +871,7 @@ compiler spans to 0-based LSP ranges, severity strings to 1/2/3, and assembles
 the notification with the JSON builder so messages and URIs are escaped by the
 serializer. Empty or malformed input clears previous markers. `lsp_write_document`
 stores the buffer sent by `didOpen` / `didChange` in a caller-chosen shadow path
-through `lib/lsp_shim.c`, and `lsp_remove_document` deletes it after the check;
+through `stdlib/lsp_shim.c`, and `lsp_remove_document` deletes it after the check;
 the compiler therefore sees the client's text without ever overwriting the
 client's file. The example server derives the shadow from a hash of the URI and
 places it in the document's own directory so relative imports keep working, and
@@ -956,6 +958,7 @@ slices, so their helpers stay bit-wise.
 1. **Intrinsics** are compiler-known, reserved names with fixed signatures and a direct backend mapping:
    - I/O: `print`, `eprint`, `panic`, `print_int`, `print_float`, `printf`, `read_file`, `write_file`, `read_stdin`, `read_line`
    - math: `sqrt`, `floor`, `ceil`, `fabs`, `pow`, `fmod`
+   - clock: `clock_time`, `sleep_ms`
    - `len`, `format`, `view`, `callback`
 
    They cannot be redeclared by user code and are always available (no import).
@@ -964,9 +967,11 @@ slices, so their helpers stay bit-wise.
    `callback` takes a flow name, checks its signature in the checker and emits
    that flow's C symbol; it likewise cannot use one fixed AST-level signature.
    `read_file`, `read_stdin` and `read_line` allocate in the current `protect`
-   region and follow the same escape rules as `alloc`.
+   region and follow the same escape rules as `alloc`. `clock_time` and
+   `sleep_ms` are the only time-related intrinsics; `stdlib/os/time.loi` wraps
+   them and needs no C shim in either backend.
  2. **The library** is ordinary Loi organized as packages: a root such as
-    `lib/std.loi` re-exports its internal files under `lib/std/*.loi` with
+    `stdlib/std.loi` re-exports its internal files under `stdlib/std/*.loi` with
     `open import`. The packages are `core`, `std`, `runtime`, `math`, `os`,
     `net`, `encoding` and `lsp`; flat paths from earlier releases remain as
     compatibility facades. Thin `extern flow` bindings stay at package edges
@@ -989,7 +994,7 @@ The semantics are Loi's. The early surface borrowed Rust vocabulary (`fun`, `int
 
 - the lexer and parser accept only Flow Syntax;
 - `loi fmt` emits Flow Syntax;
-- `examples/particles.loi`, `examples/flow_syntax.loi`, `lib/std.loi` and the test sources all use canonical Flow Syntax;
+- `examples/particles.loi`, `examples/flow_syntax.loi`, `stdlib/std.loi` and the test sources all use canonical Flow Syntax;
 - the legacy keywords and forms have been removed, not merely deprecated.
 
 **Principle:** *braces are scopes and type bodies, brackets are data, arrows are movement.*
@@ -1098,7 +1103,7 @@ sealed flow clamp
 **Migration status**
 
 1. **Additive — done:** the lexical and grammatical forms of Flow Syntax were implemented alongside the old surface.
-2. **Transitive — done:** `lib/std.loi`, every example and every parseable Loi source string in the tests were ported to canonical Flow Syntax.
+2. **Transitive — done:** `stdlib/std.loi`, every example and every parseable Loi source string in the tests were ported to canonical Flow Syntax.
 3. **Cleanup — done:** the legacy keywords (`interface`, `fun`, `visible`, `hidden`, `let`, `var`, `out`, `inout`, `move`, `copy`, `return`), the `&` token, brace shape literals and `[]T{ ... }` slice literals were removed. `in` remains only as the range/`for` separator. Sections 3, 4 and 7 are canonical-only.
 
 Alternative identities considered:
@@ -1148,7 +1153,7 @@ The full Flow Syntax was chosen because it makes the three distinctive ideas —
 
 - [x] Code generation to C11 (first target), including a growable `protect` bump arena, checked arithmetic, runtime bounds checks, headers, source maps and multi-file builds
 - [x] Foreign C interop (`opaque`, `cstr`, `callback`, `extern flow`, shims) and the binding generator
-- [x] Opt-in LLVM backend for the scalar and scalar-slice subset (§6.2); C11 stays the default production backend.
+- [x] LLVM backend for scalars, scalar slices, scalar-field shapes and the stdlib externs covered in §6.2; C11 remains the default backend and the reference oracle.
 - [ ] Later: x86-64. `src/ir.rs` and `src/asm.rs` are drafts; `--emit-ir` emits draft IR text, while `--emit-asm` is disabled with a clear CLI error until the assembly backend can generate runnable code.
 
 ### 6.1 Generated headers
@@ -1165,10 +1170,10 @@ inline` and are never declared in a header.
 
 ### 6.2 Opt-in LLVM backend
 
-The C11 backend is the production target. LLVM is an additional, opt-in target
-for the scalar and slice subset; it does not replace or change C11 semantics. A
-program that builds with both must print the same values, diagnostics and
-status.
+LLVM is the preferred target for new programs; C11 stays the default backend,
+the semantic reference and the compatibility path. The LLVM flag remains opt-in
+because C11 builds are unchanged and remain the differential oracle. A program
+that builds with both must print the same values, diagnostics and status.
 
 The LLVM emitter works from the checked, monomorphized AST in a module separate
 from `src/ir.rs`: that module is an unfinished draft whose text is not valid
@@ -1178,43 +1183,52 @@ objects. `clang` is used to assemble and link it; the target triple is left to
 the toolchain and the module is compiled with `-Wno-override-module`.
 
 Supported: signed and unsigned integers, `f32`/`f64`, `bool`, string literals,
-`print_int`, `print_float`, the math intrinsics `sqrt`/`floor`/`ceil`/`fabs`/
-`pow`, flow calls (including recursion and scalar `extern flow`),
-`if`/`else`, `while`, `for i in a..b`, `break`, `continue`, compound assignment
-and short-circuit `and`/`or`. Locals are lowered to `alloca`/`load`/`store`;
-control flow uses explicit `br` blocks.
+scalar `cstr` values, flow calls (including recursion and scalar `extern flow`),
+`if`/`else`, `while`, `for` over ranges or slices, `break`, `continue`,
+compound assignment and short-circuit `and`/`or`. Locals are lowered to
+`alloca`/`load`/`store`; control flow uses explicit `br` blocks.
 
 Slices lower to the same C ABI as `LoiSlice`: the named LLVM type
-`%LoiSlice = type { ptr, i64 }` holds `void* data` and `size_t len`, so
-`extern flow` declarations and slice parameters keep C-compatible calling
-conventions. The emitter supplies IR helpers that mirror the C runtime:
-`loi_alloc` is a bump allocator, `loi_alloc_slice` checks the byte-count
-product, `loi_index` checks the upper bound, `loi_slice_eq` compares bytes and
-`loi_view` checks the view range. `protect` saves and restores the arena top.
-The supported slice expressions are slice literals, `<- [T]` parameters,
-`len(x)` / `x.len`, indexing and index assignment, `alloc(-> x, T, n)`,
-`view(x, a, b)`, byte-wise `print` / `eprint` / `panic` and `==` / `!=`.
-Element types are restricted to scalars with a static byte size; nested slices
-and composite elements are rejected. Callback values use the same opaque C
-function pointer ABI as the C11 backend: `callback(flow)` emits the flow symbol
-directly, and plain `callback` plus `callback(T, ...) => R` are accepted when
-every parameter and the non-`void` result is an integer, float or boolean
-scalar. Callback slices and nested or non-scalar callback signatures are
-rejected. `fmt::(...)` and user-declared variadic flows are also rejected with
-a diagnostic that points to the C11 backend.
+`%LoiSlice = type { ptr, i64 }` holds `void* data` and `size_t len`. The emitter
+supplies IR helpers mirroring the C runtime: `loi_alloc` is a bump allocator,
+`loi_alloc_slice` checks the byte-count product, `loi_index` checks bounds,
+`loi_slice_eq` compares bytes, `loi_ord_*` orders structures, `loi_view`
+checks the view range and `loi_set_len` checks the writable-length capacity.
+The slice ABI has two fields; capacity is kept in an internal side table so C
+shims keep receiving the same layout. `protect` saves and restores the arena
+top and the side-table size. Supported
+slice expressions include literals, `<- [T]` parameters, `len`/`.len`, checked
+indexing and index assignment, `alloc(-> x, T, n)`, `view`, `foreach`, and
+`==`/`!=`/`<`/`>`; element types must have a static scalar layout. Shapes with
+scalar fields and fixed-layout slices lower to structs; marks are `i32` variant
+indices and choices are `{ i32 tag, [N x iW] payload }` aggregates with checked
+payload reads. File-scope constants reuse the C11 constant evaluator, including
+choice globals. `->` and `<->` pass a pointer to the caller's place exactly as in
+C11, and an uninitialized typed binding lowers to a zero value usable as a
+`->` target. `guard` emits the same convention-named release calls as C11 with
+LIFO unwinding. `comptime` `quote`/`unquote`/`splice` are expanded before either
+backend runs, as in C11. The emitter defines the `stdio`, environment, file and
+TCP externs directly in IR, so those packages build without `--c-source`; the C
+shims remain the parity oracle. An explicit `--c-source FILE` is accepted for
+externs the IR helpers do not supply, and already-provided symbols are not
+emitted twice. Callback values use the opaque C function pointer ABI as in C11;
+`print`/`printf`, `read_line`, `format`/`fmt::`, clock and file intrinsics are
+lowered with the C11 templates. The canonical surface and the full rejection
+list are in `SINTAXE.md` §14; `examples/std_collections.loi`,
+`examples/std_text.loi`, `examples/std_io.loi`, `examples/meta_code.loi` and
+`examples/contracts.loi` are substantial programs that build with both backends.
 
-Every other construct is rejected before emission with an `LLVM backend does
-not support ...` diagnostic rather than lowered approximately: `guard`,
-shapes, marks, choices, opaque handles, globals, `cstr`, `comptime`, `foreach`,
-indirect calls, field access other than `len` and the remaining intrinsics.
-`build --backend llvm` is restricted to a single source file and an
-executable; C-only build options are rejected with exit 2. The canonical CLI
-spelling and the full rejection list are in `SINTAXE.md` §14;
-`examples/llvm_scalars.loi` and `examples/llvm_slices.loi` are reference
-programs for both backends.
+Everything outside that subset is rejected before emission with an `LLVM backend
+does not support ...` diagnostic rather than lowered approximately: indirect
+calls, callback slices, nested or non-scalar callback signatures, slices whose
+element is a callback, opaque handle or recursive user type, shapes carrying
+callbacks, unresolved generic declarations, user-declared variadic flows,
+non-constant `Code` globals and intrinsics without an LLVM lowering.
+`build --backend llvm` is restricted to a single source file and an executable;
+C-only build options are rejected with exit 2.
 
-**Status:** implemented for the scalar and scalar-slice subset; C11 remains the
-default and the semantic oracle.
+**Status:** implemented for the subset above; C11 remains the default backend,
+the semantic oracle and the regression path.
 
 ---
 

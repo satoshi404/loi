@@ -1,4 +1,0 @@
-//! Compatibility facade for `lib/encoding/jsonrpc.loi`.
-//!
-//! New code should prefer `import "lib/encoding.loi"` or the narrow path below.
-open import "encoding/jsonrpc.loi" as jsonrpc_api

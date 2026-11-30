@@ -22,7 +22,7 @@ fn write_program(dir: &Path, imports: &[&str], body: &str) -> PathBuf {
     for name in imports {
         source.push_str(&format!(
             "import \"{}\"\n",
-            repo_root().join("lib").join(name).display()
+            repo_root().join("stdlib").join(name).display()
         ));
     }
     source.push_str(body);
@@ -63,7 +63,7 @@ fn build_and_run(path: &Path, dir: &Path) -> Output {
     for shim in ["os_shim.c", "net_shim.c"] {
         build
             .arg("--c-source")
-            .arg(repo_root().join("lib").join(shim));
+            .arg(repo_root().join("stdlib").join(shim));
     }
     let built = build.output().expect("loi build should run");
     assert!(

@@ -74,7 +74,7 @@ fn build_and_run_example(dir: &Path, name: &str) -> Option<Output> {
     ] {
         build
             .arg("--c-source")
-            .arg(repo_root().join("lib").join(shim));
+            .arg(repo_root().join("stdlib").join(shim));
     }
     let built = build.output().expect("loi build should run");
     assert!(
@@ -92,7 +92,7 @@ fn build_and_run_example(dir: &Path, name: &str) -> Option<Output> {
 #[test]
 fn package_roots_reexport_public_items_without_changing_owners() {
     let dir = test_dir("roots");
-    let root = repo_root().join("lib");
+    let root = repo_root().join("stdlib");
     let program = dir.join("main.loi");
     let source = format!(
         "import \"{}\"\nimport \"{}\"\nimport \"{}\"\nimport \"{}\"\nimport \"{}\"\nimport \"{}\"\n\
@@ -145,7 +145,7 @@ fn package_examples_build_and_run() {
         let dir = test_dir(name.trim_end_matches(".loi"));
         let examples = dir.join("examples");
         fs::create_dir_all(&examples).expect("examples directory should be creatable");
-        copy_tree(&repo_root().join("lib"), &dir.join("lib"));
+        copy_tree(&repo_root().join("stdlib"), &dir.join("stdlib"));
         fs::copy(
             repo_root().join("examples").join(name),
             examples.join("main.loi"),

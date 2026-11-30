@@ -1,8 +1,8 @@
-import "../lib/option.loi"
+import "../stdlib/option.loi"
 
-import "../lib/result.loi"
+import "../stdlib/result.loi"
 
-import "../lib/string.loi"
+import "../stdlib/string.loi"
 
 /// Parse a decimal number, reporting the failure as a byte-slice message.
 open flow parse_u64

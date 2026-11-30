@@ -1,4 +1,0 @@
-//! Compatibility facade for `lib/core/result.loi`.
-//!
-//! New code should prefer `import "lib/core.loi"` or the narrow path below.
-open import "core/result.loi" as result_api

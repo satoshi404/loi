@@ -8,7 +8,7 @@
 // with `quote`/`unquote`/`splice`, official `Option<T>`, deep `clone`, a zero-copy
 // `view`, structural comparison, and the `format` intrinsic. All allocation
 // stays inside the caller's `protect` region.
-import "../lib/option.loi"
+import "../stdlib/option.loi"
 
 open mark Level { Info, Warn }
 

@@ -5,7 +5,7 @@
 //! loi build examples/package_core.loi -o package_core && ./package_core
 //! ```
 
-import "../lib/core.loi"
+import "../stdlib/core.loi"
 
 /// Parse a small unsigned decimal count, returning a byte-string error.
 open flow parse_count

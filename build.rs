@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let lib = manifest.join("lib");
+    let lib = manifest.join("stdlib");
     println!("cargo:rerun-if-changed={}", lib.display());
 
     let mut files = Vec::new();
@@ -61,7 +61,7 @@ fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
         if name.ends_with(".loi") || name.ends_with("_shim.c") {
             let relative = path
                 .strip_prefix(root)
-                .expect("asset should be under lib")
+                .expect("asset should be under stdlib")
                 .to_string_lossy()
                 .replace('\\', "/");
             files.push((relative, path));

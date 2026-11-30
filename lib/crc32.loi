@@ -1,4 +1,0 @@
-//! Compatibility facade for `lib/std/crc32.loi`.
-//!
-//! New code should prefer `import "lib/std.loi"` or the narrow path below.
-open import "std/crc32.loi" as crc32_api

@@ -1,6 +1,7 @@
 // A single LSP-style frame echo written in Loi.
-// Build with: loi build examples/stdio_frames.loi -o stdio_frames --c-source lib/stdio_shim.c
-import "../lib/stdio.loi"
+// Preferred: loi build examples/stdio_frames.loi --backend llvm -o stdio_frames
+// C11 oracle: loi build examples/stdio_frames.loi -o stdio_frames_c --c-source stdlib/stdio_shim.c
+import "../stdlib/stdio.loi"
 
 open flow starts_with
     <- text: [u8]

@@ -1,0 +1,4 @@
+//! Compatibility facade for `stdlib/core/option.loi`.
+//!
+//! New code should prefer `import "stdlib/core.loi"` or the narrow path below.
+open import "core/option.loi" as option_api

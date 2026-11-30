@@ -92,17 +92,19 @@ loi <lex|parse|fmt|check> FILE
 loi complete FILE --line N --column N
 loi lsp-info FILE --kind KIND [--line N --column N] [--uri URI] [--new-name NAME]
 loi semantic-info FILE --kind completion|hover|definition|signature --line N --column N
-          [--buffer FILE] [--uri URI] [--lib-dir DIR]...
+          [--buffer FILE] [--uri URI] [--stdlib-dir DIR]...
 loi gen FILE [-o out.c] [--emit-h header.h] [--emit-ir ir] [--source-map map.json]
 loi build FILE... [-o out] [--emit exe|obj|lib] [--debug|--release] [--rebuild]
           [--emit-c c] [--emit-h header.h] [--emit-ir ir]
           [--arena-size BYTES] [--source-map map.json]
           [--cc-flag F]... [--c-source FILE]... [--obj-dir DIR]
-          [--auto-c-source] [--lib-dir DIR]...
+          [--auto-c-source] [--stdlib-dir DIR]...
 loi clean FILE [-o out]
 loi init NAME
 loi make
 ```
+
+`--lib-dir` is still accepted as a legacy alias of `--stdlib-dir`.
 
 `loi init NAME` creates a deterministic project: `src/main.loi`, `build.loi`,
 `.gitignore` (ignoring `output/`) and `output/` with `config.txt` and `objects/`.
@@ -135,8 +137,8 @@ Add sources with `source`, system libraries with `lib("m")` (forwards `-lm`),
 raw flags with `cc_flag`, and select `target("exe"|"obj"|"lib")`,
 `profile("debug"|"release")`, `mode("native"|"release"|"size"|"test"|"web")` or
 `optimize("none"|"debug"|"speed"|"size")`; invalid values fail immediately.
-The runner lives in the toolchain's `lib/build.loi`, not in each project; add a
-project-local `lib/build.loi` to override it. `LOI_BUILD_TARGET=exe|obj|lib`,
+The runner lives in the toolchain's `stdlib/build.loi`, not in each project; add a
+project-local `stdlib/build.loi` to override it. `LOI_BUILD_TARGET=exe|obj|lib`,
 `LOI_BUILD_PROFILE=debug|release` and `LOI_BUILD_REBUILD=1` override the plan
 without editing `build.loi`. `--obj-dir DIR` on `loi build` writes one object
 and header per source into `DIR` instead of beside the sources; it forces the
@@ -188,7 +190,8 @@ that detection.
 
 `gen` writes C11; `build` invokes `cc` (or `$CC`) and `ar` (or `$AR`) and
 supports incremental builds. `--emit-asm` is deliberately rejected: the x86-64
-assembly backend is an unfinished draft, and the C backend is the production
+assembly backend is an unfinished draft. LLVM is the preferred backend for new
+programs; C11 remains the default backend, reference oracle and compatibility
 path.
 
 On the PRoot/Termux development environment, use the host toolchain:
@@ -213,7 +216,7 @@ cargo test --all-targets
 - Operands, arguments and assignment are evaluated strictly left to right;
   `and` and `or` short-circuit. See `SINTAXE.md` under "Evaluation order".
 - `read_file`, `write_file`, `read_stdin` and `read_line` cover whole-file and
-  stdin I/O. `os_path_exists` / `path_exists` in `lib/os/file.loi` check a
+  stdin I/O. `os_path_exists` / `path_exists` in `stdlib/os/file.loi` check a
   runtime byte-slice path through `os_shim.c`; a missing path is `false`, not a
   trap. `print_int`, `print_float` and `printf` print numbers and formatted
   text without building strings by hand; `printf` checks its varargs against a
@@ -223,8 +226,8 @@ cargo test --all-targets
 - `loi fmt` preserves `//` comments and is idempotent.
 - Foreign C is available through `opaque` handles, `cstr`, `extern flow` and
   vendored shims.
-- The explicit library is modular: `lib/std.loi`, `lib/math.loi` and
-  `lib/ctype.loi` are pure Loi; `lib/os.loi` and `lib/net.loi` are thin bindings
+- The explicit library is modular: `stdlib/std.loi`, `stdlib/math.loi` and
+  `stdlib/ctype.loi` are pure Loi; `stdlib/os.loi` and `stdlib/net.loi` are thin bindings
   with POSIX shims.
 
 Start with [`SINTAXE.md`](SINTAXE.md) for the canonical surface and
@@ -244,7 +247,7 @@ their build commands.
 |---|---|
 | `src/` | Compiler binaries (`loi` and the `loi-lsp` launcher), lexer, parser, type/ownership checker, `flow.rs` effect primitives, C backend, draft IR/assembly |
 | `tests/` | Lexer/parser/checker/codegen/CLI/bindgen integration tests, including `data_path.rs` for flow path effects |
-| `lib/*.loi`, `lib/*_shim.c` | Modular library, the `loi make` runner (`build.loi`) and POSIX shims for `os`/`net` |
+| `stdlib/*.loi`, `stdlib/*_shim.c` | Modular library, the `loi make` runner (`build.loi`) and POSIX shims for `os`/`net` |
 | `examples/` | Reference programs, including `flow_syntax.loi`, `marks.loi`, `choices.loi`, `recent_features.loi`, `systems.loi` and `tictactoe.loi` |
 | `vendor/` | Generated Loi bindings for SDL2 and raylib 5.5, with shims and skip reports |
 | `tools/bindgen/` | Header-to-Loi binding generator |

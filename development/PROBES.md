@@ -377,7 +377,7 @@ Both programs checked, built and ran (`g1` printed `total=1`, `g20` printed
 The Phase 0 probes also checked the textual-import rules that later library
 phases depend on:
 
-- `imports_twice.loi` imports `/root/loi/lib/math.loi` twice; it checks, builds
+- `imports_twice.loi` imports `/root/loi/stdlib/math.loi` twice; it checks, builds
   and prints `min=3`.
 - `imports_lib_a.loi` and `imports_lib_b.loi` each import `math.loi`;
   `imports_two.loi` imports both libraries and prints `a=3 b=5`.

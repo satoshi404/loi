@@ -1,4 +1,4 @@
-import "../lib/hash.loi"
+import "../stdlib/hash.loi"
 
 // FNV-1a over a fixed 64 KiB buffer, repeated 2048 times (134,217,728 bytes).
 open flow main

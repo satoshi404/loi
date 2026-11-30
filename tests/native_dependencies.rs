@@ -28,13 +28,13 @@ fn write(dir: &Path, name: &str, source: &str) -> PathBuf {
 
 fn package(name: &str, pkg: &str, shim: &str) -> PathBuf {
     let dir = test_dir(name);
-    write(&dir, &format!("lib/{pkg}.loi"), "// package root\n");
+    write(&dir, &format!("stdlib/{pkg}.loi"), "// package root\n");
     write(
         &dir,
-        &format!("lib/{pkg}/ffi.loi"),
+        &format!("stdlib/{pkg}/ffi.loi"),
         "open extern flow loi_answer\n    => i32\n",
     );
-    write(&dir, &format!("lib/{pkg}_shim.c"), shim);
+    write(&dir, &format!("stdlib/{pkg}_shim.c"), shim);
     write(
         &dir,
         "main.loi",
@@ -86,7 +86,7 @@ fn auto_c_source_is_opt_in_and_keeps_the_explicit_link_error() {
     let text = stderr(&output);
     assert!(!output.status.success(), "shim was linked without the flag");
     assert!(
-        text.contains("build with --c-source") && text.contains("lib/pkg_shim.c"),
+        text.contains("build with --c-source") && text.contains("stdlib/pkg_shim.c"),
         "explicit hint changed: {text}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -101,7 +101,7 @@ fn explicit_and_auto_c_sources_do_not_link_the_same_file_twice() {
             "-o",
             "app",
             "--c-source",
-            "lib/pkg_shim.c",
+            "stdlib/pkg_shim.c",
             "--auto-c-source",
         ],
     );
@@ -121,7 +121,7 @@ fn auto_c_source_prefers_the_shim_beside_the_declaring_module() {
     );
     write(
         &dir,
-        "lib/pkg/ffi_shim.c",
+        "stdlib/pkg/ffi_shim.c",
         "#include <stdint.h>\nint32_t loi_answer(void) { return 7; }\n",
     );
     assert_build(&dir, &["-o", "app", "--auto-c-source"]);
@@ -212,20 +212,20 @@ fn auto_c_source_ignores_a_definition_hidden_behind_if_zero() {
 #[test]
 fn auto_c_source_reports_two_packages_defining_one_symbol() {
     let dir = test_dir("auto-ambiguous");
-    write(&dir, "lib/a.loi", "// package root\n");
+    write(&dir, "stdlib/a.loi", "// package root\n");
     write(
         &dir,
-        "lib/a/ffi.loi",
+        "stdlib/a/ffi.loi",
         "open extern flow loi_a_answer as loi_answer\n    => i32\n",
     );
-    write(&dir, "lib/a_shim.c", SHIM);
-    write(&dir, "lib/b.loi", "// package root\n");
+    write(&dir, "stdlib/a_shim.c", SHIM);
+    write(&dir, "stdlib/b.loi", "// package root\n");
     write(
         &dir,
-        "lib/b/ffi.loi",
+        "stdlib/b/ffi.loi",
         "open extern flow loi_b_answer as loi_answer\n    => i32\n",
     );
-    write(&dir, "lib/b_shim.c", SHIM);
+    write(&dir, "stdlib/b_shim.c", SHIM);
     write(
         &dir,
         "main.loi",
@@ -239,8 +239,8 @@ fn auto_c_source_reports_two_packages_defining_one_symbol() {
     );
     assert!(
         text.contains("ambiguous C shim")
-            && text.contains("lib/a_shim.c")
-            && text.contains("lib/b_shim.c"),
+            && text.contains("stdlib/a_shim.c")
+            && text.contains("stdlib/b_shim.c"),
         "unexpected diagnostics: {text}"
     );
     let _ = fs::remove_dir_all(&dir);
@@ -299,7 +299,7 @@ fn auto_c_source_object_rejection_names_both_link_flags() {
             "--emit",
             "obj",
             "--c-source",
-            "lib/pkg_shim.c",
+            "stdlib/pkg_shim.c",
             "--auto-c-source",
         ],
     );
@@ -352,7 +352,7 @@ fn auto_c_source_invalidates_the_incremental_stamp() {
     assert_build(&dir, &["-o", "app", "--auto-c-source"]);
     write(
         &dir,
-        "lib/pkg_shim.c",
+        "stdlib/pkg_shim.c",
         "#include <stdint.h>\nint32_t loi_answer(void) { return 99; }\n",
     );
     assert_build(&dir, &["-o", "app", "--auto-c-source"]);

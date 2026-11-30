@@ -1,11 +1,17 @@
 //! `encoding` package example: build a JSON settings document, serialise it,
-//! parse it back and read one field. The document model is pure Loi.
+//! parse it back, read one field and round-trip the text through Base64.
+//! Both the document model and Base64 are pure Loi.
 //!
 //! ```sh
-//! loi build examples/package_encoding.loi -o package_encoding && ./package_encoding
+//! loi build examples/package_encoding.loi --backend llvm -o package_encoding \
+//!     && ./package_encoding
+//! # C11 oracle:
+//! loi build examples/package_encoding.loi -o package_encoding_c \
+//!     --c-source stdlib/stdio_shim.c && ./package_encoding_c
 //! ```
 
-import "../lib/encoding.loi"
+import "../stdlib/encoding.loi"
+import "../stdlib/base64.loi"
 
 open flow main
     => i32
@@ -30,6 +36,12 @@ open flow main
         if encoding::json_number_i64(parsed, node) != 8 {
             print("wrong worker count\n")
             => 2
+        }
+        encoded <- base64::encode(text)
+        decoded <- base64::decode(encoded)
+        if decoded != text {
+            print("wrong base64 round-trip\n")
+            => 3
         }
         print("encoding ok\n")
     }

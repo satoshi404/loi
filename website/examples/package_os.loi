@@ -1,11 +1,12 @@
 //! `os` package example: classify and split POSIX paths without linking a C
-//! shim. The package's foreign helpers stay in env/time/file.
+//! shim. The package's foreign helpers stay in env/file/cache; time uses
+//! compiler intrinsics.
 //!
 //! ```sh
 //! loi build examples/package_os.loi -o package_os && ./package_os
 //! ```
 
-import "../lib/os.loi"
+import "../stdlib/os.loi"
 
 open flow expect
     <- ok: bool

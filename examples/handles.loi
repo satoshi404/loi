@@ -1,6 +1,7 @@
 // Standard-library linear handles: `guard` closes files on every exit path.
-// Build with: loi build examples/handles.loi -o handles --c-source lib/os_shim.c
-import "../lib/os.loi"
+// Preferred: loi build examples/handles.loi --backend llvm -o handles
+// C11 oracle: loi build examples/handles.loi -o handles_c --c-source stdlib/os_shim.c
+import "../stdlib/os.loi"
 
 open flow main
     => i32

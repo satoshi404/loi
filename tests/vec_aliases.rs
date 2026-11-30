@@ -7,7 +7,7 @@ fn loi() -> &'static str {
 }
 
 fn repo_lib() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lib")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib")
 }
 
 fn test_dir(name: &str) -> PathBuf {

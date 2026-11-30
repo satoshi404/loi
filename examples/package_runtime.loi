@@ -5,7 +5,7 @@
 //! loi build examples/package_runtime.loi -o package_runtime && ./package_runtime
 //! ```
 
-import "../lib/runtime.loi"
+import "../stdlib/runtime.loi"
 
 open flow main
     => i32

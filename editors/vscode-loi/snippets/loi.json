@@ -118,7 +118,7 @@
     "prefix": "import",
     "description": "A Loi module import",
     "body": [
-      "import \"${1:lib/std.loi}\""
+      "import \"${1:stdlib/std.loi}\""
     ]
   },
   "Allocate": {
