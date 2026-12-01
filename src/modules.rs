@@ -203,6 +203,7 @@ impl Resolver<'_> {
                 let resolved = self.name(name, *span);
                 *name = resolved;
             }
+            Type::Never(_) => {}
             Type::Generic(name, args, span) => {
                 let resolved = self.name(name, *span);
                 *name = resolved;
@@ -292,7 +293,11 @@ impl Resolver<'_> {
                 self.expr(base);
                 self.expr(index);
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::String(_) => {}
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::String(_) => {}
             ExprKind::Quote(block) => {
                 for statement in &mut block.statements {
                     self.stmt(statement);

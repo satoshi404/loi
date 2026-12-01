@@ -103,6 +103,8 @@ impl Lexer {
                 self.scan_number(line, column)?;
             } else if ch == '"' {
                 self.scan_string(line, column)?;
+            } else if ch == '\'' {
+                self.scan_char(line, column)?;
             } else {
                 self.scan_operator_or_punctuation(line, column)?;
             }
@@ -424,6 +426,109 @@ impl Lexer {
         }
     }
 
+    /// Scan a single-quoted character literal and decode its byte value.
+    ///
+    /// The token lexeme holds the decimal byte value of the character, so the
+    /// parser and backend treat it as a `u8` integer literal. Escapes follow
+    /// the same rules as string literals.
+    fn scan_char(&mut self, line: usize, column: usize) -> LexResult<()> {
+        self.advance(); // opening quote
+        let value = match self.next_char_value(line, column)? {
+            Some(byte) => byte,
+            None => {
+                return Err(self.error("empty character literal", line, column));
+            }
+        };
+        let Some(ch) = self.peek() else {
+            return Err(self.error("unterminated character literal", line, column));
+        };
+        if ch != '\'' {
+            return Err(self.error("unterminated character literal", line, column));
+        }
+        self.advance();
+        self.emit(TokenKind::Char, value.to_string(), line, column);
+        Ok(())
+    }
+
+    /// Read the next character (or escape) of a char literal and return its
+    /// byte value, advancing past it. Returns `None` if the closing quote is
+    /// reached immediately (empty literal).
+    fn next_char_value(&mut self, line: usize, column: usize) -> LexResult<Option<u8>> {
+        let Some(ch) = self.peek() else {
+            return Err(self.error("unterminated character literal", line, column));
+        };
+        if ch == '\'' {
+            return Ok(None);
+        }
+        if ch == '\n' {
+            return Err(self.error("unterminated character literal", line, column));
+        }
+        if ch == '\\' {
+            let escape_line = self.line;
+            let escape_column = self.column;
+            self.advance();
+            let Some(escaped) = self.advance() else {
+                return Err(self.error(
+                    "unterminated character escape",
+                    escape_line,
+                    escape_column,
+                ));
+            };
+            return Ok(Some(match escaped {
+                'n' => b'\n',
+                't' => b'\t',
+                'r' => b'\r',
+                '0' => b'\0',
+                '\\' => b'\\',
+                '\'' => b'\'',
+                '"' => b'"',
+                'x' => {
+                    let high = self.peek().and_then(|c| c.to_digit(16));
+                    let low = self.peek_at(1).and_then(|c| c.to_digit(16));
+                    match (high, low) {
+                        (Some(high), Some(low)) => {
+                            self.advance();
+                            self.advance();
+                            let byte = (high * 16 + low) as u8;
+                            if !byte.is_ascii() {
+                                return Err(self.error(
+                                    "'\\x' escape must be an ASCII byte (0x00-0x7f)",
+                                    escape_line,
+                                    escape_column,
+                                ));
+                            }
+                            byte
+                        }
+                        _ => {
+                            return Err(self.error(
+                                "'\\x' escape requires two hexadecimal digits",
+                                escape_line,
+                                escape_column,
+                            ));
+                        }
+                    }
+                }
+                other => {
+                    return Err(self.error(
+                        format!("unknown character escape '\\{other}'"),
+                        escape_line,
+                        escape_column,
+                    ));
+                }
+            }));
+        }
+        let byte = ch as u8;
+        if !byte.is_ascii() {
+            return Err(self.error(
+                "character literal must be an ASCII byte (0x00-0x7f)",
+                line,
+                column,
+            ));
+        }
+        self.advance();
+        Ok(Some(byte))
+    }
+
     fn scan_operator_or_punctuation(&mut self, line: usize, column: usize) -> LexResult<()> {
         if let (Some(first), Some(second), Some(third)) =
             (self.peek(), self.peek_at(1), self.peek_at(2))
@@ -497,6 +602,7 @@ impl Lexer {
             '|' => TokenKind::Pipe,
             '^' => TokenKind::Caret,
             '~' => TokenKind::Tilde,
+            '!' => TokenKind::Bang,
             '=' => TokenKind::Assign,
             '<' => TokenKind::Lt,
             '>' => TokenKind::Gt,

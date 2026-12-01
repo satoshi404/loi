@@ -48,6 +48,7 @@ pub fn format_expr(expr: &Expr) -> String {
 pub fn format_type(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
+        Type::Never(_) => "!".to_string(),
         Type::Slice(element, _) => format!("[{}]", format_type(element)),
         Type::Generic(name, args, _) => format!(
             "{name}<{}>",
@@ -679,6 +680,19 @@ fn escape_string(text: &str) -> String {
     escaped
 }
 
+fn escape_char(byte: u8) -> String {
+    match byte {
+        b'\\' => "\\\\".to_string(),
+        b'\'' => "\\'".to_string(),
+        b'\n' => "\\n".to_string(),
+        b'\r' => "\\r".to_string(),
+        b'\t' => "\\t".to_string(),
+        b'\0' => "\\0".to_string(),
+        other if other < 0x20 || other == 0x7f => format!("\\x{:02x}", other),
+        other => other.to_string(),
+    }
+}
+
 fn visibility_prefix(visibility: Visibility) -> &'static str {
     match visibility {
         Visibility::Visible => "open ",
@@ -780,6 +794,7 @@ fn expr_str(expr: &Expr, parent_precedence: u8) -> String {
         ExprKind::Int(text) | ExprKind::Float(text) | ExprKind::Ident(text) => text.clone(),
         ExprKind::String(text) => format!("\"{}\"", escape_string(text)),
         ExprKind::Bool(value) => value.to_string(),
+        ExprKind::Char(value) => format!("'{}'", escape_char(*value)),
         ExprKind::SliceLiteral {
             element_type,
             elements,

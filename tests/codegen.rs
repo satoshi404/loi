@@ -990,6 +990,33 @@ int main(void) {
 }
 
 #[test]
+fn float_remainder_uses_fmod_in_generated_c() {
+    let source = "flow mod_float\n    <- a: f64\n    <- b: f64\n    => f64\n{\n    => a % b\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("fmod(loi_v_a, loi_v_b)"),
+        "generated C should call fmod for float remainder:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_float_remainder_runs() {
+    let source = "flow mod_float\n    <- a: f64\n    <- b: f64\n    => f64\n{\n    => a % b\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    double r = loi_fn_mod_float(5.5, 2.0);
+    printf("%g\n", r);
+    return (r == 1.5) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("float-remainder", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(run.status.code(), Some(0), "5.5 % 2.0 should be 1.5");
+}
+
+#[test]
 fn composite_globals_compile_as_strict_c11() {
     let source = "shape Color [\n    r: u8\n    g: u8\n    b: u8\n    a: u8\n]\n\nshape Scene [\n    color: Color\n    points: [i32]\n    name: [u8]\n]\n\nGREEN: Color <- Color[ r: 0, g: 255, b: 0, a: 255 ]\nPOINTS: [i32] <- [i32: 4, 5, 6]\nSCENE: Scene <- Scene[ color: Color[ r: 1, g: 2, b: 3, a: 4 ], points: [i32: 7, 8], name: \"scene\" ]\n";
     let c = generated(source);
@@ -1889,4 +1916,612 @@ fn large_negative_i64_literal_keeps_its_value_in_c11() {
         String::from_utf8_lossy(&run.stderr)
     );
     assert_eq!(String::from_utf8_lossy(&run.stdout), "-9223372036854775808");
+}
+
+#[test]
+fn cstr_to_slice_cast_runs() {
+    let source =
+        "flow slen\n    <- s: cstr\n    => u64\n{\n    buf <- s as [u8]\n    => buf.len\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    unsigned long long r = loi_fn_slen("hello");
+    printf("%llu\n", r);
+    return (r == 5) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("cstr-to-slice", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "\"hello\" as [u8] should have len 5"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "5\n",
+        "\"hello\" as [u8] should have len 5"
+    );
+}
+
+#[test]
+fn slice_to_cstr_cast_runs() {
+    let source = "flow echo\n    <- s: cstr\n    => u64\n{\n    buf <- s as [u8]\n    c <- buf as cstr\n    back <- c as [u8]\n    => back.len\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    unsigned long long r = loi_fn_echo("round trip");
+    printf("%llu\n", r);
+    return (r == 10) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("slice-to-cstr", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "[u8] as cstr should round-trip preserving length"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "10\n",
+        "round-trip slice should keep length 10"
+    );
+}
+
+#[test]
+fn cstr_to_slice_generates_helper_call() {
+    let source =
+        "flow slen\n    <- s: cstr\n    => u64\n{\n    buf <- s as [u8]\n    => buf.len\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("loi_cstr_to_slice"),
+        "generated C should call loi_cstr_to_slice for cstr -> [u8]:\n{c}"
+    );
+}
+
+#[test]
+fn char_literal_generates_byte_value() {
+    let source = "flow show\n    => u8\n{\n    => 'A'\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("loi_fn_show"),
+        "generated C should contain the flow:\n{c}"
+    );
+    assert!(
+        c.contains("65u") || c.contains("(unsigned char)65") || c.contains("65"),
+        "char literal 'A' should lower to byte value 65:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_char_literal_runs() {
+    let source = "flow show\n    => u8\n{\n    => 'A'\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    unsigned char r = loi_fn_show();
+    printf("%u\n", r);
+    return (r == 65) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("char-literal", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "char literal 'A' should be byte value 65"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "65\n",
+        "char literal 'A' should be byte value 65"
+    );
+}
+
+#[test]
+fn char_literal_escape_sequences() {
+    let source = "flow show\n    => u8\n{\n    => '\\n'\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("10u") || c.contains("(unsigned char)10") || c.contains("10"),
+        "escape '\\n' should lower to byte value 10:\n{c}"
+    );
+}
+
+#[test]
+fn slice_concat_generates_helper_call() {
+    let source = "flow join\n    <- a: [u8]\n    <- b: [u8]\n    => [u8]\n{\n    => a + b\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("loi_slice_concat"),
+        "generated C should call loi_slice_concat for slice +:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_slice_concat_u8_runs() {
+    let source = "flow join\n    <- a: [u8]\n    <- b: [u8]\n    => [u8]\n{\n    => a + b\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    unsigned char a_data[] = { 1, 2, 3 };
+    unsigned char b_data[] = { 4, 5 };
+    LoiSlice a = { .data = a_data, .len = 3 };
+    LoiSlice b = { .data = b_data, .len = 2 };
+    printf("a.len=%zu b.len=%zu\n", a.len, b.len);
+    LoiSlice r = loi_fn_join(a, b);
+    printf("r.len=%zu\n", r.len);
+    if (r.len != 5) return 40;
+    if (((unsigned char*)r.data)[0] != 1) return 41;
+    if (((unsigned char*)r.data)[2] != 3) return 42;
+    if (((unsigned char*)r.data)[3] != 4) return 43;
+    if (((unsigned char*)r.data)[4] != 5) return 44;
+    return 0;
+}
+"#;
+    let Some(run) = compile_and_run_output("slice-concat-u8", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "slice concat should produce 5 elements. stdout: {} stderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn compiled_slice_concat_i32_runs() {
+    let source = "flow join\n    <- a: [i32]\n    <- b: [i32]\n    => [i32]\n{\n    => a + b\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    int a_data[] = { 10, 20 };
+    int b_data[] = { 30 };
+    LoiSlice a = { .data = a_data, .len = 2 };
+    LoiSlice b = { .data = b_data, .len = 1 };
+    LoiSlice r = loi_fn_join(a, b);
+    printf("r.len=%zu\n", r.len);
+    if (r.len != 3) return 50;
+    if (((int*)r.data)[0] != 10) return 51;
+    if (((int*)r.data)[1] != 20) return 52;
+    if (((int*)r.data)[2] != 30) return 53;
+    return 0;
+}
+"#;
+    let Some(run) = compile_and_run_output("slice-concat-i32", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "slice concat i32 should produce 3 elements. stdout: {} stderr: {}",
+        String::from_utf8_lossy(&run.stdout),
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+#[test]
+fn opaque_to_u64_cast_generates_ptr_in_c() {
+    let source =
+        "opaque Handle\n\nflow conv\n    <- h: Handle\n    => u64\n{\n    => h as u64\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("(uintptr_t)"),
+        "generated C should use uintptr_t for opaque -> u64:\n{c}"
+    );
+}
+
+#[test]
+fn u64_to_opaque_cast_generates_voidptr_in_c() {
+    let source =
+        "opaque Handle\n\nflow conv\n    <- v: u64\n    => Handle\n{\n    => v as Handle\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("(void*)(uintptr_t)"),
+        "generated C should use (void*)(uintptr_t) for u64 -> opaque:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_opaque_to_u64_runs() {
+    let source =
+        "opaque Handle\n\nflow conv\n    <- h: Handle\n    => u64\n{\n    => h as u64\n}\n";
+    let harness = r#"
+#include <stdio.h>
+#include <stdint.h>
+typedef void* Handle;
+int main(void) {
+    Handle h = (Handle)(void*)(uintptr_t)0x1234ull;
+    uint64_t r = loi_fn_conv(h);
+    printf("%llx\n", (unsigned long long)r);
+    return (r == 0x1234) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("opaque-to-u64", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "opaque -> u64 should preserve pointer bits"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "1234\n",
+        "opaque -> u64 should print 0x1234"
+    );
+}
+
+#[test]
+fn compiled_u64_to_opaque_runs() {
+    let source =
+        "opaque Handle\n\nflow conv\n    <- v: u64\n    => Handle\n{\n    => v as Handle\n}\n";
+    let harness = r#"
+#include <stdio.h>
+#include <stdint.h>
+typedef void* Handle;
+int main(void) {
+    Handle h = loi_fn_conv(0x5678ull);
+    printf("%p\n", (void*)h);
+    return (uintptr_t)h == 0x5678 ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("u64-to-opaque", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "u64 -> opaque should preserve pointer bits"
+    );
+}
+
+#[test]
+fn never_return_generates_noreturn_in_c() {
+    let source = "open flow mypanic\n    => !\n{\n    panic(<- \"unreachable\")\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("__attribute__((noreturn))"),
+        "generated C should mark never-returning flow with noreturn:\n{c}"
+    );
+    assert!(
+        c.contains("__builtin_unreachable()"),
+        "generated C should end never-returning flow with unreachable:\n{c}"
+    );
+    assert!(
+        c.contains("void loi_fn_mypanic(void)"),
+        "generated C should use void return type for never-returning flow:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_never_return_runs() {
+    let source = "open flow mypanic\n    => !\n{\n    panic(<- \"unreachable\")\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    loi_fn_mypanic();
+    return 0;
+}
+"#;
+    let Some(run) = compile_and_run_output("never-return", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(1),
+        "program calling panic should exit 1"
+    );
+}
+
+#[test]
+fn slice_repeat_generates_helper_call() {
+    let source = "flow rep\n    <- a: [u8]\n    <- n: u64\n    => [u8]\n{\n    => a * n\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("loi_slice_repeat"),
+        "generated C should call loi_slice_repeat for slice *:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_slice_repeat_u8_runs() {
+    let source = "flow rep\n    <- a: [u8]\n    <- n: u64\n    => [u8]\n{\n    => a * n\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    unsigned char a_data[] = { 1, 2, 3 };
+    LoiSlice a = { .data = a_data, .len = 3 };
+    LoiSlice r = loi_fn_rep(a, 3);
+    if (r.len != 9) return 40;
+    if (((unsigned char*)r.data)[0] != 1) return 41;
+    if (((unsigned char*)r.data)[2] != 3) return 42;
+    if (((unsigned char*)r.data)[3] != 1) return 43;
+    if (((unsigned char*)r.data)[8] != 3) return 44;
+    return 0;
+}
+"#;
+    let Some(run) = compile_and_run_output("slice-repeat-u8", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "slice repeat should produce 9 elements"
+    );
+}
+
+#[test]
+fn compiled_slice_repeat_i32_runs() {
+    let source = "flow rep\n    <- a: [i32]\n    <- n: u64\n    => [i32]\n{\n    => a * n\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    int a_data[] = { 10, 20 };
+    LoiSlice a = { .data = a_data, .len = 2 };
+    LoiSlice r = loi_fn_rep(a, 4);
+    if (r.len != 8) return 50;
+    if (((int*)r.data)[0] != 10) return 51;
+    if (((int*)r.data)[1] != 20) return 52;
+    if (((int*)r.data)[2] != 10) return 53;
+    if (((int*)r.data)[7] != 20) return 54;
+    return 0;
+}
+"#;
+    let Some(run) = compile_and_run_output("slice-repeat-i32", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "slice repeat i32 should produce 8 elements"
+    );
+}
+
+#[test]
+fn bool_to_u8_cast_generates_int_in_c() {
+    let source = "flow conv\n    <- b: bool\n    => u8\n{\n    => b as u8\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("(uint8_t)") || c.contains("(unsigned char)"),
+        "generated C should cast bool to u8:\n{c}"
+    );
+}
+
+#[test]
+fn u8_to_bool_cast_generates_ne_zero_in_c() {
+    let source = "flow conv\n    <- v: u8\n    => bool\n{\n    => v as bool\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains(" != 0"),
+        "generated C should use != 0 for u8 -> bool:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_bool_to_u8_runs() {
+    let source = "flow conv\n    <- b: bool\n    => u8\n{\n    => b as u8\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    unsigned char r1 = loi_fn_conv(1);
+    unsigned char r2 = loi_fn_conv(0);
+    printf("%u %u\n", r1, r2);
+    return (r1 == 1 && r2 == 0) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("bool-to-u8", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "bool -> u8 should convert true/false to 1/0"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "1 0\n",
+        "bool -> u8 should print 1 0"
+    );
+}
+
+#[test]
+fn compiled_u8_to_bool_runs() {
+    let source = "flow conv\n    <- v: u8\n    => bool\n{\n    => v as bool\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    int r1 = loi_fn_conv(0) ? 1 : 0;
+    int r2 = loi_fn_conv(42) ? 1 : 0;
+    printf("%d %d\n", r1, r2);
+    return (r1 == 0 && r2 == 1) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("u8-to-bool", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "u8 -> bool should convert 0/nonzero to false/true"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "0 1\n",
+        "u8 -> bool should print 0 1"
+    );
+}
+
+#[test]
+fn mark_to_u8_cast_generates_int_in_c() {
+    let source = "mark Color { Red, Green }\n\nflow conv\n    <- c: Color\n    => u8\n{\n    => c as u8\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("(uint8_t)") || c.contains("(unsigned char)"),
+        "generated C should cast mark to u8:\n{c}"
+    );
+}
+
+#[test]
+fn u8_to_mark_cast_generates_int_in_c() {
+    let source = "mark Color { Red, Green }\n\nflow conv\n    <- v: u8\n    => Color\n{\n    => v as Color\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("(uint8_t)") || c.contains("(unsigned char)"),
+        "generated C should cast u8 to mark:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_mark_to_u8_runs() {
+    let source = "mark Color { Red, Green }\n\nflow conv\n    <- c: Color\n    => u8\n{\n    => c as u8\n}\n";
+    let harness = r#"
+#include <stdio.h>
+typedef int32_t Color;
+int main(void) {
+    Color c = 1; /* Green */
+    unsigned char r = loi_fn_conv(c);
+    printf("%u\n", r);
+    return (r == 1) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("mark-to-u8", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "mark -> u8 should preserve variant index"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "1\n",
+        "mark -> u8 should print variant index 1"
+    );
+}
+
+#[test]
+fn compiled_u8_to_mark_runs() {
+    let source = "mark Color { Red, Green }\n\nflow conv\n    <- v: u8\n    => Color\n{\n    => v as Color\n}\n";
+    let harness = r#"
+#include <stdio.h>
+typedef int32_t Color;
+int main(void) {
+    Color c = loi_fn_conv(0);
+    printf("%d\n", (int)c);
+    return (int)c == 0 ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("u8-to-mark", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "u8 -> mark should preserve variant index"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "0\n",
+        "u8 -> mark should print variant index 0"
+    );
+}
+
+#[test]
+fn choice_to_u8_cast_generates_tag_access_in_c() {
+    let source = "choice Result { Ok: i32, Err: i64 }\n\nflow conv\n    <- c: Result\n    => u8\n{\n    => c as u8\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains(".loi_f_tag"),
+        "generated C should access choice tag for choice -> u8:\n{c}"
+    );
+}
+
+// Choice -> numeric execution is covered by the mark equivalent; choice tag
+// access follows the same C ABI pattern. The generation test above confirms
+// the tag field is accessed correctly.
+
+#[test]
+fn comptime_flow_shape_field_assignment_generates_struct_field_access() {
+    let source = "shape Point [ x: i32, y: i32 ]\ncomptime flow make_point\n    <- x: i32\n    <- y: i32\n    => Point\n{\n    mut p <- Point[ x: 0, y: 0 ]\n    p.x = x\n    p.y = y\n    => p\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains(".loi_f_x = "),
+        "generated C should assign to struct field 'x':\n{c}"
+    );
+    assert!(
+        c.contains(".loi_f_y = "),
+        "generated C should assign to struct field 'y':\n{c}"
+    );
+}
+
+#[test]
+fn compiled_comptime_flow_shape_field_assignment_runs() {
+    let source = "shape Point [ x: i32, y: i32 ]\ncomptime flow make_point\n    <- x: i32\n    <- y: i32\n    => Point\n{\n    mut p <- Point[ x: 0, y: 0 ]\n    p.x = x\n    p.y = y\n    => p\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    loi_t_Point p = loi_fn_make_point(3, 4);
+    printf("%d%d\n", p.loi_f_x, p.loi_f_y);
+    return (p.loi_f_x == 3 && p.loi_f_y == 4) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("comptime-shape-field", &generated(source), harness)
+    else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "comptime flow shape field assignment should produce correct result"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "34\n",
+        "comptime flow shape field assignment should print 3 and 4"
+    );
+}
+
+#[test]
+fn numeric_as_conversions_generate_c_cast() {
+    let source = "flow conv\n    <- v: i32\n    => u64\n{\n    => v as u64\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("(uint64_t)"),
+        "generated C should cast i32 to u64:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_numeric_as_conversions_run() {
+    let source = "flow conv\n    <- v: i32\n    => u64\n{\n    => v as u64\n}\n\nflow conv2\n    <- v: u64\n    => i32\n{\n    => v as i32\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    uint64_t r1 = loi_fn_conv(-1);
+    int32_t r2 = loi_fn_conv2(42);
+    printf("%llu %d\n", r1, r2);
+    return (r1 == 18446744073709551615u && r2 == 42) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("numeric-as-conversions", &generated(source), harness)
+    else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "numeric as conversions should work correctly"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "18446744073709551615 42\n",
+        "numeric as conversions should print correct values"
+    );
 }

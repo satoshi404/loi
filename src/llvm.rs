@@ -355,6 +355,7 @@ impl<'a> Emitter<'a> {
 
     fn validate_type(&self, ty: &Type) -> Result<(), String> {
         match ty {
+            Type::Never(_) => Ok(()),
             Type::Named(name, _) => {
                 if name == "void" || name == "cstr" || Ty::from_name(name).is_some() {
                     Ok(())
@@ -503,6 +504,7 @@ impl<'a> Emitter<'a> {
     /// stay on the C11 path.
     fn validate_slice_element(&self, element: &Type) -> Result<(), String> {
         match element {
+            Type::Never(_) => Err("LLVM backend does not support never slice elements".to_string()),
             Type::Named(name, _) if name == "void" => {
                 Err("LLVM backend does not support void slice elements".to_string())
             }
@@ -697,7 +699,11 @@ impl<'a> Emitter<'a> {
 
     fn validate_expr(&self, expr: &Expr) -> Result<(), String> {
         match &expr.kind {
-            ExprKind::String(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => {}
+            ExprKind::String(_)
+            | ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_) => {}
             ExprKind::Ident(_) => {}
             ExprKind::Unary { operand, .. } => self.validate_expr(operand)?,
             ExprKind::Binary { left, right, .. } => {
@@ -1131,7 +1137,7 @@ impl<'a> Emitter<'a> {
 
         self.emit_block(&decl.body)?;
         if self.current.terminator.is_none() {
-            let terminator = if signature_return == Ty::Void {
+            let terminator = if signature_return == Ty::Void || signature_return == Ty::Never {
                 "ret void".to_string()
             } else if decl.name == "main" {
                 "ret i32 0".to_string()
@@ -1146,9 +1152,14 @@ impl<'a> Emitter<'a> {
         }
 
         let name = self.function_name(decl);
+        let llvm_ret = if signature_return == Ty::Never {
+            "void".to_string()
+        } else {
+            self.llvm_type(&signature_return)?
+        };
         out.push_str(&format!(
             "define {} @{name}({}) {{\n",
-            self.llvm_type(&signature_return)?,
+            llvm_ret,
             parameters.join(", ")
         ));
         for block in std::mem::take(&mut self.finished) {
@@ -1581,6 +1592,14 @@ impl<'a> Emitter<'a> {
                 Ok(float_literal(text, &ty))
             }
             ExprKind::Bool(value) => Ok(if *value { "true" } else { "false" }.to_string()),
+            ExprKind::Char(value) => {
+                let ty = expected
+                    .filter(|ty| ty.is_numeric())
+                    .cloned()
+                    .unwrap_or(Ty::U8)
+                    .concretize();
+                int_literal(&value.to_string(), &ty)
+            }
             ExprKind::String(text) => {
                 let name = self.string_constant(text);
                 let literal_len = text.len() + 1;
@@ -1655,8 +1674,27 @@ impl<'a> Emitter<'a> {
                 if matches!(op, BinaryOp::And | BinaryOp::Or) {
                     return self.gen_logical(*op, left, right);
                 }
+                // Concatenação de slices: [T] + [T] => [T].
+                if *op == BinaryOp::Add {
+                    let left_ty = self.infer(left, None)?;
+                    let right_ty = self.infer(right, None)?;
+                    if let (Ty::Slice(a_elem), Ty::Slice(b_elem)) = (&left_ty, &right_ty)
+                        && **a_elem == **b_elem
+                    {
+                        return self.gen_slice_concat(left, right, *(*a_elem).clone(), expr.span);
+                    }
+                }
                 let left_ty = self.infer_binary_operand(left, expected)?;
                 let right_ty = self.infer_binary_operand(right, Some(&left_ty))?;
+                // Repetição de slices: [T] * n => [T] e n * [T] => [T].
+                if *op == BinaryOp::Mul {
+                    if let (Ty::Slice(elem), _) = (&left_ty, &right_ty) {
+                        return self.gen_slice_repeat(left, right, (**elem).clone(), expr.span);
+                    }
+                    if let (_, Ty::Slice(elem)) = (&left_ty, &right_ty) {
+                        return self.gen_slice_repeat(right, left, (**elem).clone(), expr.span);
+                    }
+                }
                 let common = types::common_numeric(&left_ty, &right_ty)
                     .unwrap_or_else(|| left_ty.concretize())
                     .concretize();
@@ -1732,7 +1770,7 @@ impl<'a> Emitter<'a> {
                     let rendered = values.join(", ");
                     let result = self.fresh("%call");
                     let ret = self.declared_return(decl);
-                    if ret == Ty::Void {
+                    if ret == Ty::Void || ret == Ty::Never {
                         self.current.line(format!(
                             "call void @{}({rendered})",
                             self.function_name(decl)
@@ -2585,6 +2623,7 @@ impl<'a> Emitter<'a> {
                 self.validate_slice_element(element)?;
                 Ok(Ty::Slice(Box::new(self.ast_type(element)?)))
             }
+            Type::Never(_) => Ok(Ty::Never),
             Type::Generic(_, _, _) => self.validate_type(ty).map(|()| Ty::Error),
             Type::Callback { params, result, .. } => {
                 let sig = self.callback_sig(params, result.as_deref())?;
@@ -2630,6 +2669,7 @@ impl<'a> Emitter<'a> {
             Ty::F32 => Ok("float".to_string()),
             Ty::F64 | Ty::FloatLiteral => Ok("double".to_string()),
             Ty::Void => Ok("void".to_string()),
+            Ty::Never => Ok("void".to_string()),
             Ty::CStr => Ok("ptr".to_string()),
             // `opaque` handles are foreign pointers in the C11 ABI.
             Ty::Opaque(_) => Ok("ptr".to_string()),
@@ -2715,6 +2755,7 @@ impl<'a> Emitter<'a> {
             }
             ConstValue::Float(number) => Ok((Self::const_float(*number, ty), Vec::new())),
             ConstValue::Bool(flag) => Ok((flag.to_string(), Vec::new())),
+            ConstValue::Char(_) => Ok((self.const_integer(value, ty)?, Vec::new())),
             ConstValue::Mark {
                 name: mark,
                 variant,
@@ -3998,6 +4039,82 @@ impl<'a> Emitter<'a> {
         if matches!((&from, &to), (Ty::Slice(_), Ty::CStr)) {
             return Ok(value.to_string());
         }
+        // cstr <-> [u8] conversions need runtime helpers.
+        if from.is_cstr() && to.is_slice_of_u8() {
+            let result = self.fresh("%cstr.to.slice");
+            let len = self.fresh("%cstr.len");
+            self.current
+                .line(format!("{len} = call i64 @strlen(ptr {value})"));
+            self.current.line(format!(
+                "{result} = insertvalue %LoiSlice undef, ptr {value}, 0"
+            ));
+            self.current.line(format!(
+                "{result} = insertvalue %LoiSlice {result}, i64 {len}, 1"
+            ));
+            return Ok(result);
+        }
+        if from.is_slice_of_u8() && to.is_cstr() {
+            // Extract data and len from the slice.
+            let data_ptr = self.fresh("%slice.data");
+            let len_val = self.fresh("%slice.len");
+            self.current
+                .line(format!("{data_ptr} = extractvalue %LoiSlice {value}, 0"));
+            self.current
+                .line(format!("{len_val} = extractvalue %LoiSlice {value}, 1"));
+            let result = self.fresh("%slice.to.cstr");
+            self.current.line(format!(
+                "{result} = call ptr @loi_slice_to_cstr(ptr {data_ptr}, i64 {len_val}, i64 0, i64 0)"
+            ));
+            return Ok(result);
+        }
+        // opaque <-> numeric conversions use ptrtoint / inttoptr.
+        if from.is_opaque() && to.is_numeric() {
+            let result = self.fresh("%ptr.to.int");
+            let to_llvm = self.llvm_type(&to)?;
+            self.current
+                .line(format!("{result} = ptrtoint ptr {value} to {to_llvm}"));
+            return Ok(result);
+        }
+        if from.is_numeric() && to.is_opaque() {
+            let result = self.fresh("%int.to.ptr");
+            let from_llvm = self.llvm_type(&from)?;
+            self.current
+                .line(format!("{result} = inttoptr {from_llvm} {value} to ptr"));
+            return Ok(result);
+        }
+        // choice -> numeric: extract the tag field (element 0 of the choice aggregate).
+        if from.is_choice() && to.is_numeric() {
+            let result = self.fresh("%choice.to.int");
+            let from_llvm = self.llvm_type(&from)?;
+            self.current
+                .line(format!("{result} = extractvalue {from_llvm} {value}, 0"));
+            // Truncate/extend to the target width if needed.
+            let to_llvm = self.llvm_type(&to)?;
+            if from_llvm != to_llvm {
+                let final_result = self.fresh("%choice.to.int.conv");
+                let is_signed_to = matches!(&to, Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64);
+                let conv = if is_signed_to { "sext" } else { "zext" };
+                self.current
+                    .line(format!("{final_result} = {conv} i32 {result} to {to_llvm}"));
+                return Ok(final_result);
+            }
+            return Ok(result);
+        }
+        // mark <-> numeric: marks are i32 in the LLVM ABI.
+        if from.is_mark() && to.is_integer() {
+            let result = self.fresh("%mark.to.int");
+            let to_llvm = self.llvm_type(&to)?;
+            self.current
+                .line(format!("{result} = trunc i32 {value} to {to_llvm}"));
+            return Ok(result);
+        }
+        if from.is_integer() && to.is_mark() {
+            let result = self.fresh("%int.to.mark");
+            let from_llvm = self.llvm_type(&from)?;
+            self.current
+                .line(format!("{result} = trunc {from_llvm} {value} to i32"));
+            return Ok(result);
+        }
         // Callback values all lower to opaque `ptr`; keep signature mismatches
         // as a backend error instead of silently erasing them in the IR.
         if let (Ty::Callback(from_sig), Ty::Callback(to_sig)) = (&from, &to) {
@@ -4078,8 +4195,65 @@ impl<'a> Emitter<'a> {
         Ok(result)
     }
 
+    fn gen_slice_concat(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        elem_ty: Ty,
+        span: Span,
+    ) -> Result<String, String> {
+        let left = self.gen_expr(left, None)?;
+        let right = self.gen_expr(right, None)?;
+        let element_size = self.element_size_of(&elem_ty)? as i64;
+        let result = self.fresh("%slice.concat");
+        self.current.line(format!(
+            "{result} = call %LoiSlice @loi_slice_concat(%LoiSlice {left}, %LoiSlice {right}, i64 {element_size}, i64 {}, i64 {})",
+            span.line, span.column
+        ));
+        Ok(result)
+    }
+
+    fn gen_slice_repeat(
+        &mut self,
+        slice: &Expr,
+        count: &Expr,
+        elem_ty: Ty,
+        span: Span,
+    ) -> Result<String, String> {
+        let slice = self.gen_expr(slice, None)?;
+        let count = self.gen_expr(count, None)?;
+        let element_size = self.element_size_of(&elem_ty)? as i64;
+        let result = self.fresh("%slice.repeat");
+        self.current.line(format!(
+            "{result} = call %LoiSlice @loi_slice_repeat(%LoiSlice {slice}, i64 {count}, i64 {element_size}, i64 {}, i64 {})",
+            span.line, span.column
+        ));
+        Ok(result)
+    }
+
+    /// Tamanho em bytes de um elemento de slice, para passar ao helper de concatenação.
+    fn element_size_of(&self, ty: &Ty) -> Result<u32, String> {
+        Ok(match ty.concretize() {
+            Ty::U8 | Ty::I8 => 1,
+            Ty::U16 | Ty::I16 => 2,
+            Ty::U32 | Ty::I32 => 4,
+            Ty::U64 | Ty::I64 => 8,
+            Ty::F32 => 4,
+            Ty::F64 => 8,
+            Ty::Bool => 1,
+            _ => {
+                return Err(format!(
+                    "LLVM backend: slice concatenation not supported for element type '{ty}'"
+                ));
+            }
+        })
+    }
+
     fn is_numeric_literal(expr: &Expr) -> bool {
-        matches!(expr.kind, ExprKind::Int(_) | ExprKind::Float(_))
+        matches!(
+            expr.kind,
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Char(_)
+        )
     }
 
     /// Keep unsuffixed literals unsuffixed until the other operand supplies a
@@ -4089,6 +4263,9 @@ impl<'a> Emitter<'a> {
         match &expr.kind {
             ExprKind::Int(_) if expected.is_none() || expected == Some(&Ty::IntLiteral) => {
                 Ok(Ty::IntLiteral)
+            }
+            ExprKind::Char(_) if expected.is_none() || expected == Some(&Ty::IntLiteral) => {
+                Ok(Ty::U8)
             }
             ExprKind::Float(_) if expected.is_none() || expected == Some(&Ty::FloatLiteral) => {
                 Ok(Ty::FloatLiteral)
@@ -4103,6 +4280,11 @@ impl<'a> Emitter<'a> {
                 .filter(|ty| ty.is_numeric())
                 .cloned()
                 .unwrap_or(Ty::I32)
+                .concretize()),
+            ExprKind::Char(_) => Ok(expected
+                .filter(|ty| ty.is_numeric())
+                .cloned()
+                .unwrap_or(Ty::U8)
                 .concretize()),
             ExprKind::Float(_) => Ok(expected
                 .filter(|ty| ty.is_float())
@@ -5527,6 +5709,8 @@ declare void @exit(i32)
 declare ptr @malloc(i64)
 declare ptr @realloc(ptr, i64)
 declare i32 @memcmp(ptr, ptr, i64)
+declare i64 @strlen(ptr)
+declare void @memcpy(ptr, ptr, i64)
 
 @loi_arena_ptr = internal global ptr null
 @loi_arena_end = internal global ptr null
@@ -5765,6 +5949,112 @@ allocate:
   call void @loi_cap_set(ptr %data, i64 %count, i64 %count)
   %with_data = insertvalue %LoiSlice undef, ptr %data, 0
   %result = insertvalue %LoiSlice %with_data, i64 %count, 1
+  ret %LoiSlice %result
+}
+
+/* Converte uma cstr (i8*) num slice de bytes [u8]. O slice aponta diretamente
+ * para o armazenamento da cstr; não copia nem é dono da memória. */
+define %LoiSlice @loi_cstr_to_slice(ptr %cstr) {
+entry:
+  %len = call i64 @strlen(ptr %cstr)
+  %with_data = insertvalue %LoiSlice undef, ptr %cstr, 0
+  %result = insertvalue %LoiSlice %with_data, i64 %len, 1
+  ret %LoiSlice %result
+}
+
+/* Converte um slice de bytes [u8] numa cstr (i8* NUL-terminada).
+ * O resultado é alocado na arena atual (@loi_arena_ptr) e deve ser usado
+ * dentro de um protect. */
+define ptr @loi_slice_to_cstr(ptr %data, i64 %len, i64 %line, i64 %column) {
+entry:
+  %bytes = add i64 %len, 1
+  %buf = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
+  %is_nonzero = icmp ne i64 %len, 0
+  br i1 %is_nonzero, label %copy, label %done
+
+copy:
+  call void @memcpy(ptr %buf, ptr %data, i64 %len)
+  br label %done
+
+done:
+  %null_ptr = getelementptr inbounds i8, ptr %buf, i64 %len
+  store i8 0, ptr %null_ptr
+  ret ptr %buf
+}
+
+/* Concatena dois slices do mesmo tipo de elemento num novo slice alocado
+ * na arena atual. */
+define %LoiSlice @loi_slice_concat(%LoiSlice %a, %LoiSlice %b, i64 %element_size, i64 %line, i64 %column) {
+entry:
+  %a_data = extractvalue %LoiSlice %a, 0
+  %a_len = extractvalue %LoiSlice %a, 1
+  %b_data = extractvalue %LoiSlice %b, 0
+  %b_len = extractvalue %LoiSlice %b, 1
+  %total = add i64 %a_len, %b_len
+  %bytes = mul i64 %total, %element_size
+  %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
+  %a_nonzero = icmp ne i64 %a_len, 0
+  br i1 %a_nonzero, label %copy_a, label %skip_a
+
+copy_a:
+  %a_bytes = mul i64 %a_len, %element_size
+  call void @memcpy(ptr %data, ptr %a_data, i64 %a_bytes)
+  br label %skip_a
+
+skip_a:
+  %b_nonzero = icmp ne i64 %b_len, 0
+  br i1 %b_nonzero, label %copy_b, label %skip_b
+
+copy_b:
+  %b_bytes = mul i64 %b_len, %element_size
+  %dest = getelementptr i8, ptr %data, i64 %a_bytes
+  call void @memcpy(ptr %dest, ptr %b_data, i64 %b_bytes)
+  br label %skip_b
+
+skip_b:
+  %with_data = insertvalue %LoiSlice undef, ptr %data, 0
+  %result = insertvalue %LoiSlice %with_data, i64 %total, 1
+  ret %LoiSlice %result
+}
+
+/* Repete um slice n vezes num novo slice alocado na arena atual. */
+define %LoiSlice @loi_slice_repeat(%LoiSlice %slice, i64 %count, i64 %element_size, i64 %line, i64 %column) {
+entry:
+  %slice_data = extractvalue %LoiSlice %slice, 0
+  %slice_len = extractvalue %LoiSlice %slice, 1
+  %total = mul i64 %slice_len, %count
+  %bytes = mul i64 %total, %element_size
+  %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
+  %slice_nonzero = icmp ne i64 %slice_len, 0
+  %count_nonzero = icmp ne i64 %count, 0
+  %do_copy = and i1 %slice_nonzero, %count_nonzero
+  br i1 %do_copy, label %copy_loop, label %done
+
+copy_loop:
+  %i = alloca i64
+  store i64 0, ptr %i
+  br label %copy_cond
+
+copy_cond:
+  %cur = load i64, ptr %i
+  %cond = icmp slt i64 %cur, %count
+  br i1 %cond, label %copy_body, label %copy_end
+
+copy_body:
+  %slice_bytes = mul i64 %slice_len, %element_size
+  %offset = mul i64 %cur, %slice_bytes
+  %dest = getelementptr i8, ptr %data, i64 %offset
+  call void @memcpy(ptr %dest, ptr %slice_data, i64 %slice_bytes)
+  %next = add i64 %cur, 1
+  store i64 %next, ptr %i
+  br label %copy_cond
+
+copy_end:
+  br label %done
+
+done:
+  %with_data = insertvalue %LoiSlice undef, ptr %data, 0
+  %result = insertvalue %LoiSlice %with_data, i64 %total, 1
   ret %LoiSlice %result
 }
 

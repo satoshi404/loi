@@ -589,7 +589,7 @@ impl Checker {
         self.register_intrinsic(
             "panic",
             vec![("msg", Direction::In, Ty::Slice(Box::new(Ty::U8)))],
-            Ty::Void,
+            Ty::Never,
         );
         self.register_intrinsic(
             "read_file",
@@ -1321,6 +1321,7 @@ impl Checker {
             Type::Callback { params, result, .. } => {
                 Ty::Callback(self.resolve_callback_sig(params, result.as_deref()))
             }
+            Type::Never(_) => Ty::Never,
             Type::Generic(name, _, _) => {
                 self.error(
                     span,
@@ -1372,6 +1373,7 @@ impl Checker {
                     result: Box::new(result),
                 })
             }
+            Type::Never(_) => Ty::Never,
             Type::Generic(name, _, _) => {
                 let _ = name;
                 Ty::Error
@@ -2074,7 +2076,7 @@ impl Checker {
 
         self.reachable = true;
         self.check_statements(&decl.body.statements);
-        if self.reachable && !matches!(signature.return_type, Ty::Void | Ty::Error) {
+        if self.reachable && !matches!(signature.return_type, Ty::Void | Ty::Never | Ty::Error) {
             self.error(
                 decl.span,
                 format!(
@@ -2813,6 +2815,7 @@ impl Checker {
             ExprKind::Int(_) => Ty::IntLiteral,
             ExprKind::Float(_) => Ty::FloatLiteral,
             ExprKind::Bool(_) => Ty::Bool,
+            ExprKind::Char(_) => Ty::U8,
             ExprKind::String(_) => Ty::Slice(Box::new(Ty::U8)),
             ExprKind::SliceLiteral {
                 element_type,
@@ -2912,7 +2915,17 @@ impl Checker {
                 let source = self.check_expr(inner);
                 if !(source.is_error()
                     || target.is_error()
-                    || source.is_numeric() && target.is_numeric())
+                    || source.is_numeric() && target.is_numeric()
+                    || (source.is_cstr() && target.is_slice_of_u8())
+                    || (source.is_slice_of_u8() && target.is_cstr())
+                    || (source.is_opaque() && target.is_numeric())
+                    || (source.is_numeric() && target.is_opaque())
+                    || (source.is_bool() && target.is_numeric())
+                    || (source.is_numeric() && target.is_bool())
+                    || (source.is_mark() && target.is_numeric())
+                    || (source.is_numeric() && target.is_mark())
+                    || (source.is_choice() && target.is_numeric())
+                    || (source.is_numeric() && target.is_choice()))
                 {
                     self.error(ty.span(), format!("cannot cast {source} to {target}"));
                 }
@@ -3265,6 +3278,45 @@ impl Checker {
                 if left.is_error() || right.is_error() {
                     return Ty::Error;
                 }
+                // Concatenação de slices: [T] + [T] => [T].
+                if let (Ty::Slice(a_elem), Ty::Slice(b_elem)) = (&left, &right)
+                    && **a_elem == **b_elem
+                {
+                    return left.clone();
+                }
+                // Repetição de slices: [T] * n => [T] e n * [T] => [T].
+                if matches!(op, BinaryOp::Mul) {
+                    if let (
+                        Ty::Slice(_elem),
+                        Ty::IntLiteral
+                        | Ty::U8
+                        | Ty::U16
+                        | Ty::U32
+                        | Ty::U64
+                        | Ty::I8
+                        | Ty::I16
+                        | Ty::I32
+                        | Ty::I64,
+                    ) = (&left, &right)
+                    {
+                        return left.clone();
+                    }
+                    if let (
+                        Ty::IntLiteral
+                        | Ty::U8
+                        | Ty::U16
+                        | Ty::U32
+                        | Ty::U64
+                        | Ty::I8
+                        | Ty::I16
+                        | Ty::I32
+                        | Ty::I64,
+                        Ty::Slice(_elem),
+                    ) = (&left, &right)
+                    {
+                        return left.clone();
+                    }
+                }
                 match types::common_numeric(left, right) {
                     Some(common) => common,
                     None => {
@@ -3308,10 +3360,17 @@ impl Checker {
                 if left.is_error() || right.is_error() {
                     return Ty::Error;
                 }
-                if !left.is_integer() || !right.is_integer() {
+                if !left.is_integer() && !left.is_float() {
                     self.error(
                         span,
-                        format!("'%' requires integer operands, found {left} and {right}"),
+                        format!("'%' requires numeric operands, found {left} and {right}"),
+                    );
+                    return Ty::Error;
+                }
+                if !right.is_integer() && !right.is_float() {
+                    self.error(
+                        span,
+                        format!("'%' requires numeric operands, found {left} and {right}"),
                     );
                     return Ty::Error;
                 }
@@ -4349,6 +4408,7 @@ impl Checker {
             ExprKind::Int(_) => Ty::IntLiteral,
             ExprKind::Float(_) => Ty::FloatLiteral,
             ExprKind::Bool(_) => Ty::Bool,
+            ExprKind::Char(_) => Ty::U8,
             ExprKind::String(_) => Ty::Slice(Box::new(Ty::U8)),
             ExprKind::Ident(name) => locals
                 .get(name)
@@ -4943,7 +5003,11 @@ impl Checker {
                     self.collect_value_regions(&field.value, regions);
                 }
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::String(_) => {}
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Char(_)
+            | ExprKind::String(_) => {}
             ExprKind::SliceLiteral { elements, .. } => {
                 // A non-empty literal's backing array has automatic storage in
                 // the enclosing lexical block, so it must not escape. An empty
@@ -5090,6 +5154,7 @@ impl Checker {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::Char(_)
             | ExprKind::String(_)
             | ExprKind::Alloc { .. } => {}
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {}
@@ -5764,9 +5829,11 @@ fn scan_expr_effects(
     locals: &mut HashMap<String, Ty>,
 ) -> BTreeSet<ViewSource> {
     match &expr.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::String(_) => {
-            BTreeSet::new()
-        }
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::String(_) => BTreeSet::new(),
         ExprKind::Ident(name) => ctx.sources(name, &scan.views),
         ExprKind::SliceLiteral { elements, .. } => {
             let mut borrowed = BTreeSet::new();
@@ -6185,7 +6252,11 @@ fn collect_accesses(expr: &Expr, accesses: &mut Vec<(String, String)>) {
             }
         }
         ExprKind::Comptime(inner) => collect_accesses(inner, accesses),
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::String(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::String(_) => {}
         ExprKind::Quote(_) | ExprKind::Unquote(_) => {}
     }
 }
@@ -6258,7 +6329,11 @@ fn collect_direct_reads(
             }
         }
         ExprKind::Comptime(inner) => collect_direct_reads(inner, read_params, reads),
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::String(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::String(_) => {}
         ExprKind::Quote(_) | ExprKind::Unquote(_) => {}
     }
 }

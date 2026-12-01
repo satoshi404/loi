@@ -81,6 +81,8 @@ pub enum Direction {
 pub enum Type {
     Named(String, Span),
     Slice(Box<Type>, Span),
+    /// The never type `!`.
+    Never(Span),
     /// A generic instantiation such as `Vec<i32>`. It is resolved to a
     /// `Named` type by monomorphization before type checking.
     Generic(String, Vec<Type>, Span),
@@ -115,6 +117,7 @@ impl Type {
     pub fn span(&self) -> Span {
         match self {
             Self::Named(_, span) | Self::Slice(_, span) | Self::Generic(_, _, span) => *span,
+            Self::Never(span) => *span,
             Self::Callback { span, .. } => *span,
         }
     }
@@ -537,6 +540,8 @@ pub enum ExprKind {
     /// A string literal. The stored text is already unescaped; its runtime
     /// type is `[u8]` and its length is the number of UTF-8 bytes.
     String(String),
+    /// A character literal `'n'`. The stored value is the byte (a `u8`).
+    Char(u8),
     Ident(String),
     /// `[a, b, c]` (inferred), `[T: a, b, c]` (explicit) or `[T:]` (empty).
     SliceLiteral {

@@ -89,6 +89,7 @@ fn expr_contains_quote(expr: &Expr) -> bool {
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
+        | ExprKind::Char(_)
         | ExprKind::String(_)
         | ExprKind::Ident(_) => false,
     }
@@ -271,6 +272,7 @@ fn validate_expr(expr: &Expr, in_comptime: bool, in_quote: bool, errors: &mut Ve
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
+        | ExprKind::Char(_)
         | ExprKind::String(_)
         | ExprKind::Ident(_) => {}
     }
@@ -416,6 +418,7 @@ fn expand_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, errors: &mut
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
+        | ExprKind::Char(_)
         | ExprKind::String(_)
         | ExprKind::Ident(_) => {}
     }

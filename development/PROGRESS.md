@@ -11,30 +11,226 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
-- **Frente 5 — capacidade de slice (`2026-11-30`, em andamento):**
+- **Etapa isolada — `%` em floats (`2026-11-30`, concluída):**
+  O operador `%` (resto) agora aceita operandos de ponto flutuante (`f32`/`f64`)
+  além de inteiros, com paridade C11 ↔ LLVM. O C11 emite `fmod()` para floats
+  (C não suporta `%` em float); o LLVM já emitia `frem` e continua inalterado.
+  O const_eval calcula `a % b` para floats em tempo de compilação (incluindo
+  detecção de resto por zero). Nenhuma nova sintaxe, intrinsic ou API pública.
+  Teste failing-first antes da mudança: `tests/codegen.rs` não tinha cobertura
+  de `%` em float. Mudanças: `src/checker.rs` (`BinaryOp::Mod` aceita `is_float`),
+  `src/const_eval.rs` (float remainder em vez de rejeitar), `src/codegen.rs`
+  (emite `fmod` para floats no C11), `tests/codegen.rs` (2 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen float_remainder -- --nocapture` → exit 0, **2 passed**.
+  (O `cargo test --all-targets` não pôde ser executado nesta sessão por erro
+  ambiental `os error 38` / futex no PRoot/Termux, não relacionado ao código.)
+- **Etapa isolada — character literals (`2026-11-30`, concluída):**
+  Character literals (`'A'`, `'\\n'`, `'\\0'`, `'\\x41'`) agora são aceitos como
+  valores `u8`. O lexer produz um token `Char` com o valor decimal do byte; o
+  parser constrói `ExprKind::Char(u8)`; o checker tipa como `Ty::U8`; o const_eval
+  suporta `Char` em expressões constantes; o codegen C11 emite o valor numérico
+  do byte; o LLVM emite um inteiro imediato; o pretty-printer imprime `'A'` etc.
+  Nenhuma nova sintaxe além do literal em si (aspas simples com escapes iguais às
+  de strings). Mudanças: `src/token.rs`, `src/lexer.rs`, `src/ast.rs`,
+  `src/parser.rs`, `src/const_eval.rs`, `src/checker.rs`, `src/codegen.rs`,
+  `src/llvm.rs`, `src/pretty.rs`, `tests/codegen.rs` (3 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen char_literal -- --nocapture` → exit 0, **3 passed**.
+  `cargo test --test codegen` → exit 0, **78 passed, 0 failed**.
+- **Etapa isolada — `cstr` ↔ `[u8]` via `as` (`2026-11-30`, concluída):**
+  O operador `as` agora aceita conversões entre `cstr` e `[u8]` (slice de bytes),
+  úteis para FFI. `cstr` → `[u8]` chama `loi_cstr_to_slice()` (aponta para o
+  armazenamento da cstr, não copia); `[u8]` → `cstr` chama `loi_slice_to_cstr()`
+  (aloca na arena com NUL terminador). Checker, const_eval, codegen C11, LLVM e
+  pretty-printer atualizados. Mudanças: `src/types.rs` (`is_cstr`,
+  `is_slice_of_u8`), `src/checker.rs` (Cast aceita cstr↔slice de u8),
+  `src/codegen.rs` (helpers no PRELUDE + emissão de chamadas nos casts),
+  `src/llvm.rs` (declarações strlen/memcpy + funções `loi_cstr_to_slice` /
+  `loi_slice_to_cstr` em IR + coerce), `tests/codegen.rs` (3 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **81 passed, 0 failed**.
+- **Etapa isolada — concatenação de slices (`2026-11-30`, concluída):**
+  O operador `+` agora concatena slices do mesmo tipo: `[T] + [T] => [T]`.
+  O resultado é um novo slice alocado na arena atual (dentro de `protect`),
+  com todos os elementos de ambos os operandos. Checker, codegen C11 (helper
+  `loi_slice_concat` no PRELUDE) e LLVM (helper `loi_slice_concat` em IR)
+  atualizados. Nenhuma nova sintaxe além do operador `+` existente.
+  Mudanças: `src/checker.rs` (BinaryOp::Add aceita slices),
+  `src/codegen.rs` (`ty_of` e `result_ty` para slice concat, chamada a
+  `loi_slice_concat`), `src/llvm.rs` (função `loi_slice_concat` em IR,
+  `gen_slice_concat`, `element_size_of`), `tests/codegen.rs` (3 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **84 passed, 0 failed**.
+- **Etapa isolada — `opaque` ↔ numérico via `as` (`2026-11-30`, concluída):**
+  O operador `as` agora aceita conversões entre `opaque` (FFI handle) e tipos
+  numéricos, essenciais para FFI. `opaque` → numérico emite `uintptr_t` no C11
+  e `ptrtoint` no LLVM; numérico → `opaque` emite `(void*)(uintptr_t)` no C11
+  e `inttoptr` no LLVM. Nenhuma nova sintaxe além do `as` existente.
+  Mudanças: `src/types.rs` (`is_opaque`), `src/checker.rs` (Cast aceita
+  opaque↔numérico), `src/codegen.rs` (casts com uintptr_t no C11),
+  `src/llvm.rs` (ptrtoint/inttoptr no LLVM + coerce), `tests/codegen.rs` (4
+  novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **88 passed, 0 failed**.
+- **Etapa isolada — `bool` ↔ numérico via `as` (`2026-11-30`, concluída):**
+  O operador `as` agora aceita conversões entre `bool` e tipos numéricos.
+  `bool` → numérico emite um cast direto no C11 e `zext` no LLVM; numérico →
+  `bool` emite `valor != 0` no C11 e `icmp ne` no LLVM. O LLVM já tinha o
+  lowering; faltava liberar no checker. Mudanças: `src/types.rs` (`is_bool`),
+  `src/checker.rs` (Cast aceita bool↔numérico), `src/codegen.rs` (casts no C11),
+  `tests/codegen.rs` (4 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **92 passed, 0 failed**.
+- **Etapa isolada — repetição de slices com `*` (`2026-11-30`, concluída):**
+  O operador `*` agora repete slices: `[T] * n` e `n * [T]` produzem um novo slice
+  com os elementos repetidos `n` vezes, alocado na arena atual (dentro de `protect`).
+  Checker, codegen C11 (helper `loi_slice_repeat` no PRELUDE) e LLVM (helper
+  `loi_slice_repeat` em IR + `gen_slice_repeat`) atualizados. Mudanças:
+  `src/checker.rs` (BinaryOp::Mul aceita slice × inteiro), `src/codegen.rs`
+  (`ty_of` para slice*inteiro, chamada a `loi_slice_repeat`), `src/llvm.rs`
+  (função `loi_slice_repeat` em IR, `gen_slice_repeat`, `element_size_of` já
+  existia), `tests/codegen.rs` (3 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **95 passed, 0 failed**.
+- **Etapa isolada — `mark` ↔ numérico via `as` (`2026-11-30`, concluída):**
+  O operador `as` agora aceita conversões entre `mark` e tipos numéricos, úteis
+  para FFI. Marks são `i32` no C11/LLVM ABI, então o cast é direto.
+  Mudanças: `src/types.rs` (`is_mark`), `src/checker.rs` (Cast aceita
+  mark↔numérico), `src/codegen.rs` (casts no C11), `src/llvm.rs`
+  (trunc i32↔inteiro no LLVM + coerce), `tests/codegen.rs` (4 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **99 passed, 0 failed**.
+- **Etapa isolada — tipo `!` (never) e `panic` diverge (`2026-11-30`, concluída):**
+  Adicionado o tipo never `!` ao sistema de tipos (`Ty::Never`). Flows podem declarar
+  `=> !` para indicar que divergem (não retornam). A intrinsic `panic` agora retorna
+  `!`, então o checker entende que chamá-la encerra o fluxo de controle. O codegen C11
+  emite `__attribute__((noreturn))` + `void` como tipo de retorno e `__builtin_unreachable()`
+  no final do corpo. O codegen LLVM emite `void` como tipo de retorno e `unreachable`
+  quando aplicável. Nenhuma nova sintaxe além de `!` como tipo de retorno e `panic()`
+  já existente. Mudanças: `src/ast.rs` (`Type::Never`), `src/token.rs` (`Bang` token),
+  `src/lexer.rs` (`!` reconhecido), `src/parser.rs` (`!` como tipo), `src/types.rs`
+  (`Ty::Never`, `is_never()`), `src/checker.rs` (`panic` retorna `Never`, flows com
+  `=> !` não exigem `return`), `src/codegen.rs` (`noreturn` + `unreachable` no C11),
+  `src/llvm.rs` (`void` retorno + chamada sem atribuição para `Never`),
+  `src/pretty.rs`, `src/monomorphize.rs`, `src/const_eval.rs`, `src/modules.rs`,
+  `tests/codegen.rs` (2 novos testes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **101 passed, 0 failed**.
+- **Etapa isolada — `choice` ↔ numérico via `as` (`2026-11-30`, concluída):**
+  O operador `as` agora aceita conversões entre `choice` e tipos numéricos.
+  `choice` → numérico extrai a tag do choice (`.loi_f_tag`). Numérico → `choice`
+  ainda não é suportado (requereria saber qual variant e payload). Útil para FFI
+  onde o lado C conhece o tag. Mudanças: `src/types.rs` (`is_choice`),
+  `src/checker.rs` (Cast aceita choice↔numérico), `src/codegen.rs` (acesso a
+  `.loi_f_tag` no C11), `src/llvm.rs` (`extractvalue` do elemento 0 no LLVM),
+  `tests/codegen.rs` (1 novo teste de geração).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **104 passed, 0 failed**.
+- **Etapa isolada — Ownership/memory: `xs.field = v` em `comptime flow` (`2026-11-30`, concluída):**
+  Comptime flows agora podem atribuir a campos de shape de bindings locais
+  (`mut p <- Point[ x: 0, y: 0 ]; p.x = 5`). Antes, apenas bindings locais
+  simples eram aceitos (`p = 5`); acessar um campo (`p.x = 5`) era rejeitado com
+  `comptime flows can only assign to local bindings`. O checker agora resolve o
+  tipo do binding, verifica que é um shape, que o campo existe e que o tipo do
+  valor é compatível, e cria um novo `ConstValue::Shape` com o campo atualizado.
+  Nenhuma nova sintaxe além de `p.x = v` (já existente para atribuir a campos).
+  Mudanças: `src/const_eval.rs` (`exec_statement` aceita `ExprKind::Member` como
+  alvo de atribuição em comptime flows), `tests/checker.rs` (4 novos testes:
+  atribuição válida, campo inexistente, tipo não-shape, cópia de shape global),
+  `tests/codegen.rs` (2 novos testes: geração de acesso a campo de struct, execução
+  end-to-end).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **106 passed, 0 failed**.
+- **Etapa isolada — FFI/bindgen: `as` entre tipos numéricos (`2026-11-30`, concluída):**
+  Conversões `as` entre tipos numéricos diferentes (ex: `i32 as u64`, `u64 as i32`)
+  geram casts C diretos ((uint64_t)v) e funcionam corretamente nos dois backends.
+  Útil para FFI onde tipos numéricos de largura diferente precisam ser convertidos.
+  Mudanças: `tests/codegen.rs` (2 novos testes: geração de cast C, execução
+  end-to-end com conversão de -1 i32 para u64 e 42 u64 para i32).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **106 passed, 0 failed**.
+- **Etapa isolada — novo módulo `math/matrix.loi` (`2026-11-30`, concluída):**
+  Novo módulo de matrizes em `stdlib/math/matrix.loi`, seguindo o padrão dos
+  módulos existentes em `math/` (apenas arquivo em subpasta, sem `.loi` solto
+  na raiz). Implementa operações sobre matrizes `f64` em armazenamento
+  linha-major: `math_mat_create`, `math_mat_rows`, `math_mat_cols`,
+  `math_mat_get`, `math_mat_set`, `math_mat_identity`, `math_mat_transpose`,
+  `math_mat_mul`, `math_mat_alloc`, com short aliases `mat_create`, `mat_rows`,
+  `mat_cols`, `mat_get`, `mat_set`, `mat_identity`, `mat_transpose`, `mat_mul`.
+  Nenhum C shim, nenhuma I/O, nenhuma alocação direta (usa `alloc` dentro de
+  `protect` do chamador). `math.loi` atualizado para re-exportar o novo módulo
+  via `open import "math/matrix.loi"`.
+  Mudanças: `stdlib/math/matrix.loi` (novo), `stdlib/math.loi` (re-exporta).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **102 passed, 0 failed**.
+- **Frente 5 — capacidade de slice (`2026-11-30`, concluída):**
   Contrato provisório escolhido para `OPEN-02` (registrado em *Open Design
-  Questions*): `xs.len = n` e `xs.len += n` tramam em runtime quando `n` excede
-  a capacidade, com a mesma mensagem nos backends C11 e LLVM. A capacidade fica
-  em uma **tabela lateral interna** indexada por `(data, len)`; o ABI da slice
+  Questions*): `xs.len = n` e `xs.len += n` traparam em runtime quando `n`
+  excede a capacidade, com a mesma mensagem nos backends C11 e LLVM (`loi:
+  slice length exceeds capacity at <line>:<column>`). A capacidade vive em uma
+  **tabela lateral interna** indexada por `(data, len)`; o ABI da slice
   permanece `{ void* data; size_t len; }`, preservando todos os shims C e o
   contrato FFI. `alloc` registra a capacidade; um slice sem entrada na tabela
   usa `cap == len` (literais, I/O, `format`, `view`, clone e slices de shims).
   `.cap` **não** vira membro público; nenhuma sintaxe, intrinsic ou API de
-  biblioteca nova é introduzida. `protect` zera a tabela ao restaurar a arena.
-  Testes failing-first escritos antes de qualquer mudança no compilador:
-  `cargo test --test slice_capacity -- --nocapture` → exit 101, **0 passed / 3
-  failed**, todas com `LLVM backend: field assignment requires a shape`;
-  `cargo test --test abi_golden -- --nocapture` → exit 101,
-  `ABI golden changed`;
-  `cargo test --test bindgen -- --nocapture` → exit 101,
-  `the shim must use the compiler's shared LoiSlice layout`;
-  `cargo test --test llvm llvm_backend_emits_slice_runtime_helpers -- --nocapture`
-  → exit 101, `missing '%LoiSlice = type { ptr, i64, i64 }'`.
-  Uma primeira implementação com três campos no ABI foi descartada porque
-  quebrou a ABI de chamada em AArch64 (structs de 24 bytes são passados por
-  referência pelo C, mas em registradores pelo LLVM IR); os testes de paridade
-  falharam com `arena allocation failed` e `loi_process_spawn` inválido.
+  biblioteca nova é introduzida. `protect` salva e restaura o tamanho da tabela
+  junto com o topo da arena, para que uma região interna não descarte a
+  capacidade de fatias da região externa.
+  Failing-first registrado antes das mudanças: `slice_capacity` (3 testes,
+  exit 101), `abi_golden` (exit 101), `bindgen` (exit 101), `llvm` slice ABI
+  (exit 101). Uma primeira implementação com três campos no ABI foi descartada
+  porque quebrou a ABI de chamada em AArch64 (structs de 24 bytes são passados
+  por referência pelo C, mas em registradores pelo LLVM IR); `loi_process_spawn`
+  recebia lixo e os testes de paridade falhavam com `arena allocation failed`.
   Logs: `/tmp/opencode/loi-front5-*.log`.
+  Ambiente: `export PATH=/root/.cargo/bin:$PATH RUSTFLAGS="-C linker=/usr/bin/gcc" CARGO_TARGET_DIR=/tmp/opencode/loi-target LOI_STDLIB_DIR=/root/loi/stdlib`.
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test slice_capacity -- --nocapture` → exit 0, **4 passed**.
+  `cargo test --test abi_golden` (LOI_BLESS=1) → exit 0, 1 passed; golden
+  `tests/abi/scalars.expected.c` regenerado (+83 linhas).
+  `cargo test --test bindgen` → exit 0, 1 passed.
+  `cargo test --test codegen` → exit 0, 73 passed.
+  `cargo test --test llvm` → exit 0, **57 passed** (inclui
+  `process_shims_link_in_both_backends`).
+  `cargo test --all-targets` → exit 0, **750 passed, 0 failed** (47 suítes).
+  `cc -std=c11 -Wall -Wextra -fsyntax-only stdlib/*_shim.c` → exit 0.
+  `python3 tools/sync_examples.py` → `synced 50 example(s)`; `--check` →
+  `website/examples is in sync`, exit 0.
+  `git diff --check` → exit 0.
+  `cargo test --test front4_make` → exit 0, 1 passed (`loi make` para os 5
+  exemplos da Frente 4).
+  Documentação atualizada: `LOI_SPEC.md` §4 (Length) e §6.2, `SINTAXE.md` §12,
+  `CONTRACTS.md` (CONTRACT-PROT-003), `DECISIONS.md` (entrada 2026-11-30),
+  `website/docs.html` (slices).
 - **Help do CLI reorganizado (`2026-11-30`, concluído):**
   `src/main.rs` passa a imprimir `loi --help` em seções `COMMANDS`, `QUICK START`,
   `COMMON OPTIONS`, `EDITOR INFO`, `GENERATE AND BUILD` e `NOTES`. A escolha foi

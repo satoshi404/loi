@@ -51,6 +51,9 @@ pub enum Ty {
     Code,
     /// The result type of a function with no `-> T`.
     Void,
+    /// The never type `!`: a flow that diverges (panics, loops forever) and
+    /// never returns to its caller. Written `!` in surface syntax.
+    Never,
     /// Placeholder used after a diagnostic to avoid cascading errors.
     Error,
 }
@@ -205,6 +208,35 @@ impl Ty {
         matches!(self, Ty::F32 | Ty::F64 | Ty::FloatLiteral)
     }
 
+    pub fn is_cstr(&self) -> bool {
+        matches!(self, Ty::CStr)
+    }
+
+    /// A byte slice `[u8]`, which is the natural buffer type for FFI data.
+    pub fn is_slice_of_u8(&self) -> bool {
+        matches!(self, Ty::Slice(element) if **element == Ty::U8)
+    }
+
+    pub fn is_opaque(&self) -> bool {
+        matches!(self, Ty::Opaque(_))
+    }
+
+    pub fn is_bool(&self) -> bool {
+        matches!(self, Ty::Bool)
+    }
+
+    pub fn is_mark(&self) -> bool {
+        matches!(self, Ty::Mark(_))
+    }
+
+    pub fn is_choice(&self) -> bool {
+        matches!(self, Ty::Choice(_))
+    }
+
+    pub fn is_never(&self) -> bool {
+        matches!(self, Ty::Never)
+    }
+
     /// Give a literal its default type.
     pub fn concretize(&self) -> Ty {
         match self {
@@ -244,6 +276,7 @@ impl fmt::Display for Ty {
             Ty::IntLiteral => write!(f, "integer literal"),
             Ty::FloatLiteral => write!(f, "float literal"),
             Ty::Void => write!(f, "void"),
+            Ty::Never => write!(f, "!"),
             Ty::Error => write!(f, "<error>"),
         }
     }
@@ -323,7 +356,7 @@ fn comparison_caps_inner(
         | Ty::IntLiteral
         | Ty::FloatLiteral => ComparisonCaps::BOTH,
         Ty::Opaque(_) => ComparisonCaps::IDENTITY,
-        Ty::Callback(_) | Ty::Void | Ty::Error | Ty::Code => ComparisonCaps::NONE,
+        Ty::Callback(_) | Ty::Void | Ty::Never | Ty::Error | Ty::Code => ComparisonCaps::NONE,
         Ty::Slice(element) => comparison_caps_inner(element, env, visited),
         Ty::Named(name) => {
             let key = format!("shape:{name}");

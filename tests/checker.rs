@@ -2538,3 +2538,39 @@ fn extern_read_argument_rejects_a_partially_moved_composite() {
         "use of moved value",
     );
 }
+
+// Comptime flows may assign to fields of a local shape binding (resolves the
+// friction recorded in FRICTION.md Phase 3: "Comptime flows cannot assign to
+// shape fields").
+#[test]
+fn comptime_flow_can_assign_to_shape_fields() {
+    assert_clean(
+        "shape Point [ x: i32, y: i32 ]\ncomptime flow make_point\n    <- x: i32\n    <- y: i32\n    => Point\n{\n    mut p <- Point[ x: 0, y: 0 ]\n    p.x = x\n    p.y = y\n    => p\n}\n\nflow main\n    => i32\n{\n    p <- make_point(3, 4)\n    print_int(p.x)\n    print_int(p.y)\n    => 0\n}\n",
+    );
+}
+
+#[test]
+fn comptime_flow_rejects_assignment_to_nonexistent_field() {
+    assert_message(
+        "shape Point [ x: i32, y: i32 ]\ncomptime flow bad\n    => Point\n{\n    mut p <- Point[ x: 0, y: 0 ]\n    p.z = 5\n    => p\n}\n",
+        "shape 'Point' has no field 'z'",
+    );
+}
+
+#[test]
+fn comptime_flow_rejects_assignment_to_non_shape() {
+    assert_message(
+        "comptime flow bad\n    => i32\n{\n    mut n <- 42\n    n.x = 5\n    => n\n}\n",
+        "cannot access field 'x' on type i32",
+    );
+}
+
+// A global shape binding cannot be copied into a local, so this is rejected
+// earlier — before field assignment — by the copy rule.
+#[test]
+fn comptime_flow_rejects_assignment_to_global_shape_copy() {
+    assert_message(
+        "shape Point [ x: i32, y: i32 ]\nG: Point <- Point[ x: 1, y: 2 ]\ncomptime flow bad\n    => Point\n{\n    mut p <- G\n    p.x = 5\n    => p\n}\n",
+        "cannot copy Point implicitly; use give(...) or clone(...)",
+    );
+}

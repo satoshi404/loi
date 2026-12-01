@@ -22,6 +22,7 @@ pub enum ConstValue {
     UInt(u128),
     Float(f64),
     Bool(bool),
+    Char(u8),
     String(String),
     CStr(String),
     Slice {
@@ -59,6 +60,7 @@ impl ConstValue {
         match self {
             ConstValue::Int(value) => Some(*value),
             ConstValue::UInt(value) => i128::try_from(*value).ok(),
+            ConstValue::Char(value) => Some(*value as i128),
             _ => None,
         }
     }
@@ -67,6 +69,7 @@ impl ConstValue {
         match self {
             ConstValue::UInt(value) => Some(*value),
             ConstValue::Int(value) => u128::try_from(*value).ok(),
+            ConstValue::Char(value) => Some(*value as u128),
             _ => None,
         }
     }
@@ -76,6 +79,7 @@ impl ConstValue {
             ConstValue::Float(value) => Some(*value),
             ConstValue::Int(value) => Some(*value as f64),
             ConstValue::UInt(value) => Some(*value as f64),
+            ConstValue::Char(value) => Some(*value as f64),
             _ => None,
         }
     }
@@ -87,6 +91,7 @@ impl ConstValue {
             ConstValue::UInt(_) => Ty::U32,
             ConstValue::Float(_) => Ty::F64,
             ConstValue::Bool(_) => Ty::Bool,
+            ConstValue::Char(_) => Ty::U8,
             ConstValue::String(_) => Ty::Slice(Box::new(Ty::U8)),
             ConstValue::CStr(_) => Ty::CStr,
             ConstValue::Slice { element, .. } => Ty::Slice(Box::new(element.clone())),
@@ -106,6 +111,7 @@ fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> 
         ConstValue::UInt(value) => ExprKind::Int(value.to_string()),
         ConstValue::Float(value) => ExprKind::Float(value.to_string()),
         ConstValue::Bool(value) => ExprKind::Bool(value),
+        ConstValue::Char(value) => ExprKind::Char(value),
         ConstValue::String(value) | ConstValue::CStr(value) => ExprKind::String(value),
         ConstValue::Code(_) => {
             return Err(ConstError::new(
@@ -423,6 +429,7 @@ impl<'a> ConstEvaluator<'a> {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::Char(_)
             | ExprKind::String(_)
             | ExprKind::Ident(_) => {}
         }
@@ -458,6 +465,7 @@ impl<'a> ConstEvaluator<'a> {
                 }
             }
             Type::Slice(element, _) => Some(Ty::Slice(Box::new(self.resolve_type(element)?))),
+            Type::Never(_) => Some(Ty::Never),
             Type::Generic(_, _, _) | Type::Callback { .. } => None,
         }
     }
@@ -483,6 +491,7 @@ impl<'a> ConstEvaluator<'a> {
                 Ok(ConstValue::Float(value))
             }
             ExprKind::Bool(value) => Ok(ConstValue::Bool(*value)),
+            ExprKind::Char(value) => Ok(ConstValue::Char(*value)),
             ExprKind::String(text) => {
                 if matches!(expected, Some(Ty::CStr)) {
                     Ok(ConstValue::CStr(text.clone()))
@@ -1027,46 +1036,138 @@ impl<'a> ConstEvaluator<'a> {
                 Ok(Flow::Normal)
             }
             StmtKind::Assign { target, op, value } => {
-                let ExprKind::Ident(name) = &target.kind else {
-                    return Err(ConstError::new(
+                match &target.kind {
+                    ExprKind::Ident(name) => {
+                        if !env.contains_key(name) {
+                            return Err(ConstError::new(
+                                target.span,
+                                format!(
+                                    "cannot mutate '{name}' at compile time; only local bindings are allowed"
+                                ),
+                            ));
+                        }
+                        let existing = env.get(name).cloned().expect("local binding");
+                        let right = self.eval_expr_env(value, existing.ty.as_ref(), env)?;
+                        let result = if *op == AssignOp::Assign {
+                            right
+                        } else {
+                            apply_assign(
+                                *op,
+                                existing.value.clone(),
+                                right,
+                                statement.span,
+                                existing.ty.as_ref(),
+                            )?
+                        };
+                        let result = if let Some(expected) = &existing.ty {
+                            coerce_to(result, expected, statement.span)?
+                        } else {
+                            result
+                        };
+                        env.insert(
+                            name.clone(),
+                            Binding {
+                                value: result,
+                                ty: existing.ty,
+                            },
+                        );
+                        Ok(Flow::Normal)
+                    }
+                    ExprKind::Member { base, field } => {
+                        // Comptime flows may assign to fields of a local shape binding.
+                        let ExprKind::Ident(base_name) = &base.kind else {
+                            return Err(ConstError::new(
+                                base.span,
+                                "comptime flows can only assign to fields of local bindings",
+                            ));
+                        };
+                        if !env.contains_key(base_name) {
+                            return Err(ConstError::new(
+                                base.span,
+                                format!(
+                                    "cannot mutate field '{field}' of '{base_name}' at compile time; only local bindings are allowed"
+                                ),
+                            ));
+                        }
+                        let existing = env.get(base_name).cloned().expect("local binding");
+                        let existing_ty = existing.ty.as_ref().cloned().ok_or_else(|| {
+                            ConstError::new(base.span, format!("binding '{base_name}' has no type"))
+                        })?;
+                        let Ty::Named(shape_name) = &existing_ty else {
+                            return Err(ConstError::new(
+                                base.span,
+                                format!(
+                                    "cannot mutate field '{field}' of '{base_name}': not a shape"
+                                ),
+                            ));
+                        };
+                        let Some(iface) = self.interfaces.get(shape_name.as_str()) else {
+                            return Err(ConstError::new(
+                                base.span,
+                                format!("unknown shape '{shape_name}'"),
+                            ));
+                        };
+                        let field_decl = iface
+                            .fields
+                            .iter()
+                            .find(|f| f.name == *field)
+                            .ok_or_else(|| {
+                                ConstError::new(
+                                    target.span,
+                                    format!("shape '{shape_name}' has no field '{field}'"),
+                                )
+                            })?;
+                        let field_ty = self.resolve_type(&field_decl.ty).ok_or_else(|| {
+                            ConstError::new(
+                                target.span,
+                                format!("unknown field type for '{field}' in shape '{shape_name}'"),
+                            )
+                        })?;
+                        let right = self.eval_expr_env(value, Some(&field_ty), env)?;
+                        let ConstValue::Shape {
+                            name: shape_value_name,
+                            mut fields,
+                        } = existing.value
+                        else {
+                            return Err(ConstError::new(
+                                base.span,
+                                format!(
+                                    "cannot mutate field '{field}' of '{base_name}': not a shape value"
+                                ),
+                            ));
+                        };
+                        let mut found = false;
+                        for (f_name, f_value) in &mut fields {
+                            if *f_name == *field {
+                                *f_value = right;
+                                found = true;
+                                break;
+                            }
+                        }
+                        if !found {
+                            return Err(ConstError::new(
+                                target.span,
+                                format!("shape '{shape_name}' has no field '{field}'"),
+                            ));
+                        }
+                        let result = ConstValue::Shape {
+                            name: shape_value_name,
+                            fields,
+                        };
+                        env.insert(
+                            base_name.clone(),
+                            Binding {
+                                value: result,
+                                ty: existing.ty,
+                            },
+                        );
+                        Ok(Flow::Normal)
+                    }
+                    _ => Err(ConstError::new(
                         target.span,
                         "comptime flows can only assign to local bindings",
-                    ));
-                };
-                if !env.contains_key(name) {
-                    return Err(ConstError::new(
-                        target.span,
-                        format!(
-                            "cannot mutate '{name}' at compile time; only local bindings are allowed"
-                        ),
-                    ));
+                    )),
                 }
-                let existing = env.get(name).cloned().expect("local binding");
-                let right = self.eval_expr_env(value, existing.ty.as_ref(), env)?;
-                let result = if *op == AssignOp::Assign {
-                    right
-                } else {
-                    apply_assign(
-                        *op,
-                        existing.value.clone(),
-                        right,
-                        statement.span,
-                        existing.ty.as_ref(),
-                    )?
-                };
-                let result = if let Some(expected) = &existing.ty {
-                    coerce_to(result, expected, statement.span)?
-                } else {
-                    result
-                };
-                env.insert(
-                    name.clone(),
-                    Binding {
-                        value: result,
-                        ty: existing.ty,
-                    },
-                );
-                Ok(Flow::Normal)
             }
             StmtKind::Expr(expr) => {
                 self.eval_expr_env(expr, None, env)?;
@@ -1314,10 +1415,10 @@ fn numeric_binary(
                 a / b
             }
             BinaryOp::Mod => {
-                return Err(ConstError::new(
-                    span,
-                    "'%' requires integer operands at compile time",
-                ));
+                if b == 0.0 {
+                    return Err(ConstError::new(span, "remainder by zero"));
+                }
+                a % b
             }
             _ => {
                 return Err(ConstError::new(
@@ -2260,6 +2361,7 @@ fn validate_expr(
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
+        | ExprKind::Char(_)
         | ExprKind::String(_)
         | ExprKind::Ident(_) => {}
     }
@@ -2394,6 +2496,7 @@ fn check_expr_comptime(
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
+        | ExprKind::Char(_)
         | ExprKind::String(_)
         | ExprKind::Ident(_) => {}
     }

@@ -639,6 +639,73 @@ static inline bool loi_slice_eq(LoiSlice left, LoiSlice right) {
         && (left.len == 0 || memcmp(left.data, right.data, left.len) == 0);
 }
 
+/* Converte uma cstr (const char*) num slice de bytes [u8]. O slice aponta
+ * diretamente para o armazenamento da cstr; não é dono da memória. */
+static inline LoiSlice loi_cstr_to_slice(const char* cstr) {
+    LoiSlice s;
+    s.data = (void*)cstr;
+    s.len = cstr ? strlen(cstr) : 0;
+    return s;
+}
+
+/* Converte um slice de bytes [u8] numa cstr (const char* NUL-terminada).
+ * O resultado é alocado na arena atual e deve ser usado dentro de um protect. */
+static inline const char* loi_slice_to_cstr(LoiSlice slice, size_t line, size_t column) {
+    char* buf = (char*)loi_alloc(slice.len + 1, line, column);
+    if (slice.len > 0) {
+        memcpy(buf, slice.data, slice.len);
+    }
+    buf[slice.len] = '\0';
+    return buf;
+}
+
+/* Concatena dois slices do mesmo tipo de elemento num novo slice alocado
+ * na arena atual. O resultado é dono do armazenamento e deve ser usado
+ * dentro de um protect. */
+static inline LoiSlice loi_slice_concat(LoiSlice a, LoiSlice b, size_t element_size, size_t line, size_t column) {
+    size_t total = a.len + b.len;
+    if (element_size != 0 && total > SIZE_MAX / element_size) {
+        loi_runtime_fail("slice concatenation overflow", line, column);
+    }
+    size_t bytes = total * element_size;
+    void* data = loi_alloc(bytes, line, column);
+    if (a.len > 0) {
+        memcpy(data, a.data, a.len * element_size);
+    }
+    if (b.len > 0) {
+        memcpy((char*)data + a.len * element_size, b.data, b.len * element_size);
+    }
+    LoiSlice result;
+    result.data = data;
+    result.len = total;
+    loi_cap_set(data, total, total);
+    return result;
+}
+
+/* Repete um slice n vezes num novo slice alocado na arena atual. O resultado
+ * é dono do armazenamento e deve ser usado dentro de um protect. */
+static inline LoiSlice loi_slice_repeat(LoiSlice slice, size_t count, size_t element_size, size_t line, size_t column) {
+    if (element_size != 0 && count > SIZE_MAX / element_size) {
+        loi_runtime_fail("slice repetition overflow", line, column);
+    }
+    size_t total = slice.len * count;
+    if (element_size != 0 && total > SIZE_MAX / element_size) {
+        loi_runtime_fail("slice repetition overflow", line, column);
+    }
+    size_t bytes = total * element_size;
+    void* data = loi_alloc(bytes, line, column);
+    if (slice.len > 0 && count > 0) {
+        for (size_t i = 0; i < count; ++i) {
+            memcpy((char*)data + i * slice.len * element_size, slice.data, slice.len * element_size);
+        }
+    }
+    LoiSlice result;
+    result.data = data;
+    result.len = total;
+    loi_cap_set(data, total, total);
+    return result;
+}
+
 /* File, standard-input and numeric-printing helpers. Paths are byte slices,
  * not C strings, so they are copied into a temporary NUL-terminated buffer.
  * Returned file/stdin data lives in the current arena and must be used inside
@@ -1313,6 +1380,7 @@ impl<'a> Generator<'a> {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::Char(_)
             | ExprKind::String(_)
             | ExprKind::Comptime(_) => true,
             ExprKind::Member { base, .. } => {
@@ -1373,6 +1441,7 @@ impl<'a> Generator<'a> {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::Char(_)
             | ExprKind::String(_)
             | ExprKind::Ident(_)
             | ExprKind::Comptime(_) => false,
@@ -1727,6 +1796,7 @@ impl<'a> Generator<'a> {
                         .unwrap_or(Ty::Void),
                 ),
             }),
+            Type::Never(_) => Ty::Never,
             Type::Generic(name, _, _) => Ty::Named(name.clone()),
         }
     }
@@ -1752,6 +1822,7 @@ impl<'a> Generator<'a> {
             Ty::IntLiteral => "int32_t".to_string(),
             Ty::FloatLiteral => "double".to_string(),
             Ty::Void => "void".to_string(),
+            Ty::Never => unreachable!("Never has no C representation"),
             Ty::Error => "void".to_string(),
             Ty::Code => unreachable!("Code has no C representation"),
         }
@@ -2504,6 +2575,7 @@ impl<'a> Generator<'a> {
             ConstValue::UInt(value) => c_unsigned_literal(*value),
             ConstValue::Float(value) => c_float_value(*value),
             ConstValue::Bool(value) => value.to_string(),
+            ConstValue::Char(value) => c_unsigned_literal(*value as u128),
             ConstValue::String(text) => {
                 let index = self.string_index(text);
                 format!("{{ (void*)loi_str_{index}, {} }}", text.len())
@@ -2570,6 +2642,7 @@ impl<'a> Generator<'a> {
             ConstValue::UInt(value) => c_unsigned_literal(*value),
             ConstValue::Float(value) => c_float_value(*value),
             ConstValue::Bool(value) => value.to_string(),
+            ConstValue::Char(value) => c_unsigned_literal(*value as u128),
             ConstValue::String(text) => {
                 let index = self.string_index(text);
                 format!("(LoiSlice){{ (void*)loi_str_{index}, {} }}", text.len())
@@ -2709,18 +2782,40 @@ impl<'a> Generator<'a> {
             if name == "main" {
                 self.emit_with_span("int main(void);", decl.span, "function");
             } else if decl.external || subset || decl.visibility == Visibility::Visible {
-                let ret = self.c_type(&self.function_return_ty(name));
+                let return_ty = self.function_return_ty(name);
+                let is_never = return_ty.is_never();
+                let ret = if is_never {
+                    "void".to_string()
+                } else {
+                    self.c_type(&return_ty)
+                };
+                let noreturn = if is_never {
+                    "__attribute__((noreturn)) "
+                } else {
+                    ""
+                };
                 let params = self.param_list(&decl.params);
                 self.emit_with_span(
-                    format!("{ret} {}({params});", self.c_func(name)),
+                    format!("{noreturn}{ret} {}({params});", self.c_func(name)),
                     decl.span,
                     "function",
                 );
             } else {
-                let ret = self.c_type(&self.function_return_ty(name));
+                let return_ty = self.function_return_ty(name);
+                let is_never = return_ty.is_never();
+                let ret = if is_never {
+                    "void".to_string()
+                } else {
+                    self.c_type(&return_ty)
+                };
+                let noreturn = if is_never {
+                    "__attribute__((noreturn)) "
+                } else {
+                    ""
+                };
                 let params = self.param_list(&decl.params);
                 self.emit(format!(
-                    "static inline {ret} {}({params});",
+                    "static inline {noreturn}{ret} {}({params});",
                     self.c_func(name)
                 ));
             }
@@ -2743,10 +2838,21 @@ impl<'a> Generator<'a> {
             if decl.external || decl.visibility != Visibility::Visible {
                 continue;
             }
-            let ret = self.c_type(&self.function_return_ty(name));
+            let return_ty = self.function_return_ty(name);
+            let is_never = return_ty.is_never();
+            let ret = if is_never {
+                "void".to_string()
+            } else {
+                self.c_type(&return_ty)
+            };
+            let noreturn = if is_never {
+                "__attribute__((noreturn)) "
+            } else {
+                ""
+            };
             let params = self.param_list(&decl.params);
             self.emit_with_span(
-                format!("{ret} {}({params});", self.c_func(name)),
+                format!("{noreturn}{ret} {}({params});", self.c_func(name)),
                 decl.span,
                 "function",
             );
@@ -2791,15 +2897,24 @@ impl<'a> Generator<'a> {
             self.declare_var(&param.name, ty, repr);
         }
 
+        let return_ty = self.function_return_ty(name);
+        let is_never = return_ty.is_never();
+        let c_ret = if is_never {
+            "void".to_string()
+        } else {
+            self.c_type(&return_ty)
+        };
+        let noreturn = if is_never {
+            "__attribute__((noreturn)) "
+        } else {
+            ""
+        };
         let (ret, prefix) = if name == "main" {
             ("int".to_string(), "")
         } else if decl.visibility == Visibility::Visible || self.defined.is_some() {
-            (self.c_type(&self.function_return_ty(name)), "")
+            (format!("{noreturn}{c_ret}"), "")
         } else {
-            (
-                self.c_type(&self.function_return_ty(name)),
-                "static inline ",
-            )
+            (format!("{noreturn}static inline {c_ret}"), "")
         };
         let params = self.param_list(&decl.params);
         self.emit_with_span(
@@ -2819,7 +2934,13 @@ impl<'a> Generator<'a> {
         self.emit_out_defaults(decl);
         self.gen_block(&decl.body);
         if name == "main" {
-            self.emit("return 0;");
+            if is_never {
+                self.emit("__builtin_unreachable();");
+            } else {
+                self.emit("return 0;");
+            }
+        } else if is_never {
+            self.emit("__builtin_unreachable();");
         }
         self.emit_close();
         self.emit("");
@@ -3373,6 +3494,7 @@ impl<'a> Generator<'a> {
             ExprKind::Int(_) => Ty::IntLiteral,
             ExprKind::Float(_) => Ty::FloatLiteral,
             ExprKind::Bool(_) => Ty::Bool,
+            ExprKind::Char(_) => Ty::U8,
             ExprKind::String(_) => Ty::Slice(Box::new(Ty::U8)),
             ExprKind::SliceLiteral {
                 element_type,
@@ -3417,7 +3539,28 @@ impl<'a> Generator<'a> {
                 | BinaryOp::Lte
                 | BinaryOp::Gt
                 | BinaryOp::Gte => Ty::Bool,
-                BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod => {
+                BinaryOp::Add => {
+                    if let (Ty::Slice(a_elem), Ty::Slice(b_elem)) =
+                        (&self.ty_of(left), &self.ty_of(right))
+                        && **a_elem == **b_elem
+                    {
+                        return self.ty_of(left);
+                    }
+                    types::common_numeric(&self.ty_of(left), &self.ty_of(right))
+                        .unwrap_or(Ty::Error)
+                }
+                BinaryOp::Mul => {
+                    // Repetição de slices: [T] * n => [T] e n * [T] => [T].
+                    if let (Ty::Slice(_), _) = (&self.ty_of(left), &self.ty_of(right)) {
+                        return self.ty_of(left);
+                    }
+                    if let (_, Ty::Slice(_)) = (&self.ty_of(left), &self.ty_of(right)) {
+                        return self.ty_of(right);
+                    }
+                    types::common_numeric(&self.ty_of(left), &self.ty_of(right))
+                        .unwrap_or(Ty::Error)
+                }
+                BinaryOp::Sub | BinaryOp::Div | BinaryOp::Mod => {
                     types::common_numeric(&self.ty_of(left), &self.ty_of(right))
                         .unwrap_or(Ty::Error)
                 }
@@ -3504,6 +3647,7 @@ impl<'a> Generator<'a> {
             ExprKind::Int(value) => c_int_literal(value),
             ExprKind::Float(value) => c_float_literal(value),
             ExprKind::Bool(value) => value.to_string(),
+            ExprKind::Char(value) => value.to_string(),
             ExprKind::String(text) => {
                 let index = self.string_index(text);
                 format!("(LoiSlice){{ (void*)loi_str_{index}, {} }}", text.len())
@@ -3594,6 +3738,26 @@ impl<'a> Generator<'a> {
                 );
                 let byte_slice_eq =
                     is_eq && matches!(&left_ty, Ty::Slice(element) if **element == Ty::U8);
+                let concat_code = if *op == BinaryOp::Add
+                    && matches!(&left_ty, Ty::Slice(_))
+                    && matches!(&right_ty, Ty::Slice(_))
+                {
+                    if let (Ty::Slice(a_elem), Ty::Slice(b_elem)) = (&left_ty, &right_ty) {
+                        if **a_elem == **b_elem {
+                            let element_c = self.c_type(a_elem);
+                            Some(format!(
+                                "loi_slice_concat({left}, {right}, sizeof({element_c}), {}, {})",
+                                expr.span.line, expr.span.column
+                            ))
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let helper = if is_eq && !byte_slice_eq && !self.native_eq(&left_ty) {
                     Some((false, left_ty.clone()))
                 } else if is_ord && !self.native_ord(&left_ty) {
@@ -3601,7 +3765,9 @@ impl<'a> Generator<'a> {
                 } else {
                     None
                 };
-                let code = if let Some((ord, ty)) = helper {
+                let code = if let Some(code) = concat_code {
+                    code
+                } else if let Some((ord, ty)) = helper {
                     let call = self.cmp_expr(&ty, ord, left, right);
                     if is_eq && *op == BinaryOp::Neq {
                         format!("(!{call})")
@@ -3625,72 +3791,111 @@ impl<'a> Generator<'a> {
                         format!("(!{call})")
                     }
                 } else {
-                    let operator = match op {
-                        BinaryOp::Is => "==",
-                        BinaryOp::Eq => "==",
-                        BinaryOp::Neq => "!=",
-                        BinaryOp::Lt => "<",
-                        BinaryOp::Lte => "<=",
-                        BinaryOp::Gt => ">",
-                        BinaryOp::Gte => ">=",
-                        BinaryOp::Add => "+",
-                        BinaryOp::Sub => "-",
-                        BinaryOp::Mul => "*",
-                        BinaryOp::Div => "/",
-                        BinaryOp::Mod => "%",
-                        BinaryOp::BitOr => "|",
-                        BinaryOp::BitXor => "^",
-                        BinaryOp::BitAnd => "&",
-                        BinaryOp::Shl => "<<",
-                        BinaryOp::Shr => ">>",
-                        BinaryOp::And | BinaryOp::Or => unreachable!(),
-                    };
-                    let result_ty = if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
-                        left_ty.concretize()
-                    } else {
-                        types::common_numeric(&left_ty, &right_ty)
-                            .unwrap_or(Ty::Error)
-                            .concretize()
-                    };
-                    if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
-                        && let Some(suffix) = integer_suffix(&result_ty)
+                    // C's `%` is integer-only; float remainder uses `fmod`.
+                    if *op == BinaryOp::Mod
+                        && (matches!(left_ty, Ty::F32 | Ty::F64)
+                            || matches!(right_ty, Ty::F32 | Ty::F64))
                     {
-                        let helper = if *op == BinaryOp::Shl { "shl" } else { "shr" };
-                        format!(
-                            "loi_{helper}_{suffix}({left}, {right}, {}, {})",
-                            expr.span.line, expr.span.column
-                        )
+                        let result_ty = types::common_numeric(&left_ty, &right_ty)
+                            .unwrap_or(Ty::Error)
+                            .concretize();
+                        let c_type = self.c_type(&result_ty);
+                        format!("(({c_type})fmod({left}, {right}))")
                     } else {
-                        let helper = match op {
-                            BinaryOp::Add => Some("add"),
-                            BinaryOp::Sub => Some("sub"),
-                            BinaryOp::Mul => Some("mul"),
-                            BinaryOp::Div => Some("div"),
-                            BinaryOp::Mod => Some("rem"),
-                            _ => None,
+                        let operator = match op {
+                            BinaryOp::Is => "==",
+                            BinaryOp::Eq => "==",
+                            BinaryOp::Neq => "!=",
+                            BinaryOp::Lt => "<",
+                            BinaryOp::Lte => "<=",
+                            BinaryOp::Gt => ">",
+                            BinaryOp::Gte => ">=",
+                            BinaryOp::Add => "+",
+                            BinaryOp::Sub => "-",
+                            BinaryOp::Mul => "*",
+                            BinaryOp::Div => "/",
+                            BinaryOp::Mod => "%",
+                            BinaryOp::BitOr => "|",
+                            BinaryOp::BitXor => "^",
+                            BinaryOp::BitAnd => "&",
+                            BinaryOp::Shl => "<<",
+                            BinaryOp::Shr => ">>",
+                            BinaryOp::And | BinaryOp::Or => unreachable!(),
                         };
-                        if let Some(helper) = helper
+                        let result_ty = if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
+                            || (*op == BinaryOp::Add
+                                && matches!(&left_ty, Ty::Slice(_))
+                                && matches!(&right_ty, Ty::Slice(_)))
+                        {
+                            left_ty.concretize()
+                        } else {
+                            types::common_numeric(&left_ty, &right_ty)
+                                .unwrap_or(Ty::Error)
+                                .concretize()
+                        };
+                        if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
                             && let Some(suffix) = integer_suffix(&result_ty)
                         {
-                            let checked = matches!(op, BinaryOp::Div | BinaryOp::Mod)
-                                || is_signed_integer(&result_ty);
-                            if checked {
-                                format!(
-                                    "loi_{helper}_{suffix}({left}, {right}, {}, {})",
+                            let helper = if *op == BinaryOp::Shl { "shl" } else { "shr" };
+                            format!(
+                                "loi_{helper}_{suffix}({left}, {right}, {}, {})",
+                                expr.span.line, expr.span.column
+                            )
+                        } else {
+                            let helper = match op {
+                                BinaryOp::Add => Some("add"),
+                                BinaryOp::Sub => Some("sub"),
+                                BinaryOp::Mul => Some("mul"),
+                                BinaryOp::Div => Some("div"),
+                                BinaryOp::Mod => Some("rem"),
+                                _ => None,
+                            };
+                            if let Some(helper) = helper
+                                && let Some(suffix) = integer_suffix(&result_ty)
+                            {
+                                let checked = matches!(op, BinaryOp::Div | BinaryOp::Mod)
+                                    || is_signed_integer(&result_ty);
+                                if checked {
+                                    format!(
+                                        "loi_{helper}_{suffix}({left}, {right}, {}, {})",
+                                        expr.span.line, expr.span.column
+                                    )
+                                } else {
+                                    let c_type = self.c_type(&result_ty);
+                                    format!("(({c_type})(({left}) {operator} ({right})))")
+                                }
+                            } else if *op == BinaryOp::Mul
+                                && (matches!(&left_ty, Ty::Slice(_))
+                                    || matches!(&right_ty, Ty::Slice(_)))
+                            {
+                                // Repetição de slices: [T] * n => [T] ou n * [T] => [T].
+                                let (slice_val, count_val, elem_ty) =
+                                    if let Ty::Slice(elem) = &left_ty {
+                                        (&values[0], &values[1], elem.clone())
+                                    } else {
+                                        (&values[1], &values[0], {
+                                            if let Ty::Slice(elem) = &right_ty {
+                                                elem.clone()
+                                            } else {
+                                                unreachable!()
+                                            }
+                                        })
+                                    };
+                                let element_c = self.c_type(&elem_ty);
+                                let code = format!(
+                                    "loi_slice_repeat({slice_val}, {count_val}, sizeof({element_c}), {}, {})",
                                     expr.span.line, expr.span.column
-                                )
-                            } else {
+                                );
+                                Self::with_order(steps.clone(), code)
+                            } else if matches!(
+                                op,
+                                BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::BitAnd
+                            ) {
                                 let c_type = self.c_type(&result_ty);
                                 format!("(({c_type})(({left}) {operator} ({right})))")
+                            } else {
+                                format!("({left} {operator} {right})")
                             }
-                        } else if matches!(
-                            op,
-                            BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::BitAnd
-                        ) {
-                            let c_type = self.c_type(&result_ty);
-                            format!("(({c_type})(({left}) {operator} ({right})))")
-                        } else {
-                            format!("({left} {operator} {right})")
                         }
                     }
                 };
@@ -3698,8 +3903,58 @@ impl<'a> Generator<'a> {
             }
             ExprKind::Cast { expr: inner, ty } => {
                 let (steps, values) = self.order_values(vec![(inner, None)]);
-                let ty = self.c_type(&self.resolve_type(ty));
-                let code = format!("(({ty}){})", values[0]);
+                let source_ty = self.ty_of(inner).concretize();
+                let target_ty = self.resolve_type(ty).concretize();
+                // cstr <-> [u8] conversions need runtime helpers; plain numeric
+                // casts use a C cast.
+                if source_ty.is_cstr() && target_ty.is_slice_of_u8() {
+                    let code = format!("loi_cstr_to_slice({})", values[0]);
+                    return Self::with_order(steps, code);
+                }
+                if source_ty.is_slice_of_u8() && target_ty.is_cstr() {
+                    let code = format!(
+                        "loi_slice_to_cstr({}, {}, {})",
+                        values[0], expr.span.line, expr.span.column
+                    );
+                    return Self::with_order(steps, code);
+                }
+                // opaque <-> numeric casts need uintptr_t to avoid C warnings
+                // on pointer-integer conversions.
+                if source_ty.is_opaque() && target_ty.is_numeric() {
+                    let code = format!("((uintptr_t){})", values[0]);
+                    return Self::with_order(steps, code);
+                }
+                if source_ty.is_numeric() && target_ty.is_opaque() {
+                    let code = format!("((void*)(uintptr_t){})", values[0]);
+                    return Self::with_order(steps, code);
+                }
+                // bool <-> numeric: C converts _Bool to/from integer directly,
+                // but numeric->bool needs an explicit != 0 comparison.
+                if source_ty.is_bool() && target_ty.is_numeric() {
+                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
+                    return Self::with_order(steps, code);
+                }
+                if source_ty.is_numeric() && target_ty.is_bool() {
+                    let code = format!("(({}) != 0)", values[0]);
+                    return Self::with_order(steps, code);
+                }
+                // mark <-> numeric: marks are i32 in the C ABI, so a direct cast
+                // suffices.
+                if source_ty.is_mark() && target_ty.is_numeric() {
+                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
+                    return Self::with_order(steps, code);
+                }
+                if source_ty.is_numeric() && target_ty.is_mark() {
+                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
+                    return Self::with_order(steps, code);
+                }
+                // choice -> numeric: extract the tag field.
+                if source_ty.is_choice() && target_ty.is_numeric() {
+                    let code = format!("(({})({}).loi_f_tag)", self.c_type(&target_ty), values[0]);
+                    return Self::with_order(steps, code);
+                }
+                let c_type = self.c_type(&target_ty);
+                let code = format!("(({c_type}){})", values[0]);
                 Self::with_order(steps, code)
             }
             ExprKind::Call { callee, args, .. } => self.gen_call(callee, args),
@@ -4262,7 +4517,7 @@ fn collect_callback_type<'a>(ty: &'a Type, types: &mut Vec<&'a Type>) {
                 collect_callback_type(arg, types);
             }
         }
-        Type::Named(_, _) | Type::Callback { .. } => {}
+        Type::Named(_, _) | Type::Callback { .. } | Type::Never(_) => {}
     }
 }
 
@@ -4342,7 +4597,11 @@ fn collect_callback_stmt<'a>(
 
 fn collect_callback_expr<'a>(expr: &'a Expr, types: &mut Vec<&'a Type>, flows: &mut Vec<&'a str>) {
     match &expr.kind {
-        ExprKind::String(_) | ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) => {}
+        ExprKind::String(_)
+        | ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_) => {}
         ExprKind::Ident(_) => {}
         ExprKind::SliceLiteral {
             element_type,
@@ -4555,7 +4814,11 @@ fn collect_expr_strings(
             collect_expr_strings(index, indices, order);
         }
         ExprKind::Comptime(inner) => collect_expr_strings(inner, indices, order),
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Ident(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::Ident(_) => {}
         ExprKind::Quote(_) => {}
         ExprKind::Unquote(inner) => collect_expr_strings(inner, indices, order),
     }
@@ -4740,6 +5003,7 @@ fn resolve_ir_type(ty: &Type) -> Result<IrType, CodegenError> {
             let elem_ty = resolve_ir_type(element)?;
             Ok(IrType::Slice(Box::new(elem_ty)))
         }
+        Type::Never(_) => Ok(IrType::Void),
         Type::Generic(name, _, _) => Ok(IrType::Named(name.clone())),
         Type::Callback { .. } => Ok(IrType::Ptr(Box::new(IrType::Void))),
     }
@@ -4951,6 +5215,11 @@ fn gen_expr(builder: &mut IrBuilder, expr: &Expr) -> Result<Reg, CodegenError> {
         ExprKind::Bool(value) => {
             let reg = builder.fresh_reg();
             builder.emit_inst(IrInst::Imm(reg, IrType::Bool, if *value { 1 } else { 0 }));
+            Ok(reg)
+        }
+        ExprKind::Char(value) => {
+            let reg = builder.fresh_reg();
+            builder.emit_inst(IrInst::Imm(reg, IrType::Int(32), *value as i128));
             Ok(reg)
         }
         ExprKind::String(_) | ExprKind::SliceLiteral { .. } => Err(CodegenError::new(

@@ -1,10 +1,13 @@
-//! Pure math package: constants, generic helpers, float and integer utilities.
+//! Pure math package: constants, generic helpers, float, integer and matrix
+//! utilities.
 //!
 //! ```loi
 //! import "stdlib/math.loi"           // broad package import
 //! import "stdlib/math/float.loi"     // fine-grained import
+//! import "stdlib/math/matrix.loi"    // matrix helpers
 //!
 //! half <- math::math_lerp(0.0, 1.0, 0.5)
+//! m <- math::math_mat_identity(3)
 //! ```
 //!
 //! No I/O, no allocation and no C shim live in `math`.
@@ -13,3 +16,4 @@ open import "math/const.loi"
 open import "math/generic.loi"
 open import "math/float.loi"
 open import "math/integer.loi"
+open import "math/matrix.loi"

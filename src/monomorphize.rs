@@ -338,6 +338,7 @@ impl<'a> Monomorphizer<'a> {
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
+            | ExprKind::Char(_)
             | ExprKind::String(_)
             | ExprKind::Ident(_) => {}
             ExprKind::SliceLiteral {
@@ -471,6 +472,7 @@ impl<'a> Monomorphizer<'a> {
             Type::Slice(element, _) => {
                 Type::Slice(Box::new(self.rewrite_type(element, mapping)), span)
             }
+            Type::Never(span) => Type::Never(*span),
             Type::Generic(name, args, _) => {
                 let args = args
                     .iter()
@@ -697,6 +699,7 @@ impl<'a> Monomorphizer<'a> {
                 .get(name)
                 .cloned()
                 .unwrap_or_else(|| name.clone()),
+            Type::Never(_) => "!".to_string(),
             Type::Slice(element, _) => format!("[{}]", self.type_display_source(element)),
             Type::Generic(name, args, _) => {
                 let base = self
@@ -807,6 +810,7 @@ impl<'a> Monomorphizer<'a> {
                     }
                 }
             }
+            Type::Never(_) => Ty::Never,
             Type::Slice(element, _) => Ty::Slice(Box::new(self.mono_ty(element))),
             Type::Callback { params, result, .. } => Ty::Callback(CallbackSig {
                 params: params.iter().map(|param| self.mono_ty(param)).collect(),
@@ -838,6 +842,7 @@ impl<'a> Monomorphizer<'a> {
                     || name == "cstr"
                     || name == "callback"
             }
+            Type::Never(_) => false,
             Type::Callback { .. } => true,
             Type::Slice(_, _) | Type::Generic(..) => false,
         }
@@ -864,6 +869,7 @@ pub fn instantiation_name(base: &str, args: &[Type]) -> String {
 fn type_mangle(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
+        Type::Never(_) => "never".to_string(),
         Type::Slice(element, _) => format!("slice_{}", type_mangle(element)),
         Type::Generic(name, args, _) => instantiation_name(name, args),
         Type::Callback { params, result, .. } => {
@@ -898,6 +904,7 @@ fn instantiation_display(base: &str, args: &[Type]) -> String {
 fn type_display(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
+        Type::Never(_) => "!".to_string(),
         Type::Slice(element, _) => format!("[{}]", type_display(element)),
         Type::Generic(name, args, _) => instantiation_display(name, args),
         Type::Callback { params, result, .. } => {

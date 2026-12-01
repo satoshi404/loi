@@ -202,7 +202,11 @@ fn collect_statement_uses(statement: &Stmt, out: &mut HashSet<String>) {
 /// type name are declarations, not variable reads, so they are skipped.
 fn collect_expr_uses(expr: &Expr, out: &mut HashSet<String>) {
     match &expr.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::String(_) => {}
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::String(_) => {}
         ExprKind::Ident(name) => {
             out.insert(name.clone());
         }

@@ -728,6 +728,8 @@ impl Parser {
             let element = self.parse_type()?;
             self.expect(TokenKind::RBracket, "']'")?;
             Ok(Type::Slice(Box::new(element), self.through_last(start)))
+        } else if self.matches(TokenKind::Bang) {
+            Ok(Type::Never(self.through_last(start)))
         } else {
             let token = self.expect(TokenKind::Identifier, "type name")?;
             if token.lexeme == "callback" && self.at(TokenKind::LParen) {
@@ -1501,6 +1503,14 @@ impl Parser {
             TokenKind::String => {
                 self.advance();
                 Ok(Expr::new(ExprKind::String(token.lexeme), span))
+            }
+            TokenKind::Char => {
+                self.advance();
+                let value: u8 = token
+                    .lexeme
+                    .parse()
+                    .expect("char lexeme is a decimal byte value");
+                Ok(Expr::new(ExprKind::Char(value), span))
             }
             TokenKind::True => {
                 self.advance();

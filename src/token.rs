@@ -43,6 +43,9 @@ pub enum TokenKind {
     Integer,
     Float,
     String,
+    Char,
+    /// The `!` never-type token.
+    Bang,
 
     // Delimiters
     LBrace,
@@ -178,6 +181,8 @@ impl TokenKind {
             Self::Integer => "integer",
             Self::Float => "float",
             Self::String => "string",
+            Self::Char => "char",
+            Self::Bang => "!",
             Self::LBrace => "{",
             Self::RBrace => "}",
             Self::LParen => "(",
