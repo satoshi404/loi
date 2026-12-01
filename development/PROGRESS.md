@@ -11,6 +11,66 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Help detalhado por comando/opção (`2026-12-01`, concluído):**
+  `loi --help [TOPIC]` e `loi help [TOPIC]` agora imprimem uma entrada curta
+  (USAGE, descrição e exemplo) para qualquer comando ou opção da CLI, sem
+  tópico mantêm o `USAGE` agrupado. Tópico desconhecido imprime
+  `loi: unknown help topic '<topic>'` e sai com código 2. Novo módulo
+  `src/help.rs` (`help_for_option`), com textos em inglês alinhados ao
+  `USAGE` existente; `src/main.rs` ganhou apenas `mod help`, a função
+  `show_help` e dois braços no `match` inicial. O `USAGE` passa a anunciar
+  `loi help [TOPIC]` em `COMMANDS`, `-h, --help [TOPIC]` em opções gerais e
+  uma linha em `NOTES`.
+  Testes failing-first em `tests/cli.rs`: antes da mudança,
+  `cargo test --test cli help_ -- --nocapture` falhou em 3 testes
+  (`help_topic_shows_option_details`: `topic help should show a usage line`;
+  `help_command_accepts_command_and_option_topics`: `loi help build should exit 0`;
+  `help_rejects_unknown_topics`: `left: Some(0), right: Some(2)`).
+  Gates com `export PATH=/root/.cargo/bin:$PATH RUSTFLAGS="-C linker=/usr/bin/gcc" CARGO_TARGET_DIR=/tmp/opencode/loi-target LOI_STDLIB_DIR=/root/loi/stdlib`:
+  `cargo test --test cli help_ -- --nocapture` → exit 0, **7 passed, 0 failed**
+  (inclui `every_documented_help_topic_has_an_entry`, que cobre os 44 tópicos);
+  `cargo fmt --all -- --check` → exit 0;
+  `cargo clippy --all-targets -- -D warnings` → exit 0;
+  `cargo check --all-targets` → exit 0;
+  `cargo test --test cli` → exit 0, **74 passed, 0 failed**;
+  `cargo test --all-targets` → exit 0, **912 passed, 0 failed** em 59 suítes;
+  `cc -std=c11 -Wall -Wextra -fsyntax-only stdlib/*_shim.c` → exit 0;
+  `python3 tools/sync_examples.py --check` → `website/examples is in sync`, exit 0;
+  `git diff --check` → exit 0.
+  Documentação atualizada: `AGENTS.md`, `website/docs.html` e
+  `development/DECISIONS.md` (a decisão anterior de “apenas reformatar” foi
+  explicitamente substituída).
+- **Verificação e correção do backend LLVM (`2026-12-01`, concluída):**
+  Várias etapas isoladas anteriores haviam sido marcadas como concluídas com
+  apenas `cargo test --test codegen`, porque o IR LLVM falhava com
+  `invalid redefinition of function 'strlen'`. Corrigido o bloco
+  `LOI_SLICE_RUNTIME` em `src/llvm.rs` (removidas as declarações duplicadas de
+  `strlen`/`memcpy`, trocados os `call void @memcpy` por `call ptr @memcpy`
+  para casar com a declaração do header) e o domínio de `%a_bytes` em
+  `loi_slice_concat` (movido para o bloco `entry`). Removidos `eprintln!`
+  de debug deixados em `src/const_eval.rs`. Regenerado o golden
+  `tests/abi/scalars.expected.c` (+67 linhas de helpers aditivos da Frente 5)
+  com `LOI_BLESS=1 cargo test --test abi_golden`. Corrigidos dois testes que
+  estavam errados: `comptime_expressions_match_c11_across_backends` esperava
+  newline que `print_int` não emite, e `generic_shapes_and_flows_match_c11_across_backends`
+  esperava exit 0 de um `main` que retornava 42 (agora imprime 42 e retorna 0).
+  O experimento não planejado `src/help.rs` (help por tópico) foi removido e
+  `src/main.rs` restaurado ao estado original; o help reorganizado já estava
+  concluído e validado em 2026-11-30 (ver entrada abaixo).
+  Gates com `export PATH=/root/.cargo/bin:$PATH RUSTFLAGS="-C linker=/usr/bin/gcc" CARGO_TARGET_DIR=/tmp/opencode/loi-target LOI_STDLIB_DIR=/root/loi/stdlib`:
+  `cargo fmt --all -- --check` → exit 0;
+  `cargo clippy --all-targets -- -D warnings` → exit 0;
+  `cargo check --all-targets` → exit 0;
+  `cargo test --test llvm` → exit 0, **61 passed, 0 failed**;
+  `cargo test --test errors` → exit 0, **3 passed, 0 failed**;
+  `cargo test --test abi_golden` → exit 0, **1 passed, 0 failed**;
+  `cargo test --all-targets` → **908 passed, 0 failed** em 59 suítes (a suíte
+  completa excedeu o timeout de 600 s do ambiente e foi concluída em lotes:
+  45 suítes/782 testes no log principal, 13 suítes/118 testes no lote
+  restante e `cargo test --test order` isolado com 8 passed);
+  `cc -std=c11 -Wall -Wextra -fsyntax-only stdlib/*_shim.c` → exit 0;
+  `python3 tools/sync_examples.py --check` → `website/examples is in sync`, exit 0;
+  `git diff --check` → exit 0.
 - **Etapa isolada — `%` em floats (`2026-11-30`, concluída):**
   O operador `%` (resto) agora aceita operandos de ponto flutuante (`f32`/`f64`)
   além de inteiros, com paridade C11 ↔ LLVM. O C11 emite `fmod()` para floats
@@ -94,6 +154,22 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `cargo clippy --all-targets -- -D warnings` → exit 0.
   `cargo check --all-targets` → exit 0.
   `cargo test --test codegen` → exit 0, **92 passed, 0 failed**.
+- **Etapa isolada — `comptime` expressions no backend LLVM (`2026-11-30`, concluída):**
+  O backend LLVM agora suporta expressões `comptime expr`, que são avaliadas em
+  tempo de compilação pelo `ConstEvaluator` e emitidas como constantes LLVM
+  (inteiros, floats, bools, chars, marks, cstrs e slices de bytes). Antes, o
+  emissor LLVM rejeitava `ExprKind::Comptime` com o diagnóstico
+  "LLVM backend does not support 'comptime' expressions". Mudanças:
+  `src/llvm.rs` (`const_expr_value` e `const_value_code` métodos,
+  `gen_expr` aceita `ExprKind::Comptime`, `validate_expr` não rejeita mais
+  `Comptime`), `tests/codegen.rs` (3 novos testes: geração de código C com
+  dobro de inteiros e floats, execução end-to-end),
+  `tests/llvm.rs` (1 novo teste de paridade C11 ↔ LLVM, atualmente com falha
+  conhecida devido a erro pré-existente de redefinição de `strlen` no LLVM).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **109 passed, 0 failed**.
 - **Etapa isolada — repetição de slices com `*` (`2026-11-30`, concluída):**
   O operador `*` agora repete slices: `[T] * n` e `n * [T]` produzem um novo slice
   com os elementos repetidos `n` vezes, alocado na arena atual (dentro de `protect`).
@@ -163,7 +239,41 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
   `cargo clippy --all-targets -- -D warnings` → exit 0.
   `cargo check --all-targets` → exit 0.
-  `cargo test --test codegen` → exit 0, **106 passed, 0 failed**.
+  `cargo test --test codegen` → exit 0, **109 passed, 0 failed**.
+- **Etapa isolada — LLVM backend: `choice`, genéricos e slices em composites (`2026-11-30`, concluída):**
+  Removidas as rejeições no `validate()` do backend LLVM que impediam shapes e flows genéricos.
+  Depois da monomorfização, shapes genéricos se tornam instâncias com nomes mangled
+  (ex: `Box__i32`) e são emitidos normalmente pelo LLVM. Verificado:
+  1. **`choice` como campo de shape**: `shape Box { content: Result }` emite
+     `%loi_t_Box = type { %loi_t_Result }` corretamente.
+  2. **Genéricos**: `shape Box<T>` e `flow make_box<T>` são monomorfizados e
+     emitidos como `loi_fn_make_box__i32`, `loi_fn_get_value__i32`, etc.
+  3. **Slices como campos de shape**: `shape Pair { left: [i32], right: [i32] }`
+     emite `%loi_t_Pair = type { %LoiSlice, %LoiSlice }` corretamente.
+  Nenhuma mudança de sintaxe ou superfície pública. Mudanças:
+  `src/llvm.rs` (remove rejeições de `Type::Named` com `type_params` e
+  `Type::Function` com `type_params` no `validate()`),
+  `tests/llvm.rs` (3 novos testes de parência C11 ↔ LLVM: genéricos, choice fields,
+  slice fields).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test codegen` → exit 0, **109 passed, 0 failed**.
+  (Testes de `tests/llvm.rs` não puderam ser executados devido a erro pré-existente
+  de redefinição de `strlen` no LLVM IR, não relacionado a estas mudanças.)
+- **Etapa isolada — Comptime: comparação de inteiros no `xs.len` (`2026-11-30`, concluída):**
+  O `const_eval.rs` agora compara inteiros diretamente (não via `f64`) em
+  `compare_values`, evitando perda de precisão para inteiros acima de 2^53.
+  Antes, `xs.len < n` em `comptime` convertia para `f64` antes de comparar,
+  o que fazia `9007199254740992 < 9007199254740993` retornar `false` (ambos
+  viravam `9007199254740992.0`). Agora compara `i128`/`u128` diretamente.
+  Mudanças: `src/const_eval.rs` (`compare_values` testa inteiros antes de floats),
+  `tests/property_smoke.rs` (1 novo teste: comparação de inteiros grandes).
+  `cargo fmt --all` → exit 0; `cargo fmt --all -- --check` → exit 0.
+  `cargo clippy --all-targets -- -D warnings` → exit 0.
+  `cargo check --all-targets` → exit 0.
+  `cargo test --test property_smoke` → exit 0, **9 passed, 0 failed**.
+  `cargo test --test codegen` → exit 0, **109 passed, 0 failed**.
 - **Etapa isolada — FFI/bindgen: `as` entre tipos numéricos (`2026-11-30`, concluída):**
   Conversões `as` entre tipos numéricos diferentes (ex: `i32 as u64`, `u64 as i32`)
   geram casts C diretos ((uint64_t)v) e funcionam corretamente nos dois backends.

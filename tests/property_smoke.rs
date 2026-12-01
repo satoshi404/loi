@@ -201,6 +201,89 @@ fn constant_evaluation_matches_runtime_for_supported_arithmetic() {
 }
 
 #[test]
+fn comptime_comparison_supports_integers_not_only_floats() {
+    let span = loi::ast::Span {
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    // Minimal program: just a flow that returns 0, no comptime needed in source
+    let source = "open flow main\n    => i32\n{\n    => 0\n}\n";
+    let tokens = tokenize(source, "<property>").expect("fixture should lex");
+    let program = parse(tokens).expect("fixture should parse");
+    let diagnostics = check(&program);
+    assert!(
+        diagnostics.is_empty(),
+        "checker should accept minimal program: {diagnostics:?}"
+    );
+    // Build a Comptime expression manually: (3 < 5)
+    let expr = loi::ast::Expr {
+        kind: loi::ast::ExprKind::Comptime(Box::new(loi::ast::Expr {
+            kind: loi::ast::ExprKind::Binary {
+                op: loi::ast::BinaryOp::Lt,
+                left: Box::new(loi::ast::Expr {
+                    kind: loi::ast::ExprKind::Int("3".to_string()),
+                    span,
+                }),
+                right: Box::new(loi::ast::Expr {
+                    kind: loi::ast::ExprKind::Int("5".to_string()),
+                    span,
+                }),
+            },
+            span,
+        })),
+        span,
+    };
+    let result = const_eval::ConstEvaluator::new(&program)
+        .eval_expr(&expr, None)
+        .expect("comptime integer comparison should evaluate");
+    assert_eq!(result.as_bool(), Some(true));
+}
+
+#[test]
+fn comptime_comparison_supports_large_integers() {
+    // 9007199254740992 < 9007199254740993 deve ser true, mas via f64 ambos
+    // viram 9007199254740992.0, resultando em false incorretamente.
+    let span = loi::ast::Span {
+        line: 1,
+        column: 1,
+        end_line: None,
+        end_column: None,
+    };
+    let source = "open flow main\n    => i32\n{\n    => 0\n}\n";
+    let tokens = tokenize(source, "<property>").expect("fixture should lex");
+    let program = parse(tokens).expect("fixture should parse");
+    let diagnostics = check(&program);
+    assert!(
+        diagnostics.is_empty(),
+        "checker should accept minimal program: {diagnostics:?}"
+    );
+    // 9007199254740992 < 9007199254740993 => true
+    let expr = loi::ast::Expr {
+        kind: loi::ast::ExprKind::Comptime(Box::new(loi::ast::Expr {
+            kind: loi::ast::ExprKind::Binary {
+                op: loi::ast::BinaryOp::Lt,
+                left: Box::new(loi::ast::Expr {
+                    kind: loi::ast::ExprKind::Int("9007199254740992".to_string()),
+                    span,
+                }),
+                right: Box::new(loi::ast::Expr {
+                    kind: loi::ast::ExprKind::Int("9007199254740993".to_string()),
+                    span,
+                }),
+            },
+            span,
+        })),
+        span,
+    };
+    let result = const_eval::ConstEvaluator::new(&program)
+        .eval_expr(&expr, None)
+        .expect("comptime large integer comparison should evaluate");
+    assert_eq!(result.as_bool(), Some(true));
+}
+
+#[test]
 fn paths_with_spaces_and_unicode_are_supported() {
     let root = std::env::temp_dir().join(format!(
         "loi property spaces ünicode {}",

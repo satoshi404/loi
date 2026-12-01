@@ -10,6 +10,10 @@ use std::collections::{HashMap, HashSet};
 use loi::modules::{ModuleExport, ModuleView, ResolutionContext};
 use loi::{ColorChoice, ErrorFormat};
 
+mod help;
+
+use help::help_for_option;
+
 const USAGE: &str = r#"loi — compiler for the Loi language
 
 usage:
@@ -36,6 +40,9 @@ COMMANDS
     loi init NAME                         create src/, build.loi and output/
     loi make                              compile and run build.loi from the cwd
 
+  Help
+    loi help [TOPIC]                      detailed help for a command or option
+
 QUICK START
   loi check main.loi
   loi build main.loi -o main
@@ -43,7 +50,7 @@ QUICK START
   loi init demo && cd demo && loi make
 
 COMMON OPTIONS
-  -h, --help                              show this help
+  -h, --help [TOPIC]                      show this help, or details for TOPIC
   -V, --version                           show the compiler version
       --stdlib-dir DIR                    add a logical-import root; repeatable
                                           (legacy alias: --lib-dir)
@@ -92,7 +99,24 @@ NOTES
   The LLVM backend supports single-file executables only: explicit --c-source
   is accepted, but the other C-only build options are rejected with exit 2.
   'init' creates a project; 'make' takes no file and uses the local build.loi.
+  Run 'loi help <command|option>' (or 'loi --help <topic>') for details.
 "#;
+
+fn show_help(topic: Option<&str>) -> ! {
+    let Some(topic) = topic else {
+        println!("{USAGE}");
+        process::exit(0);
+    };
+    match help_for_option(topic) {
+        Some(text) => println!("{text}"),
+        None => {
+            eprintln!("loi: unknown help topic '{topic}'");
+            eprintln!("Run 'loi --help' to list available topics.");
+            process::exit(2);
+        }
+    }
+    process::exit(0);
+}
 
 fn main() {
     let options = Options::parse();
@@ -394,10 +418,8 @@ impl Options {
         let args = env::args().skip(1).collect::<Vec<_>>();
 
         match args.first().map(String::as_str) {
-            Some("-h" | "--help") => {
-                println!("{USAGE}");
-                process::exit(0);
-            }
+            Some("-h" | "--help") => show_help(args.get(1).map(String::as_str)),
+            Some("help") => show_help(args.get(1).map(String::as_str)),
             Some("-V" | "--version") => {
                 println!("loi {}", env!("CARGO_PKG_VERSION"));
                 process::exit(0);

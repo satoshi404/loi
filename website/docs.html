@@ -2003,8 +2003,15 @@ python3 -m http.server -d web 8000   # abra http://localhost:8000</code></pre>
               <tr><td><code>loi init NAME</code></td><td>Creates <code>src/</code>, <code>build.loi</code>, <code>.gitignore</code> and <code>output/</code> for a new project; refuses an existing destination.</td></tr>
               <tr><td><code>loi make</code></td><td>Compiles and runs <code>build.loi</code> in the current project; builds into <code>output/</code> and takes no file argument.</td></tr>
               <tr><td><code>loi clean FILE [-o out]</code></td><td>Removes the output and its incremental stamp; does not read the source.</td></tr>
+              <tr><td><code>loi help [TOPIC]</code></td><td>Prints the grouped general help, or a short entry for one command or option (for example <code>loi help --backend</code>). <code>loi --help TOPIC</code> is equivalent; an unknown topic exits with code 2.</td></tr>
             </tbody>
           </table>
+
+          <p>
+            Run <code>loi --help</code> for the grouped surface and
+            <code>loi help &lt;command|option&gt;</code> for a concise explanation of a single
+            entry, including its usage, constraints and an example.
+          </p>
 
           <h3>Build options</h3>
           <table class="doc-table">

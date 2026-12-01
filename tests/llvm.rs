@@ -2296,6 +2296,190 @@ fn llvm_backend_emits_slice_runtime_helpers() {
     let _ = fs::remove_dir_all(&dir);
 }
 
+// Front-end features: generic declarations, choice fields, slice fields in composites.
+
+#[test]
+fn generic_shapes_and_flows_match_c11_across_backends() {
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping generic_shapes_and_flows_match_c11_across_backends");
+        return;
+    }
+    let dir = test_dir("generics");
+    let input = write_program(
+        &dir,
+        r#"shape Box<T> {
+    value: T
+}
+
+flow make_box<T>
+    <- v: T
+    => Box<T>
+{
+    => Box<i32>[ value: v ]
+}
+
+flow get_value<T>
+    <- b: Box<T>
+    => T
+{
+    => b.value
+}
+
+open flow main
+    => i32
+{
+    b <- make_box<i32>(42)
+    print_int(get_value<i32>(b))
+    => 0
+}
+"#,
+    );
+    let c_exe = dir.join("generics_c");
+    let llvm_exe = dir.join("generics_llvm");
+
+    for (backend, exe) in [("c", &c_exe), ("llvm", &llvm_exe)] {
+        let mut command = Command::new(loi());
+        command.arg("build").arg(&input);
+        if backend == "llvm" {
+            command.arg("--backend").arg("llvm");
+        }
+        let build = command.arg("-o").arg(exe).output().expect("loi should run");
+        assert!(
+            build.status.success(),
+            "{backend} build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
+
+    let c_run = Command::new(&c_exe)
+        .output()
+        .expect("C11 binary should run");
+    let llvm_run = Command::new(&llvm_exe)
+        .output()
+        .expect("LLVM binary should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(c_run.stdout, b"42");
+    assert_eq!(llvm_run.stdout, c_run.stdout);
+}
+
+#[test]
+fn choice_shape_fields_match_c11_across_backends() {
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping choice_shape_fields_match_c11_across_backends");
+        return;
+    }
+    let dir = test_dir("choice-fields");
+    let input = write_program(
+        &dir,
+        r#"choice Result {
+    Ok: i32,
+    Err: i64,
+}
+
+shape Box {
+    content: Result,
+}
+
+open flow main
+    => i32
+{
+    b <- Box[ content: Result.Ok(7) ]
+    if b.content is Result.Ok {
+        print_int(b.content.Ok)
+    }
+    => 0
+}
+"#,
+    );
+    let c_exe = dir.join("choice-fields_c");
+    let llvm_exe = dir.join("choice-fields_llvm");
+
+    for (backend, exe) in [("c", &c_exe), ("llvm", &llvm_exe)] {
+        let mut command = Command::new(loi());
+        command.arg("build").arg(&input);
+        if backend == "llvm" {
+            command.arg("--backend").arg("llvm");
+        }
+        let build = command.arg("-o").arg(exe).output().expect("loi should run");
+        assert!(
+            build.status.success(),
+            "{backend} build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
+
+    let c_run = Command::new(&c_exe)
+        .output()
+        .expect("C11 binary should run");
+    let llvm_run = Command::new(&llvm_exe)
+        .output()
+        .expect("LLVM binary should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(c_run.stdout, b"7");
+    assert_eq!(llvm_run.stdout, c_run.stdout);
+}
+
+#[test]
+fn slice_field_shapes_match_c11_across_backends() {
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping slice_field_shapes_match_c11_across_backends");
+        return;
+    }
+    let dir = test_dir("slice-fields");
+    let input = write_program(
+        &dir,
+        r#"shape Pair {
+    left: [i32],
+    right: [i32],
+}
+
+open flow main
+    => i32
+{
+    p <- Pair[ left: [i32: 1, 2], right: [i32: 3, 4] ]
+    print_int(p.left[0])
+    print_int(p.right[1])
+    => 0
+}
+"#,
+    );
+    let c_exe = dir.join("slice-fields_c");
+    let llvm_exe = dir.join("slice-fields_llvm");
+
+    for (backend, exe) in [("c", &c_exe), ("llvm", &llvm_exe)] {
+        let mut command = Command::new(loi());
+        command.arg("build").arg(&input);
+        if backend == "llvm" {
+            command.arg("--backend").arg("llvm");
+        }
+        let build = command.arg("-o").arg(exe).output().expect("loi should run");
+        assert!(
+            build.status.success(),
+            "{backend} build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
+
+    let c_run = Command::new(&c_exe)
+        .output()
+        .expect("C11 binary should run");
+    let llvm_run = Command::new(&llvm_exe)
+        .output()
+        .expect("LLVM binary should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(c_run.stdout, b"14");
+    assert_eq!(llvm_run.stdout, c_run.stdout);
+}
+
 #[test]
 fn llvm_backend_matches_c11_for_slices_protect_and_alloc() {
     if !has_tool("cc") || !has_tool("clang") {
@@ -2708,6 +2892,47 @@ fn llvm_matches_c11_for_large_negative_i64_literal() {
         String::from_utf8_lossy(&llvm_run.stdout),
         "-9223372036854775808"
     );
+}
+
+// Comptime expressions are evaluated at compile time and should produce
+// identical results in both backends.
+#[test]
+fn comptime_expressions_match_c11_across_backends() {
+    let source = "comptime flow double\n    <- x: i32\n    => i32\n{\n    => x * 2\n}\n\ncomptime flow triple\n    <- x: f64\n    => f64\n{\n    => x * 3.0\n}\n\nopen flow main\n    => i32\n{\n    print_int(double(21))\n    print_int(triple(7.0) as i32)\n    print_int(double(0))\n    => 0\n}\n";
+    let dir = test_dir("comptime-expressions");
+    let input = write_program(&dir, source);
+    let c_exe = dir.join("c_program");
+    let llvm_exe = dir.join("llvm_program");
+
+    for (backend, exe) in [("c", &c_exe), ("llvm", &llvm_exe)] {
+        let mut command = Command::new(loi());
+        command.arg("build").arg(&input);
+        if backend == "llvm" {
+            command.arg("--backend").arg("llvm");
+        }
+        let build = command.arg("-o").arg(exe).output().expect("loi should run");
+        assert!(
+            build.status.success(),
+            "{backend} build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
+
+    let c_run = Command::new(&c_exe)
+        .output()
+        .expect("C11 binary should run");
+    let llvm_run = Command::new(&llvm_exe)
+        .output()
+        .expect("LLVM binary should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(
+        String::from_utf8_lossy(&llvm_run.stdout),
+        String::from_utf8_lossy(&c_run.stdout)
+    );
+    assert_eq!(String::from_utf8_lossy(&c_run.stdout), "42210");
 }
 
 const CALLBACK_SOURCE: &str = r#"open extern flow apply_one as loi_apply_one

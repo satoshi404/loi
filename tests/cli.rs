@@ -214,6 +214,138 @@ fn help_is_grouped_into_sections() {
 }
 
 #[test]
+fn help_topic_shows_option_details() {
+    let help = Command::new(loi())
+        .args(["--help", "--backend"])
+        .output()
+        .expect("loi should run");
+    assert!(help.status.success(), "loi --help --backend should exit 0");
+    let text = String::from_utf8(help.stdout).expect("help should be UTF-8");
+    assert!(
+        text.contains("--backend"),
+        "topic help should name the option"
+    );
+    assert!(
+        text.contains("USO:") || text.contains("USAGE:"),
+        "topic help should show a usage line"
+    );
+    assert!(
+        !text.contains("QUICK START"),
+        "topic help should not print the general help"
+    );
+}
+
+#[test]
+fn help_command_accepts_command_and_option_topics() {
+    for topic in ["build", "--color"] {
+        let help = Command::new(loi())
+            .args(["help", topic])
+            .output()
+            .expect("loi should run");
+        assert!(help.status.success(), "loi help {topic} should exit 0");
+        let text = String::from_utf8(help.stdout).expect("help should be UTF-8");
+        assert!(
+            text.contains(topic),
+            "topic help for '{topic}' should mention the topic"
+        );
+        assert!(
+            !text.contains("QUICK START"),
+            "topic help for '{topic}' should be concise"
+        );
+    }
+
+    let general = Command::new(loi())
+        .arg("help")
+        .output()
+        .expect("loi should run");
+    assert!(general.status.success(), "loi help should exit 0");
+    let text = String::from_utf8(general.stdout).expect("help should be UTF-8");
+    assert!(
+        text.contains("COMMANDS"),
+        "loi help should show general help"
+    );
+}
+
+#[test]
+fn every_documented_help_topic_has_an_entry() {
+    let topics = [
+        "lex",
+        "parse",
+        "fmt",
+        "check",
+        "complete",
+        "lsp-info",
+        "semantic-info",
+        "gen",
+        "build",
+        "clean",
+        "init",
+        "make",
+        "help",
+        "--help",
+        "--version",
+        "--stdlib-dir",
+        "--lib-dir",
+        "--error-format",
+        "--color",
+        "--line",
+        "--column",
+        "--kind",
+        "--uri",
+        "--buffer",
+        "--new-name",
+        "-o",
+        "--output",
+        "--emit",
+        "--emit-c",
+        "--emit-h",
+        "--source-map",
+        "--emit-ir",
+        "--emit-llvm-ir",
+        "--backend",
+        "-g",
+        "--debug",
+        "--release",
+        "--rebuild",
+        "--arena-size",
+        "--cc-flag",
+        "--obj-dir",
+        "--c-source",
+        "--auto-c-source",
+    ];
+    for topic in topics {
+        let help = Command::new(loi())
+            .args(["help", topic])
+            .output()
+            .expect("loi should run");
+        assert!(
+            help.status.success(),
+            "missing help entry for '{topic}': {}",
+            String::from_utf8_lossy(&help.stderr)
+        );
+        let text = String::from_utf8(help.stdout).expect("help should be UTF-8");
+        assert!(
+            text.contains("USAGE:"),
+            "help for '{topic}' should include a usage line"
+        );
+    }
+}
+
+#[test]
+fn help_rejects_unknown_topics() {
+    let help = Command::new(loi())
+        .args(["--help", "--no-such-option"])
+        .output()
+        .expect("loi should run");
+    assert_eq!(help.status.code(), Some(2));
+    let stderr = String::from_utf8(help.stderr).expect("stderr should be UTF-8");
+    assert!(
+        stderr.contains("unknown help topic"),
+        "unexpected stderr: {stderr}"
+    );
+}
+
+#[test]
 fn build_options_are_rejected_for_gen() {
     let dir = test_dir("build-options-scope");
     let input = dir.join("program.loi");

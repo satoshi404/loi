@@ -306,11 +306,6 @@ impl<'a> Emitter<'a> {
             match item {
                 Item::Import(_) => {}
                 Item::Interface(decl) => {
-                    if !decl.type_params.is_empty() {
-                        return Err(
-                            "LLVM backend does not support generic shape declarations".to_string()
-                        );
-                    }
                     for field in &decl.fields {
                         self.validate_type(&field.ty)?;
                     }
@@ -326,12 +321,6 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 Item::Function(decl) => {
-                    if !decl.type_params.is_empty() {
-                        return Err(
-                            "LLVM backend does not support unresolved generic declarations"
-                                .to_string(),
-                        );
-                    }
                     if decl.params.iter().any(|param| param.variadic) {
                         return Err(
                             "LLVM backend does not support variadic flow parameters; use the C backend"
@@ -800,9 +789,7 @@ impl<'a> Emitter<'a> {
                 self.validate_expr(base)?;
                 self.validate_expr(index)?;
             }
-            ExprKind::Comptime(_) => {
-                return Err("LLVM backend does not support 'comptime' expressions".to_string());
-            }
+            ExprKind::Comptime(inner) => self.validate_expr(inner)?,
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 return Err("quote/unquote must be expanded before LLVM validation".to_string());
             }
@@ -1961,12 +1948,111 @@ impl<'a> Emitter<'a> {
                     .line(format!("{result} = load {llvm_element}, ptr {pointer}"));
                 Ok(result)
             }
-            ExprKind::Comptime(_) => {
-                Err("LLVM backend does not support 'comptime' expressions".to_string())
+            ExprKind::Comptime(inner) => {
+                let value = self.const_expr_value(inner)?;
+                self.const_value_code(&value, expr.span)
             }
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 Err("quote/unquote must be expanded before LLVM generation".to_string())
             }
+        }
+    }
+
+    /// Evaluate a `comptime` expression to a compile-time constant, using the
+    /// program's globals as context. Mirrors `Generator::const_expr_value` in the
+    /// C11 backend.
+    fn const_expr_value(&self, expr: &Expr) -> Result<crate::const_eval::ConstValue, String> {
+        let mut evaluator = crate::const_eval::ConstEvaluator::new(self.program);
+        for item in &self.program.items {
+            if let crate::ast::Item::Global(decl) = item {
+                let _ = evaluator.eval_global(decl);
+            }
+        }
+        evaluator.eval_expr(expr, None).map_err(|e| {
+            format!(
+                "LLVM backend could not evaluate compile-time expression: {}",
+                e.message
+            )
+        })
+    }
+
+    /// Emit a compile-time constant as an LLVM expression string. The result is
+    /// a plain LLVM constant (integer, float, boolean, pointer, etc.) that can
+    /// be used directly in an instruction.
+    fn const_value_code(
+        &mut self,
+        value: &crate::const_eval::ConstValue,
+        span: ast::Span,
+    ) -> Result<String, String> {
+        use crate::const_eval::ConstValue;
+        match value {
+            ConstValue::Void => Ok("0".to_string()),
+            ConstValue::Int(value) => Ok(format!("{value}")),
+            ConstValue::UInt(value) => Ok(format!("{value}")),
+            ConstValue::Float(value) => {
+                let text = value.to_string();
+                Ok(normalize_float_text(text))
+            }
+            ConstValue::Bool(value) => Ok(if *value {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }),
+            ConstValue::Char(value) => Ok(format!("{value}")),
+            ConstValue::Mark { name, variant } => {
+                // Marks are i32 variant indices; find the variant index in the mark declaration.
+                let variants = self
+                    .marks
+                    .get(name)
+                    .ok_or_else(|| format!("LLVM backend: unknown mark '{name}' at {span:?}"))?;
+                let index = variants
+                    .iter()
+                    .position(|(v_name, _)| v_name == variant)
+                    .ok_or_else(|| {
+                        format!(
+                            "LLVM backend: mark '{name}' has no variant '{variant}' at {span:?}"
+                        )
+                    })?;
+                Ok(format!("{index}"))
+            }
+            ConstValue::CStr(text) => {
+                let name = self.string_constant(text);
+                let literal_len = text.len() + 1;
+                let ptr = self.fresh("%cstr.ptr");
+                self.current.line(format!(
+                    "{ptr} = getelementptr inbounds [{literal_len} x i8], ptr {name}, i64 0, i64 0"
+                ));
+                Ok(ptr)
+            }
+            ConstValue::String(text) => {
+                let name = self.string_constant(text);
+                let literal_len = text.len() + 1;
+                let ptr = self.fresh("%cstr.ptr");
+                self.current.line(format!(
+                    "{ptr} = getelementptr inbounds [{literal_len} x i8], ptr {name}, i64 0, i64 0"
+                ));
+                let slice = self.fresh("%slice");
+                self.current.line(format!(
+                    "{slice} = insertvalue %LoiSlice undef, ptr {ptr}, 0"
+                ));
+                self.current.line(format!(
+                    "{slice} = insertvalue %LoiSlice {slice}, i64 {}, 1",
+                    text.len()
+                ));
+                Ok(slice)
+            }
+            ConstValue::Slice { .. } => Err(format!(
+                "LLVM backend: compile-time slice value not supported at {span:?}"
+            )),
+            ConstValue::Shape { .. } => Err(format!(
+                "LLVM backend: compile-time shape value not supported at {span:?}"
+            )),
+            ConstValue::Choice { .. } => Err(format!(
+                "LLVM backend: compile-time choice value not supported at {span:?}"
+            )),
+            ConstValue::Code(_) => Err(format!(
+                "LLVM backend: compile-time Code value not supported at {span:?}"
+            )),
         }
     }
 
@@ -5709,8 +5795,6 @@ declare void @exit(i32)
 declare ptr @malloc(i64)
 declare ptr @realloc(ptr, i64)
 declare i32 @memcmp(ptr, ptr, i64)
-declare i64 @strlen(ptr)
-declare void @memcpy(ptr, ptr, i64)
 
 @loi_arena_ptr = internal global ptr null
 @loi_arena_end = internal global ptr null
@@ -5973,7 +6057,7 @@ entry:
   br i1 %is_nonzero, label %copy, label %done
 
 copy:
-  call void @memcpy(ptr %buf, ptr %data, i64 %len)
+  call ptr @memcpy(ptr %buf, ptr %data, i64 %len)
   br label %done
 
 done:
@@ -5991,14 +6075,14 @@ entry:
   %b_data = extractvalue %LoiSlice %b, 0
   %b_len = extractvalue %LoiSlice %b, 1
   %total = add i64 %a_len, %b_len
+  %a_bytes = mul i64 %a_len, %element_size
   %bytes = mul i64 %total, %element_size
   %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
   %a_nonzero = icmp ne i64 %a_len, 0
   br i1 %a_nonzero, label %copy_a, label %skip_a
 
 copy_a:
-  %a_bytes = mul i64 %a_len, %element_size
-  call void @memcpy(ptr %data, ptr %a_data, i64 %a_bytes)
+  call ptr @memcpy(ptr %data, ptr %a_data, i64 %a_bytes)
   br label %skip_a
 
 skip_a:
@@ -6008,7 +6092,7 @@ skip_a:
 copy_b:
   %b_bytes = mul i64 %b_len, %element_size
   %dest = getelementptr i8, ptr %data, i64 %a_bytes
-  call void @memcpy(ptr %dest, ptr %b_data, i64 %b_bytes)
+  call ptr @memcpy(ptr %dest, ptr %b_data, i64 %b_bytes)
   br label %skip_b
 
 skip_b:
@@ -6044,7 +6128,7 @@ copy_body:
   %slice_bytes = mul i64 %slice_len, %element_size
   %offset = mul i64 %cur, %slice_bytes
   %dest = getelementptr i8, ptr %data, i64 %offset
-  call void @memcpy(ptr %dest, ptr %slice_data, i64 %slice_bytes)
+  call ptr @memcpy(ptr %dest, ptr %slice_data, i64 %slice_bytes)
   %next = add i64 %cur, 1
   store i64 %next, ptr %i
   br label %copy_cond

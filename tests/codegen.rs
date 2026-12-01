@@ -2525,3 +2525,49 @@ int main(void) {
         "numeric as conversions should print correct values"
     );
 }
+
+#[test]
+fn comptime_expr_is_folded_in_generated_c() {
+    let source = "open flow main\n    => i32\n{\n    => comptime (21 * 2)\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("= 42;"),
+        "generated C should fold comptime expr to 42:\n{c}"
+    );
+}
+
+#[test]
+fn comptime_float_expr_is_folded_in_generated_c() {
+    let source = "comptime flow triple\n    <- x: f64\n    => f64\n{\n    => x * 3.0\n}\n\nopen flow main\n    => i32\n{\n    print_float(comptime triple(7.0))\n    print(\"\\n\")\n    => 0\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("21.0") || c.contains("21.000000"),
+        "generated C should fold comptime float expr:\n{c}"
+    );
+}
+
+#[test]
+fn compiled_comptime_expr_runs() {
+    let source = "open flow run\n    => i32\n{\n    => comptime (21 * 2)\n}\n";
+    let harness = r#"
+#include <stdio.h>
+int main(void) {
+    int r = loi_fn_run();
+    printf("%d\n", r);
+    return (r == 42) ? 0 : 1;
+}
+"#;
+    let Some(run) = compile_and_run_output("comptime-expr", &generated(source), harness) else {
+        return;
+    };
+    assert_eq!(
+        run.status.code(),
+        Some(0),
+        "comptime expr should evaluate at compile time"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "42\n",
+        "comptime expr should print 42"
+    );
+}

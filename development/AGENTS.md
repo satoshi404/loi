@@ -56,6 +56,7 @@ surface disagree, fix the compiler or record the change explicitly.
 - `loi init NAME` / `loi make` — scaffold a project and build it through
   `build.loi`; `make` takes no file and builds into `output/`.
 - `--help` / `--version`
+- `loi help [TOPIC]` / `loi --help [TOPIC]` — grouped overview, or concise help for one command or option
 - `--emit-asm` is **disabled**: the x86-64 assembly backend is an unfinished
   draft and the CLI rejects the flag with exit 2. LLVM is the preferred backend;
   C11 is the reference, regression oracle and compatibility path.

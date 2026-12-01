@@ -1695,6 +1695,14 @@ fn compare_values(
     right: &ConstValue,
     span: Span,
 ) -> Result<std::cmp::Ordering, ConstError> {
+    // Comparação direta de inteiros primeiro, para evitar perda de precisão
+    // via f64 para inteiros acima de 2^53.
+    if let (Some(a), Some(b)) = (left.as_int(), right.as_int()) {
+        return Ok(a.cmp(&b));
+    }
+    if let (Some(a), Some(b)) = (left.as_uint(), right.as_uint()) {
+        return Ok(a.cmp(&b));
+    }
     if let (Some(a), Some(b)) = (left.as_float(), right.as_float()) {
         return a
             .partial_cmp(&b)

@@ -343,6 +343,73 @@ static inline bool loi_slice_eq(LoiSlice left, LoiSlice right) {
         && (left.len == 0 || memcmp(left.data, right.data, left.len) == 0);
 }
 
+/* Converte uma cstr (const char*) num slice de bytes [u8]. O slice aponta
+ * diretamente para o armazenamento da cstr; não é dono da memória. */
+static inline LoiSlice loi_cstr_to_slice(const char* cstr) {
+    LoiSlice s;
+    s.data = (void*)cstr;
+    s.len = cstr ? strlen(cstr) : 0;
+    return s;
+}
+
+/* Converte um slice de bytes [u8] numa cstr (const char* NUL-terminada).
+ * O resultado é alocado na arena atual e deve ser usado dentro de um protect. */
+static inline const char* loi_slice_to_cstr(LoiSlice slice, size_t line, size_t column) {
+    char* buf = (char*)loi_alloc(slice.len + 1, line, column);
+    if (slice.len > 0) {
+        memcpy(buf, slice.data, slice.len);
+    }
+    buf[slice.len] = '\0';
+    return buf;
+}
+
+/* Concatena dois slices do mesmo tipo de elemento num novo slice alocado
+ * na arena atual. O resultado é dono do armazenamento e deve ser usado
+ * dentro de um protect. */
+static inline LoiSlice loi_slice_concat(LoiSlice a, LoiSlice b, size_t element_size, size_t line, size_t column) {
+    size_t total = a.len + b.len;
+    if (element_size != 0 && total > SIZE_MAX / element_size) {
+        loi_runtime_fail("slice concatenation overflow", line, column);
+    }
+    size_t bytes = total * element_size;
+    void* data = loi_alloc(bytes, line, column);
+    if (a.len > 0) {
+        memcpy(data, a.data, a.len * element_size);
+    }
+    if (b.len > 0) {
+        memcpy((char*)data + a.len * element_size, b.data, b.len * element_size);
+    }
+    LoiSlice result;
+    result.data = data;
+    result.len = total;
+    loi_cap_set(data, total, total);
+    return result;
+}
+
+/* Repete um slice n vezes num novo slice alocado na arena atual. O resultado
+ * é dono do armazenamento e deve ser usado dentro de um protect. */
+static inline LoiSlice loi_slice_repeat(LoiSlice slice, size_t count, size_t element_size, size_t line, size_t column) {
+    if (element_size != 0 && count > SIZE_MAX / element_size) {
+        loi_runtime_fail("slice repetition overflow", line, column);
+    }
+    size_t total = slice.len * count;
+    if (element_size != 0 && total > SIZE_MAX / element_size) {
+        loi_runtime_fail("slice repetition overflow", line, column);
+    }
+    size_t bytes = total * element_size;
+    void* data = loi_alloc(bytes, line, column);
+    if (slice.len > 0 && count > 0) {
+        for (size_t i = 0; i < count; ++i) {
+            memcpy((char*)data + i * slice.len * element_size, slice.data, slice.len * element_size);
+        }
+    }
+    LoiSlice result;
+    result.data = data;
+    result.len = total;
+    loi_cap_set(data, total, total);
+    return result;
+}
+
 /* File, standard-input and numeric-printing helpers. Paths are byte slices,
  * not C strings, so they are copied into a temporary NUL-terminated buffer.
  * Returned file/stdin data lives in the current arena and must be used inside
