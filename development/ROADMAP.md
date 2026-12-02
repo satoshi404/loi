@@ -194,8 +194,10 @@ Status após o fechamento (2026-12-01):
 - **Ferramentas:** `--emit-asm` rejeitado, IR textual é rascunho, playground sem
   sandbox, bindgen conservador (`main.rs:501-504`, `codegen.rs:4761-4821`,
   `website/README.md:85-87`).
-- **Contratos em aberto:** `CONTRACTS.md:262-270` (`PROT-002`, `OPEN-07`,
-  `OPEN-02`, `OPEN-05`, `OPEN-06`).
+- **Contratos:** os contratos em aberto de `CONTRACTS.md` foram fechados na
+  Frente 5 (2026-12-01): `PROT-002`, `OPEN-02`, `OPEN-05`, `OPEN-06` e
+  `OPEN-07`. As limitações restantes são as listadas acima e nos itens de
+  design em aberto de `PROGRESS.md`.
 
 > Nota: algumas entradas antigas de `PROGRESS.md` descrevem como ativos itens já
 > corrigidos (por exemplo AUD-014, `mark` como argumento direto). A fonte de

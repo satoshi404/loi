@@ -4119,12 +4119,6 @@ impl<'a> Emitter<'a> {
         if from == to || to == Ty::Error || from == Ty::Error {
             return Ok(value.to_string());
         }
-        // A Loi string literal is normally `[u8]`, but `cstr` parameters use
-        // the same static null-terminated constant; allow the source-level
-        // conversion without emitting an instruction.
-        if matches!((&from, &to), (Ty::Slice(_), Ty::CStr)) {
-            return Ok(value.to_string());
-        }
         // cstr <-> [u8] conversions need runtime helpers.
         if from.is_cstr() && to.is_slice_of_u8() {
             let result = self.fresh("%cstr.to.slice");
@@ -5804,6 +5798,9 @@ declare i32 @memcmp(ptr, ptr, i64)
 @.loi_fail_fmt = internal constant [20 x i8] c"loi: %s at %zu:%zu\0A\00"
 @.loi_arena_fail = internal constant [24 x i8] c"arena allocation failed\00"
 @.loi_slice_alloc_fail = internal constant [26 x i8] c"slice allocation overflow\00"
+@.loi_slice_repeat_overflow = internal constant [26 x i8] c"slice repetition overflow\00"
+@.loi_slice_concat_overflow = internal constant [29 x i8] c"slice concatenation overflow\00"
+@.loi_slice_to_cstr_overflow = internal constant [25 x i8] c"cstr conversion overflow\00"
 @.loi_index_fail = internal constant [26 x i8] c"slice index out of bounds\00"
 @.loi_view_fail = internal constant [25 x i8] c"view range out of bounds\00"
 @.loi_len_fail = internal constant [30 x i8] c"slice length exceeds capacity\00"
@@ -6051,6 +6048,10 @@ entry:
  * dentro de um protect. */
 define ptr @loi_slice_to_cstr(ptr %data, i64 %len, i64 %line, i64 %column) {
 entry:
+  %len_is_max = icmp eq i64 %len, -1
+  br i1 %len_is_max, label %overflow_fail, label %compute_bytes
+
+compute_bytes:
   %bytes = add i64 %len, 1
   %buf = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
   %is_nonzero = icmp ne i64 %len, 0
@@ -6064,6 +6065,11 @@ done:
   %null_ptr = getelementptr inbounds i8, ptr %buf, i64 %len
   store i8 0, ptr %null_ptr
   ret ptr %buf
+
+overflow_fail:
+  %msg = getelementptr inbounds [26 x i8], ptr @.loi_slice_to_cstr_overflow, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
+  unreachable
 }
 
 /* Concatena dois slices do mesmo tipo de elemento num novo slice alocado
@@ -6075,9 +6081,23 @@ entry:
   %b_data = extractvalue %LoiSlice %b, 0
   %b_len = extractvalue %LoiSlice %b, 1
   %total = add i64 %a_len, %b_len
-  %a_bytes = mul i64 %a_len, %element_size
+  %len_overflow = icmp ugt i64 %total, %a_len
+  br i1 %len_overflow, label %overflow_fail, label %check_bytes
+
+check_bytes:
+  %elem_not_zero = icmp ne i64 %element_size, 0
+  br i1 %elem_not_zero, label %check_bytes_overflow, label %compute_bytes
+
+check_bytes_overflow:
+  %max_size = add i64 -1, 0
+  %max_div_elem = udiv i64 %max_size, %element_size
+  %bytes_overflow = icmp ugt i64 %total, %max_div_elem
+  br i1 %bytes_overflow, label %overflow_fail, label %compute_bytes
+
+compute_bytes:
   %bytes = mul i64 %total, %element_size
   %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
+  %a_bytes = mul i64 %a_len, %element_size
   %a_nonzero = icmp ne i64 %a_len, 0
   br i1 %a_nonzero, label %copy_a, label %skip_a
 
@@ -6096,9 +6116,14 @@ copy_b:
   br label %skip_b
 
 skip_b:
-  %with_data = insertvalue %LoiSlice undef, ptr %data, 0
-  %result = insertvalue %LoiSlice %with_data, i64 %total, 1
-  ret %LoiSlice %result
+  %with_data_s = insertvalue %LoiSlice undef, ptr %data, 0
+  %result_s = insertvalue %LoiSlice %with_data_s, i64 %total, 1
+  ret %LoiSlice %result_s
+
+overflow_fail:
+  %msg = getelementptr inbounds [29 x i8], ptr @.loi_slice_concat_overflow, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
+  unreachable
 }
 
 /* Repete um slice n vezes num novo slice alocado na arena atual. */
@@ -6106,40 +6131,42 @@ define %LoiSlice @loi_slice_repeat(%LoiSlice %slice, i64 %count, i64 %element_si
 entry:
   %slice_data = extractvalue %LoiSlice %slice, 0
   %slice_len = extractvalue %LoiSlice %slice, 1
+  %slice_is_zero = icmp eq i64 %slice_len, 0
+  %count_is_zero = icmp eq i64 %count, 0
+  %early_return = or i1 %slice_is_zero, %count_is_zero
+  br i1 %early_return, label %zero_result, label %check_overflow
+
+check_overflow:
+  %elem_not_zero = icmp ne i64 %element_size, 0
+  br i1 %elem_not_zero, label %check_count_overflow, label %compute_total
+
+check_count_overflow:
+  %max_size = add i64 -1, 0
+  %max_div_elem = udiv i64 %max_size, %element_size
+  %count_overflow = icmp ugt i64 %count, %max_div_elem
+  br i1 %count_overflow, label %overflow_fail, label %compute_total
+
+compute_total:
   %total = mul i64 %slice_len, %count
   %bytes = mul i64 %total, %element_size
   %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
-  %slice_nonzero = icmp ne i64 %slice_len, 0
-  %count_nonzero = icmp ne i64 %count, 0
-  %do_copy = and i1 %slice_nonzero, %count_nonzero
-  br i1 %do_copy, label %copy_loop, label %done
-
-copy_loop:
-  %i = alloca i64
-  store i64 0, ptr %i
-  br label %copy_cond
-
-copy_cond:
-  %cur = load i64, ptr %i
-  %cond = icmp slt i64 %cur, %count
-  br i1 %cond, label %copy_body, label %copy_end
-
-copy_body:
-  %slice_bytes = mul i64 %slice_len, %element_size
-  %offset = mul i64 %cur, %slice_bytes
-  %dest = getelementptr i8, ptr %data, i64 %offset
-  call ptr @memcpy(ptr %dest, ptr %slice_data, i64 %slice_bytes)
-  %next = add i64 %cur, 1
-  store i64 %next, ptr %i
-  br label %copy_cond
-
-copy_end:
   br label %done
 
+overflow_fail:
+  %msg = getelementptr inbounds [26 x i8], ptr @.loi_slice_repeat_overflow, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
+  unreachable
+
+zero_result:
+  %zero_data = call ptr @loi_alloc(i64 0, i64 %line, i64 %column)
+  %with_data_z = insertvalue %LoiSlice undef, ptr %zero_data, 0
+  %result_z = insertvalue %LoiSlice %with_data_z, i64 0, 1
+  ret %LoiSlice %result_z
+
 done:
-  %with_data = insertvalue %LoiSlice undef, ptr %data, 0
-  %result = insertvalue %LoiSlice %with_data, i64 %total, 1
-  ret %LoiSlice %result
+  %with_data_d = insertvalue %LoiSlice undef, ptr %data, 0
+  %result_d = insertvalue %LoiSlice %with_data_d, i64 %total, 1
+  ret %LoiSlice %result_d
 }
 
 define ptr @loi_index(%LoiSlice %slice, i64 %index, i64 %element_size, i64 %line, i64 %column) {

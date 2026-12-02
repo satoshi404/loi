@@ -74,10 +74,11 @@ result.
 - Generic instantiations are written **`Vec<T>`**. There is no type inference:
   every generic call and literal spells its type arguments.
 - Strings are `[u8]` at runtime. A string literal is a `[u8]` value.
-- `cstr` values are constructed only from string literals or returned by
-  `extern flow` declarations. They can be passed back to C, compared with
-  `==`/`!=` and ordering operators, and printed with `%s` or `{}`. They cannot
-  be indexed or measured.
+- `cstr` values are constructed from string literals, returned by `extern flow`
+  declarations, or produced by an explicit `as cstr` cast from `[u8]`. They can
+  be passed back to C, compared with `==`/`!=` and ordering operators, and
+  printed with `%s` or `{}`. They are not indexable or measurable directly;
+  convert with `as [u8]` (see §6 casts).
 - `callback` values are constructed only with `callback(flow)` (section 15.6).
   The signature is inferred from the target flow and must match the declared
   callback type at each use. They are copyable and may be stored in locals,
@@ -1707,8 +1708,9 @@ extern flow SDL_CreateWindow
   ```
 
 - `cstr` values can be compared with `==`/`!=` and ordering operators using
-  `strcmp`, and printed with `%s` or `{}`. They cannot be indexed or measured;
-  convert only in a vendored shim when byte access is needed.
+  `strcmp`, and printed with `%s` or `{}`. They are not indexable or measurable
+  directly; use `as [u8]` for byte access and `as cstr` to convert back. These
+  casts call the runtime helpers and work for any expression, not only literals.
 
 ### 15.3 Extern flows
 

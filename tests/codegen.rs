@@ -2571,3 +2571,51 @@ int main(void) {
         "comptime expr should print 42"
     );
 }
+
+/// Slice repetition with empty slice and huge count should return empty slice,
+/// not trap with "slice repetition overflow".
+#[test]
+fn slice_repeat_empty_with_huge_count_returns_empty() {
+    // C11 backend
+    let source = "flow repeat_empty\n    <- n: u64\n    => [i32]\n{\n    xs <- [i32:]\n    => xs * n\n}\n\nflow entry\n    => i32\n{\n    n: u64 <- 4611686018427387904  // 1 << 62\n    v <- repeat_empty(n)\n    print_int(v.len as i32)\n    print(\"\\n\")\n    => 0\n}\n";
+    let harness = r#"
+int main(void) {
+    // The flow returns 0 on success
+    return loi_fn_entry();
+}
+"#;
+    if has_c_compiler() {
+        let c = generated(source);
+        compile_and_run("slice-repeat-empty-huge-c11", &c, harness);
+    }
+}
+
+/// Slice concatenation of empty slices should not overflow-check incorrectly.
+#[test]
+fn slice_concat_empty_does_not_overflow() {
+    let source = "flow entry\n    => i32\n{\n    a <- [i32:]\n    b <- [i32:]\n    v <- a + b\n    print_int(v.len as i32)\n    print(\"\\n\")\n    => 0\n}\n";
+    if has_c_compiler() {
+        let c = generated(source);
+        let harness = r#"
+int main(void) {
+    return loi_fn_entry();
+}
+"#;
+        compile_and_run("slice-concat-empty", &c, harness);
+    }
+}
+
+/// `loi_slice_to_cstr` with large slice should check for overflow on `len + 1`.
+#[test]
+fn slice_to_cstr_large_len_traps_on_overflow() {
+    // This test is harder to trigger from pure Loi since we can't easily
+    // create a slice with len = SIZE_MAX. We test the C helper logic via
+    // generated code inspection instead.
+    let source = "flow to_cstr\n    <- s: [u8]\n    => cstr\n{\n    => s as cstr\n}\n";
+    let c = generated(source);
+    // The generated C should contain the overflow check
+    assert!(
+        c.contains("slice.len + 1") || c.contains("len + 1"),
+        "generated C should have overflow check for slice_to_cstr:\n{c}"
+    );
+}

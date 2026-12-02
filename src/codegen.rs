@@ -651,6 +651,9 @@ static inline LoiSlice loi_cstr_to_slice(const char* cstr) {
 /* Converte um slice de bytes [u8] numa cstr (const char* NUL-terminada).
  * O resultado é alocado na arena atual e deve ser usado dentro de um protect. */
 static inline const char* loi_slice_to_cstr(LoiSlice slice, size_t line, size_t column) {
+    if (slice.len == SIZE_MAX) {
+        loi_runtime_fail("cstr conversion overflow", line, column);
+    }
     char* buf = (char*)loi_alloc(slice.len + 1, line, column);
     if (slice.len > 0) {
         memcpy(buf, slice.data, slice.len);
@@ -664,6 +667,9 @@ static inline const char* loi_slice_to_cstr(LoiSlice slice, size_t line, size_t 
  * dentro de um protect. */
 static inline LoiSlice loi_slice_concat(LoiSlice a, LoiSlice b, size_t element_size, size_t line, size_t column) {
     size_t total = a.len + b.len;
+    if (total < a.len) {
+        loi_runtime_fail("slice concatenation overflow", line, column);
+    }
     if (element_size != 0 && total > SIZE_MAX / element_size) {
         loi_runtime_fail("slice concatenation overflow", line, column);
     }
@@ -685,6 +691,13 @@ static inline LoiSlice loi_slice_concat(LoiSlice a, LoiSlice b, size_t element_s
 /* Repete um slice n vezes num novo slice alocado na arena atual. O resultado
  * é dono do armazenamento e deve ser usado dentro de um protect. */
 static inline LoiSlice loi_slice_repeat(LoiSlice slice, size_t count, size_t element_size, size_t line, size_t column) {
+    if (slice.len == 0 || count == 0) {
+        LoiSlice result;
+        result.data = loi_alloc(0, line, column);
+        result.len = 0;
+        loi_cap_set(result.data, 0, 0);
+        return result;
+    }
     if (element_size != 0 && count > SIZE_MAX / element_size) {
         loi_runtime_fail("slice repetition overflow", line, column);
     }
@@ -694,10 +707,8 @@ static inline LoiSlice loi_slice_repeat(LoiSlice slice, size_t count, size_t ele
     }
     size_t bytes = total * element_size;
     void* data = loi_alloc(bytes, line, column);
-    if (slice.len > 0 && count > 0) {
-        for (size_t i = 0; i < count; ++i) {
-            memcpy((char*)data + i * slice.len * element_size, slice.data, slice.len * element_size);
-        }
+    for (size_t i = 0; i < count; ++i) {
+        memcpy((char*)data + i * slice.len * element_size, slice.data, slice.len * element_size);
     }
     LoiSlice result;
     result.data = data;
