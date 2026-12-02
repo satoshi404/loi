@@ -430,6 +430,11 @@ flow next
   still an explicit truncating cast, so `300 as i8` is `44`. `f32` results are
   rounded to `f32` precision, so `comptime 1.0 / 3.0` used as `f32` matches the
   value the C backend computes at runtime.
+- `==` and `!=` compare scalars, strings/`cstr` and composites structurally at
+  compile time. Slices compare element by element, shapes compare field by
+  field, and marks/choices compare tag and payload. Ordering (`<`, `<=`, `>`,
+  `>=`) remains numeric-only and reports `comparison requires numeric
+  compile-time values` for other composites.
 
 ### 5.5a Code as a value: `quote`, `unquote` and `splice`
 
@@ -461,10 +466,11 @@ flow validate_pressure
   `'quote' is only allowed in a comptime flow` elsewhere, with a help line that
   points at `comptime flow`.
 - `unquote(expr)` is allowed only inside a `quote`. The inner expression is
-  evaluated at compile time and must produce a scalar constant; the constant is
-  written into the quoted block as a literal. Composite values, marks, choices
-  and nested `Code` values are rejected with
-  `only scalar constants can be unquoted` or
+  evaluated at compile time and must produce a constant; the constant is
+  reconstructed as an expression in the quoted block. Scalars become literals,
+  slices and shapes become the corresponding literal expressions, and marks
+  and choices are rebuilt as `Mark.Variant` / `Choice.Variant(payload)`.
+  Nested `Code` values are rejected with
   `a 'Code' value cannot be unquoted as an expression; use 'splice'`.
 - `splice expr` evaluates `expr` at compile time; it must produce `Code`. The
   statements of that value are inserted at the splice site before type checking

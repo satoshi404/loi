@@ -457,8 +457,10 @@ flow validate_pressure
           <p>
             <code>quote { ... }</code> is valid only inside a <code>comptime flow</code>.
             <code>unquote(expr)</code> evaluates its inner expression at compile time and
-            writes a scalar literal into the quoted block; composites and nested
-            <code>Code</code> values are rejected. <code>splice expr</code> requires a
+            reconstructs it in the quoted block: scalars become literals, slices and
+            shapes become the matching literals, and marks/choices are rebuilt as
+            values. Nested <code>Code</code> values are rejected; use
+            <code>splice</code> for those. <code>splice expr</code> requires a
             compile-time <code>Code</code> value. Expansion runs before type checking,
             linting and both backends, and the comptime flow that produced the template
             is not emitted as a runtime function. Quoted identifiers resolve at the
@@ -1767,7 +1769,7 @@ extern flow SDL_DestroyWindow
             </thead>
             <tbody>
               <tr><td><code>opaque Name</code></td><td>A copyable foreign handle represented as <code>void *</code>; no fields or dereference.</td></tr>
-              <tr><td><code>cstr</code></td><td>A <code>const char *</code> handle. A string literal may be passed or bound to it; arbitrary <code>[u8]</code> may not.</td></tr>
+              <tr><td><code>cstr</code></td><td>A <code>const char *</code> handle. A string literal may be passed or bound to it; arbitrary <code>[u8]</code> requires an explicit <code>as cstr</code> cast (and <code>as [u8]</code> converts back).</td></tr>
               <tr><td><code>callback</code></td><td>A fixed <code>int32_t (*)(int32_t, int32_t)</code> function pointer. Input-only parameter; built with <code>callback(flow)</code>.</td></tr>
               <tr><td><code>callback(T, ...) =&gt; R</code></td><td>A function pointer with an explicit C signature; <code>R</code> may be <code>void</code>. Input-only parameter; built with <code>callback(flow)</code>.</td></tr>
               <tr><td><code>extern flow f ...</code></td><td>A bodyless declaration resolved to a C symbol at link time.</td></tr>
@@ -2678,7 +2680,7 @@ sealed flow winning_line
               <tr><td>Type checker</td><td>Working, including literal ranges, intrinsic signatures, checked <code>printf</code> varargs, bitwise/shift rules, shape cycle detection, generic instantiation and canonical diagnostics.</td></tr>
               <tr><td>Monomorphization</td><td>Working: generic shapes and flows are expanded into concrete declarations before checking and code generation, with mangled names, a recursion depth limit, collision diagnostics, validation of unused templates and checking of <code>Clone</code>/<code>Copy</code>/<code>Eq</code> bounds at each instantiation.</td></tr>
               <tr><td>Compile-time evaluation</td><td>Working: pure <code>comptime flow</code> and <code>comptime expr</code>, constant globals of any shape, and shape defaults, with purity checks, step/depth limits and runtime-matching overflow, cast and <code>f32</code> semantics.</td></tr>
-              <tr><td>Code as value</td><td>Working: <code>Code</code> values from <code>quote</code>, scalar <code>unquote</code> and statement-level <code>splice</code> are expanded before checking and both backends. Comptime template flows are stripped from emitted C/LLVM.</td></tr>
+              <tr><td>Code as value</td><td>Working: <code>Code</code> values from <code>quote</code>, scalar and composite <code>unquote</code> and statement-level <code>splice</code> are expanded before checking and both backends. Comptime template flows are stripped from emitted C/LLVM.</td></tr>
               <tr><td>Diagnostics</td><td>Colored by default in the human format; <code>--color never</code> and <code>NO_COLOR</code> opt out. Locations and <code>help</code> text remain in human, short, JSON and LSP output.</td></tr>
               <tr><td>Ownership analysis</td><td>Working: give liveness, definite assignment, exclusive <code>&lt;-&gt;</code>, region escape checks, allocating read intrinsics, lexical slice-view loans, and linear-resource <code>guard</code> validation.</td></tr>
               <tr><td>C backend</td><td>Working: one C11 translation unit, bounds checks, regions, checked arithmetic, bitwise/shift helpers, file/stdin I/O, numeric and formatted printing, source maps, headers, multi-file objects. It is the default backend and the parity oracle; the C shims are still required for os/net/stdio/process/lsp.</td></tr>
@@ -2702,7 +2704,7 @@ sealed flow winning_line
             <li>Binding generation is conservative: C function pointers, variadics, unions, bitfields, inline arrays, pointer-to-pointer, wide strings, pointer results and pointers to unsafe records need a hand-written shim. Read-only <code>const T *</code> and mutable <code>char *</code> parameters bind as slices; other callback signatures than the fixed <code>callback</code> ABI also need a hand-written <code>extern flow</code>.</li>
             <li>The SDL2 and raylib 5.5 bindings and their shims are syntax-verified, but full link/run tests need a machine with those runtimes installed.</li>
             <li>The LLVM backend covers scalars, scalar slices, <code>foreach</code>, <code>protect</code> regions, fixed-layout shapes, marks, choices, constant globals, <code>guard</code>, opaque handles, literal <code>cstr</code>, scalar callback signatures, the print/<code>printf</code>/<code>format</code>/<code>fmt::</code>/read-line/file/math/clock intrinsics, structural comparison and the stdio, environment, file and TCP externs. Explicit <code>--c-source</code> can supply other externs without duplicating LLVM helpers. Unresolved generics, user variadics, indirect calls, callback slices, shapes carrying callbacks, recursive slice elements and intrinsics without an LLVM lowering are rejected with a clear diagnostic; use the C11 backend for those programs and for process/LSP/cache shims.</li>
-            <li><code>Code</code> templates are compile-time only: <code>unquote</code> accepts scalar literals, quoted names resolve at the splice site, and a <code>splice</code> expression cannot depend on runtime values. There is no expression-level AST splicing or hygiene.</li>
+            <li><code>Code</code> templates are compile-time only: <code>unquote</code> accepts scalars, slices, shapes, marks and choices, quoted names resolve at the splice site, and a <code>splice</code> expression cannot depend on runtime values. There is no expression-level AST splicing or hygiene.</li>
             <li>The playground executes code on the machine running the server. Run it locally and do not expose it as a public service.</li>
           </ul>
 

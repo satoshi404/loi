@@ -11,6 +11,48 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Frente 5 concluída e contratos fechados (`2026-12-01`):**
+  restavam duas lacunas reais de escape interprocedural. O checker agora
+  propaga a região do `protect` do chamador para um argumento `<->` quando o
+  resumo do callee registra uma alocação não guardada e o caminho escrito pode
+  conter slice; um callee que só altera um campo escalar não taint o argumento.
+  Resultados de callees com `unguarded_allocations` e tipo contendo slice
+  também herdam a região ativa (`collect_value_regions`). Com isso,
+  `CONTRACT-PROT-002` deixa de ser lacuna.
+  `unquote` passou a reconstruir marks (`Mark.Variant`) e choices
+  (`Choice.Variant(payload)`) além de escalares, slices e shapes; `==`/`!=`
+  comptime já comparavam slices/shapes/marks/choices estruturalmente (testes
+  novos fixam o contrato e o limite de ordenação numérica).
+  Contratos fechados: `OPEN-02` (trap de capacidade), `OPEN-05` (`as` `cstr` ↔
+  `[u8]` por helpers), `OPEN-07` (release genérico manglado) e `OPEN-06`
+  (decisão de manter `<-` composto por valor e read-only).
+  Código: `src/checker.rs` (`callee_writes_allocation_to`,
+  `collect_value_regions`), `src/const_eval.rs` (`const_to_expr`).
+  Testes: `tests/checker.rs` (`allocation_taints_follow_an_inout_argument_written_by_an_allocating_callee`,
+  `allocation_taints_do_not_follow_scalar_writes_to_an_unrelated_inout_argument`,
+  `allocation_taints_follow_the_result_of_an_allocating_callee`,
+  `unquote_accepts_scalar_and_composite_constants`,
+  `unquote_accepts_mark_and_choice_constants`,
+  `comptime_equality_compares_slices_shapes_and_mark_choices_structurally`,
+  `comptime_structural_comparison_does_not_allow_ordering`).
+  Gates com `export PATH=/root/.cargo/bin:$PATH RUSTFLAGS="-C linker=/usr/bin/gcc" CARGO_TARGET_DIR=/tmp/opencode/loi-target LOI_STDLIB_DIR=/root/loi/stdlib`:
+  `cargo test --test checker` → exit 0, **179 passed, 0 failed**;
+  `cargo test --test const_values` → exit 0, **5 passed**;
+  `cargo test --test codegen --test guard --test slice_capacity --test property_smoke`
+  → exit 0 (109 + 13 + 4 + 9 passed);
+  `cargo fmt --all -- --check` → 0;
+  `cargo clippy --all-targets -- -D warnings` → 0;
+  `cargo check --all-targets` → 0;
+  `cargo test --all-targets` → 0, **918 passed, 0 failed** em 59 suítes;
+  `cc -std=c11 -Wall -Wextra -fsyntax-only stdlib/*_shim.c` → 0;
+  `python3 tools/sync_examples.py --check` → in sync;
+  `git diff --check` → 0.
+  `loi check` em `examples/code_as_value.loi`, `examples/recent_features.loi` e
+  `examples/flow_syntax.loi` → 0; `cargo test --test website` → 0,
+  **3 passed**.
+  Documentação atualizada: `CONTRACTS.md`, `ROADMAP.md`, `DECISIONS.md`,
+  `FRICTION.md`, `LOI_SPEC.md` §4.5/§5, `SINTAXE.md` §5.5/5.5a,
+  `website/docs.html` e esta seção.
 - **Help detalhado por comando/opção (`2026-12-01`, concluído):**
   `loi --help [TOPIC]` e `loi help [TOPIC]` agora imprimem uma entrada curta
   (USAGE, descrição e exemplo) para qualquer comando ou opção da CLI, sem
@@ -2466,18 +2508,24 @@ for f in stdlib/std.loi stdlib/math.loi stdlib/ctype.loi stdlib/os.loi stdlib/ne
   supported through durable loan summaries (`view_returns_sources`) and the
   existing borrow/region checks; see `SINTAXE.md` §11 and `tests/views.rs`.
 - `protect` taints follow locals, fields, ownership transfers, shape literals,
-  `->` arguments and returns, and are conservatively forwarded from consumed
-  `<->` arguments to every slice-containing output or composite result. They
-  are not tracked through callees that only mutate `<->` storage in place.
+  `->` arguments and returns, and are forwarded from consumed `<->` arguments to
+  every slice-containing output or composite result. They also follow `<->`
+  arguments written by an allocating callee (selected by the callee's
+  `writes`/`inits`/`moves` paths that may contain a slice) and the result of a
+  callee whose summary records unguarded allocations. A callee that only mutates
+  an unrelated scalar field does not taint the argument.
 - The entry-point heuristic treats `main` and every reachable exported flow as
   an entry for the allocation check. Such entry points must provide their own
   `protect` before allocating; uncalled `sealed` helpers are not entry points.
 - Non-empty slice literals are rejected when they escape their block through a
   return, a variable declared outside the block or a shape that escapes. Empty
-  literals (`[T:]`) have no backing storage and may escape. Writing `xs.len` is
-  unchecked against capacity: the checker does not track slice capacity, so a
-  length larger than the allocated buffer is the programmer's responsibility.
-  This is lexical escape analysis, not a full interprocedural lifetime system.
+  literals (`[T:]`) have no backing storage and may escape. Writing `xs.len`
+  traps in both backends when the new length exceeds the recorded capacity
+  (`loi: slice length exceeds capacity at <line>:<column>`); the checker does
+  not need to track capacity because the runtime does (see the slice-capacity
+  entry above). Escape analysis for allocations is lexical plus the
+  call-boundary taint described above, not a full interprocedural lifetime
+  system.
 - `clone` of a slice-containing value is a deep copy and therefore allocates;
   it is rejected outside every `protect` region, and its result may not escape
   that region. Slice-free composites still copy bit-wise without allocation.
@@ -2492,12 +2540,11 @@ for f in stdlib/std.loi stdlib/math.loi stdlib/ctype.loi stdlib/os.loi stdlib/ne
 - Shape default expressions are checked in an empty environment, so they
   cannot refer to other fields or parameters.
 - `%` is restricted to integer operands.
-  compare fields explicitly.
-- A `mark` variant or `choice` constructor passed directly as a call argument
-  (for example `same<Color>(Color.Red, Color.Red)`) is misreported as
-  `unknown variable 'Color'`: `<-` argument checking treats place-like
-  expressions as lvalues. Binding it first (`red <- Color.Red`) works. This is
-  a pre-existing checker bug, not part of Block A5; A5 tests use local binds.
+- Shapes and choices compare structurally with `==`/`!=` and the ordering
+  operators; for types without a defined ordering, compare fields explicitly.
+- A `mark` variant or `choice` constructor may be passed directly as a call
+  argument (for example `same<Color>(Color.Red, Color.Red)`); AUD-014 fixed the
+  old `unknown variable 'Color'` misreport.
 
 ### Arithmetic
 
@@ -2559,10 +2606,12 @@ for f in stdlib/std.loi stdlib/math.loi stdlib/ctype.loi stdlib/os.loi stdlib/ne
   arithmetic, so large results wrap at 64 bits.
 - `comptime` is implemented for pure flows, expressions, globals and shape
   defaults. Freshness, spatial tiers and ordering blocks are not implemented.
-  `compare_values` still requires numeric `ConstValue`s, so ordering a shape,
+  `==`/`!=` compare slices, shapes, marks and choices structurally at compile
+  time; ordering still requires numeric `ConstValue`s, so ordering a shape,
   mark, `cstr`, opaque handle or slice inside a `comptime` expression or global
-  initializer reports `comparison requires numeric compile-time values`;
-  runtime comparisons are structural.
+  initializer reports `comparison requires numeric compile-time values`.
+  Runtime comparisons are structural. Step/call-depth limits remain as a guard
+  against divergence.
 - Generic declarations are templates; only instantiations reach checking and
   code generation. There is no type inference and no user-visible `Type::Generic`
   after monomorphization. Unused templates are validated once with `i32`
@@ -2606,15 +2655,13 @@ for f in stdlib/std.loi stdlib/math.loi stdlib/ctype.loi stdlib/os.loi stdlib/ne
 Language-level questions are resolved in `development/LOI_SPEC.md` section 5.
 Remaining implementation or secondary choices:
 
-- `OPEN-02` (`xs.len` escrito além da capacidade): três saídas eram possíveis —
-  trap em runtime, "unchecked" documentado ou capacidade no tipo. A última
-  exigiria sintaxe nova e a segunda mantém a falha silenciosa. **Comportamento
-  provisório escolhido na Frente 5:** trap em runtime com mensagem idêntica em
-  C11/LLVM. A capacidade vive em uma tabela lateral indexada por `(data, len)`;
-  o ABI da slice continua com dois campos para não quebrar os shims C. Slices
-  sem entrada na tabela têm `cap == len`. `.cap` não é exposto ao programador e
-  `protect` zera a tabela ao restaurar a arena. A decisão pode ser revisitada se
-  uma abstração de capacidade de primeira classe for desenhada.
+- `OPEN-02` (`xs.len` escrito além da capacidade): **RESOLVIDO na Frente 5
+  (2026-12-01)** — trap em runtime com mensagem idêntica em C11/LLVM. A
+  capacidade vive em uma tabela lateral indexada por `(data, len)`; o ABI da
+  slice continua com dois campos para não quebrar os shims C. Slices sem entrada
+  na tabela têm `cap == len`. `.cap` não é exposto ao programador e `protect`
+  restaura o tamanho da tabela ao sair. Ver `CONTRACT-PROT-003`; a decisão pode
+  ser revisitada se uma abstração de capacidade de primeira classe for desenhada.
 - ~~Large negative literals such as `-9223372036854775808` are lowered through a
   32-bit negation helper and lose their value.~~ **Resolved on 2026-11-24
   (AUD-015 / OPEN-04):** unary minus on an integer literal is now folded at the
@@ -2639,12 +2686,22 @@ Remaining implementation or secondary choices:
   pointers whose target is not an all-`<-` Loi flow remain shim-only. Typed
   `callback(T, ...) => R` now covers Loi flows; `printf` is a variadic intrinsic
   and Loi `choice` covers tagged unions with safe payloads.
-- Define the byte-slice/`cstr` conversion surface beyond string literals.
+- ~~Define the byte-slice/`cstr` conversion surface beyond string literals.~~
+  **Resolved on 2026-12-01 (OPEN-05):** `as` converts `cstr` ↔ `[u8]` for any
+  expression through `loi_cstr_to_slice` / `loi_slice_to_cstr`, not only string
+  literals; see `tests/codegen.rs::cstr_to_slice_cast_runs` and
+  `slice_to_cstr_cast_runs`.
 - Extend escape analysis beyond lexical blocks if programs need block-local
   slices to outlive their block without `alloc`.
-- Revisit `<-` composite passing if concurrency or observable aliasing is ever
+- ~~Revisit `<-` composite passing if concurrency or observable aliasing is ever
   introduced; today the C backend passes by value and the checker enforces
-  read-only use.
+  read-only use.~~ **Decided on 2026-12-01 (OPEN-06):** no second ABI is
+  introduced; `<-` composites stay by value and read-only. Revisit only if
+  concurrency or observable aliasing appears.
+- ~~`OPEN-07`: release naming for generic resources.~~ **Resolved on
+  2026-12-01:** the generic instance is mangled before the checker, so
+  `Box<i32>` derives `box__i32_release`; `tests/guard.rs` and `tests/modules.rs`
+  cover the convention and module-qualified names.
 - Finish or remove the IR/ASM drafts. Until then `--emit-ir` stays diagnostic
   and `--emit-asm` stays rejected.
 - ~~`--error-format json` emits no `[]` for a clean check.~~ **Resolved on

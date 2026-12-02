@@ -165,33 +165,37 @@ fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> 
                 fields,
             });
         }
-        ConstValue::Mark {
-            name: _,
-            variant: _,
-        } => {
-            // Marks as unquote values are not yet supported; direct use of splice
-            // with a flow returning Code is the recommended pattern.
-            return Err(ConstError::new(
-                span,
-                "marks cannot be unquoted directly; use `splice` with a `comptime flow => Code`",
-            ));
+        ConstValue::Mark { name, variant } => {
+            return Ok(ExprKind::Member {
+                base: Box::new(Expr::new(ExprKind::Ident(name), span)),
+                field: variant,
+            });
         }
         ConstValue::Choice {
-            name: _,
-            variant: _,
-            payload: _,
+            name,
+            variant,
+            payload,
         } => {
-            // Choices as unquote values are not yet supported; direct use of splice
-            // with a flow returning Code is the recommended pattern.
-            return Err(ConstError::new(
-                span,
-                "choices cannot be unquoted directly; use `splice` with a `comptime flow => Code`",
-            ));
+            let payload = const_to_expr(*payload, span)?;
+            return Ok(ExprKind::Call {
+                callee: Box::new(Expr::new(
+                    ExprKind::Member {
+                        base: Box::new(Expr::new(ExprKind::Ident(name), span)),
+                        field: variant,
+                    },
+                    span,
+                )),
+                type_args: Vec::new(),
+                args: vec![CallArg {
+                    direction: Direction::In,
+                    value: Expr::new(payload, span),
+                }],
+            });
         }
         _ => {
             return Err(ConstError::new(
                 span,
-                "only scalar constants can be unquoted",
+                "only scalar, slice, shape, mark and choice constants can be unquoted",
             ));
         }
     };

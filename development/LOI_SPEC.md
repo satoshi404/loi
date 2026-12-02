@@ -324,6 +324,7 @@ protect {
 - Static and dynamic checks must prevent escape.
 - **Implementation:** `protect` is a bump arena that grows in chunks. `--arena-size BYTES` (default 64 MiB) sets the size of the first chunk, not a hard cap. Later chunks grow geometrically, and an allocation larger than the current chunk gets a dedicated chunk. Chunks are never moved or freed, so slices already handed out stay valid; leaving the block restores the arena offset. The arena is process-global and not thread-safe.
 - **Implementation:** the unguarded-allocation check treats only `main` as an entry point. An uncalled helper may rely on its caller's `protect` regardless of visibility, so exported library allocators can be `open`; Loi call sites are still checked through the call graph. A foreign caller must supply the `protect` region by contract.
+- **Implementation:** allocation escape is tracked across the call boundary. A call result whose callee allocates without its own `protect` and whose type may contain a slice is tainted with the caller's active region. A `->`/`<->` argument is tainted when the callee's effect summary lists a written path that may contain a slice, so a callee that only mutates an unrelated scalar field does not taint the argument.
 
 ### 4.6 Visibility
 
@@ -444,7 +445,7 @@ These rules were added to unblock real programs and are implemented and tested. 
 - Comparisons are structural: both operands must have the same type (numeric operands of different widths coerce to their common type). A shape compares fields in declaration order; a choice compares the active variant first, then its payload; a slice compares length and then elements. `[u8]` slices compare bytes by content, not pointer identity.
 - `<`, `<=`, `>` and `>=` use the same lexicographic rule for numbers, `bool`, marks, `cstr`, shapes, choices and slices of orderable elements. `cstr` compares as a NUL-terminated byte string. `opaque` handles have identity but no order, and `callback` values are neither comparable nor orderable.
 - The checker, monomorphizer and C backend share this rule through `types::ComparisonCaps`/`ComparisonEnv`. The backend emits on-demand `loi_eq_*`/`loi_ord_*` helpers; `[u8]` keeps the `loi_slice_eq` fast path.
-- **Implementation limit:** compile-time (`comptime`/global initializer) comparisons still require numeric `ConstValue`s; ordering a composite at compile time reports `comparison requires numeric compile-time values` (see `FRICTION.md`). Runtime comparisons are unaffected.
+- **Implementation limit:** compile-time equality (`comptime`/global initializer) is structural for slices, shapes, marks and choices, but ordering still requires numeric `ConstValue`s; ordering a composite at compile time reports `comparison requires numeric compile-time values` (see `FRICTION.md`). Runtime comparisons are unaffected.
 
 **Builtin intrinsics and standard library**
 
@@ -698,11 +699,11 @@ identifiers, not keywords, and an unknown name is a parse error.
 
 ### 5.1b Code as a value — comptime templates
 
-**Decision:** `Code` is a comptime-only type holding a block of Loi statements. `quote { ... }` constructs it inside a `comptime flow`; `unquote(expr)` injects a scalar compile-time value into a quoted block; `splice expr` evaluates a `Code`-producing expression at compile time and inserts its statements into the caller. The canonical spelling is in [`SINTAXE.md`](../SINTAXE.md) §5.5a.
+**Decision:** `Code` is a comptime-only type holding a block of Loi statements. `quote { ... }` constructs it inside a `comptime flow`; `unquote(expr)` injects a compile-time value into a quoted block; `splice expr` evaluates a `Code`-producing expression at compile time and inserts its statements into the caller. The canonical spelling is in [`SINTAXE.md`](../SINTAXE.md) §5.5a.
 
 - `Code` is data, not a runtime value. It has no C representation, is not comparable, and cannot be stored in a runtime variable or returned by an ordinary flow.
 - `quote` is valid only in a `comptime flow`. Quoted statements are code data, not executed by the comptime evaluator; only the inner expression of an `unquote` is evaluated. Misplaced `quote` or `unquote` is reported before expansion.
-- An `unquote` inner expression must evaluate to a scalar constant. Composite constants and nested `Code` values are rejected with distinct diagnostics; the canonical messages are listed in `SINTAXE.md` §5.5a.
+- An `unquote` inner expression must evaluate to a constant that can be reconstructed as an expression: scalars, slices, shapes, marks and choices. Nested `Code` values are rejected with a distinct diagnostic; the canonical messages are listed in `SINTAXE.md` §5.5a.
 - `splice` requires a comptime expression whose value is `Code`. Any other value, or an evaluation failure, is rejected with the underlying reason attached as help.
 - Expansion runs after module resolution but before monomorphization, type checking, linting and both backends. Every later phase sees the expanded program. Comptime flows that produce `Code` are stripped before C and LLVM emission because they have no runtime body.
 - Templates insert already-instantiated statements. There is no hygiene or generated-name facility: identifiers written in a quoted block resolve at the splice site, and a splice expression cannot depend on runtime state.

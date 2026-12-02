@@ -3933,6 +3933,44 @@ impl Checker {
         Ty::Slice(Box::new(Ty::U8))
     }
 
+    /// Whether an allocating callee may store that allocation into `index`.
+    ///
+    /// The flow summary records the paths written by the callee. Only writes
+    /// whose type can carry a slice are considered, so a helper that allocates
+    /// into one output while touching a scalar field of another `<->` argument
+    /// does not taint the unrelated argument. Unknown summaries stay
+    /// conservative for every slice-containing parameter.
+    fn callee_writes_allocation_to(&self, name: &str, index: usize) -> bool {
+        let Some(summary) = self.summary(name) else {
+            return false;
+        };
+        if summary.unknown_effects {
+            return true;
+        }
+        if !summary.unguarded_allocations {
+            return false;
+        }
+        let Some(param) = summary.params.get(index) else {
+            return false;
+        };
+        let param_ty = self
+            .functions
+            .get(name)
+            .and_then(|signature| signature.params.get(index))
+            .map(|param| &param.ty);
+        param
+            .writes
+            .iter()
+            .chain(param.inits.iter())
+            .chain(param.moves.iter())
+            .any(
+                |path| match param_ty.and_then(|ty| self.type_at_path(ty, path)) {
+                    Some(ty) => self.type_contains_slice(&ty),
+                    None => true,
+                },
+            )
+    }
+
     /// Carry protect-region taints from consumed `inout` arguments to `out`
     /// arguments of the same call.
     ///
@@ -4257,6 +4295,19 @@ impl Checker {
                             param.name, info.ty, param.ty
                         ),
                     );
+                }
+                // A callee that allocates without its own `protect` uses the
+                // caller's region. When it writes that allocation into a
+                // `<->` parameter, the caller's storage now points into the
+                // active region; check it exactly like an `->` argument.
+                if may_allocate
+                    && self.type_contains_slice(&info.ty)
+                    && self.callee_writes_allocation_to(callee, param_index)
+                    && let Some(region) = self.current_protect_region()
+                {
+                    let destination = self.home_region_of(&info);
+                    self.check_region_escape(destination, &[region], arg.value.span);
+                    self.set_place_regions(&info, &[region]);
                 }
                 None
             }
@@ -4956,6 +5007,22 @@ impl Checker {
                     && self
                         .summary(name)
                         .is_some_and(|summary| summary.clone_allocations)
+                    && let Some(region) = self.current_protect_region()
+                {
+                    regions.push(region);
+                }
+                // An allocating callee without its own `protect` allocates in
+                // the caller's active region. A slice-containing result points
+                // into that region even though the allocation happened across
+                // the call boundary.
+                if let ExprKind::Ident(name) = &callee.kind
+                    && self
+                        .summary(name)
+                        .is_some_and(|summary| summary.unguarded_allocations)
+                    && self
+                        .functions
+                        .get(name)
+                        .is_some_and(|signature| self.type_contains_slice(&signature.return_type))
                     && let Some(region) = self.current_protect_region()
                 {
                     regions.push(region);

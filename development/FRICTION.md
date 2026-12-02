@@ -152,12 +152,14 @@ on whole-shape needles and `vec_sort<T>`/`vec_binary_search<T>` declare
 priority, status, id and label. Checker, monomorphizer and C backend share the
 rule via `types::ComparisonCaps`/`ComparisonEnv`.
 
-Still open: compile-time comparison of non-numeric values. `const_eval`'s
-`compare_values` remains numeric-only, so ordering a shape, mark or slice in a
-`comptime` expression or global initializer reports
+Still open: compile-time **ordering** of non-numeric values. `const_eval`'s
+`compare_values` is numeric-only for `<`, `<=`, `>` and `>=`, so ordering a
+shape, mark or slice in a `comptime` expression or global initializer reports
 `comparison requires numeric compile-time values`; runtime comparisons are
-unaffected. `math_min<T>`/`math_max<T>`/`math_sum<T>` still require numeric `T`
-because they perform arithmetic, not because ordering is unavailable.
+unaffected. Compile-time `==`/`!=` are structural for slices, shapes, marks and
+choices (Frente 5, 2026-12-01). `math_min<T>`/`math_max<T>`/`math_sum<T>` still
+require numeric `T` because they perform arithmetic, not because ordering is
+unavailable.
 
 ### Generic sum types cannot be `choice` declarations
 
@@ -939,17 +941,15 @@ Attempted design: unquote a slice constant to build a statement, and unquote a
 `quote` result from inside another `quote`. The exact diagnostic help is:
 
 ```text
-only scalar constants can be unquoted
 a 'Code' value cannot be unquoted as an expression; use 'splice'
 ```
 
-`unquote` evaluates its inner expression at compile time and writes the result
-back as a literal expression. Only integers, unsigned integers, floats, bools
-and string/cstr values have a literal form. Composites would need a full
-AST-to-source printer with precedence and ownership rules; a nested `Code`
-value is a block, so it must be inserted with `splice`. The positive example is
-`examples/code_as_value.loi`; the two negative cases are pinned in
-`tests/checker.rs`.
+`unquote` evaluates its inner expression at compile time and reconstructs the
+result in the quoted block. Integers, unsigned integers, floats, bools,
+string/cstr values, slices and shapes have a literal form, and marks/choices are
+rebuilt as their value expressions (Frente 5, 2026-12-01). A nested `Code` value
+is a block, so it must be inserted with `splice`. The positive example is
+`examples/code_as_value.loi`; the negative case is pinned in `tests/checker.rs`.
 
 Language requirement for lifting the limit: expression-level AST splicing
 (`unquote_ast`) with a defined precedence contract. Not planned.

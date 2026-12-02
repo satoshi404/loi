@@ -153,23 +153,30 @@ backend, a paridade é provada pelos dois builds e pelo teste de comparação;
 pipeline multi-objeto para instâncias genéricas também foi necessária para
 `loi make` (ver `DECISIONS.md` e `PROGRESS.md`).
 
-## Frente 5 — limitações semânticas (fila)
+## Frente 5 — limitações semânticas
 
-Prioridade sugerida, da mais estrutural para a mais local:
+Status após o fechamento (2026-12-01):
 
-1. **Capacidade de slice:** `xs.len` é gravável sem checagem contra capacidade
-   (`PROGRESS.md:2141-2143`; contrato `OPEN-02` em `CONTRACTS.md`).
-2. **Escape interprocedural:** análise de `protect` é léxica e conservadora
-   (`PROGRESS.md:2139-2144`).
-3. **Taint via `<->`:** não rastreado em callees que apenas mutam storage
-   (`PROGRESS.md:2132-2135`; `CONTRACT-PROT-002`).
-4. **Ownership whole-path:** inicialização de qualquer campo inicializa o todo;
-   loops são tratados como possivelmente zero vezes (`PROGRESS.md:2121-2124`).
-5. **Comptime:** limite de 1M passos / 64 chamadas (`const_eval.rs:264-266`),
-   comparação só numérica (`const_eval.rs:1600-1603`), `unquote` só escalar
-   (`SINTAXE.md:463-468`).
-6. **Genéricos:** profundidade máxima 64 (`monomorphize.rs:33`), templates não
-   usados checados só com `i32`.
+1. **Capacidade de slice:** RESOLVIDO — `xs.len` acima da capacidade trap em
+   C11/LLVM via tabela lateral; ver `CONTRACT-PROT-003` e `DECISIONS.md`
+   2026-11-30.
+2. **Escape interprocedural:** RESOLVIDO para o caso de alocação — resultados de
+   callees com `unguarded_allocations` que contêm slice herdam a região do
+   chamador, e a escrita `<->` de uma alocação é checada no sítio da chamada
+   (`src/checker.rs`, `CONTRACT-PROT-002`). O resto da análise de `protect`
+   continua lexical por decisão de projeto.
+3. **Taint via `<->`:** RESOLVIDO — o resumo de efeitos do callee
+   (`writes`/`inits`/`moves`) decide quais parâmetros `<->` recebem a alocação;
+   ver `CONTRACT-PROT-002`.
+4. **Ownership whole-path:** DECISÃO ACEITA — inicialização de qualquer campo
+   inicializa o valor inteiro e loops são tratados como possivelmente zero
+   vezes; ver `CONTRACT-OWN-003`.
+5. **Comptime:** RESOLVIDO — comparação estrutural de slices, shapes, marks e
+   choices, e `unquote` aceita todos esses valores (`src/const_eval.rs`). Os
+   limites de 1M passos / 64 chamadas permanecem como proteção anti-divergência.
+6. **Genéricos:** profundidade máxima 64 permanece como proteção; templates não
+   usados continuam checados com `i32` para validar o corpo. A convenção de
+   release para recursos genéricos está resolvida (`OPEN-07`).
 
 ## Inventário rápido de outras limitações
 

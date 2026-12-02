@@ -782,6 +782,37 @@ fn allocation_taints_follow_a_consumed_inout_argument_into_an_out_argument() {
 }
 
 #[test]
+fn allocation_taints_follow_an_inout_argument_written_by_an_allocating_callee() {
+    assert_message(
+        "shape Particle [\n    mass: f64\n]\n\nflow fill\n    <-> dst: [Particle]\n{\n    alloc(-> dst, Particle, 1)\n}\n\nflow main {\n    mut b: [Particle] <- [Particle:]\n    protect {\n        fill(<-> b)\n    }\n}\n",
+        "value allocated inside 'protect' escapes the block",
+    );
+
+    assert_clean(
+        "shape Particle [\n    mass: f64\n]\n\nflow fill\n    <-> dst: [Particle]\n{\n    alloc(-> dst, Particle, 1)\n}\n\nflow main {\n    protect {\n        mut b: [Particle] <- [Particle:]\n        fill(<-> b)\n    }\n}\n",
+    );
+}
+
+#[test]
+fn allocation_taints_do_not_follow_scalar_writes_to_an_unrelated_inout_argument() {
+    assert_clean(
+        "shape Particle [\n    mass: f64\n]\n\nshape Vec2 [\n    x: i32\n]\n\nflow mix\n    <-> v: Vec2\n    -> out: [Particle]\n{\n    v.x += 1\n    alloc(-> out, Particle, 1)\n}\n\nflow main {\n    mut v: Vec2 <- Vec2[ x: 0 ]\n    protect {\n        mut out: [Particle]\n        mix(<-> v, -> out)\n    }\n}\n",
+    );
+}
+
+#[test]
+fn allocation_taints_follow_the_result_of_an_allocating_callee() {
+    assert_message(
+        "shape Particle [\n    mass: f64\n]\n\nflow fill\n    => [Particle]\n{\n    mut ps: [Particle]\n    alloc(-> ps, Particle, 1)\n    => ps\n}\n\nflow main {\n    mut b: [Particle] <- [Particle:]\n    protect {\n        b = fill()\n    }\n}\n",
+        "value allocated inside 'protect' escapes the block",
+    );
+
+    assert_clean(
+        "shape Particle [\n    mass: f64\n]\n\nflow fill\n    => [Particle]\n{\n    mut ps: [Particle]\n    alloc(-> ps, Particle, 1)\n    => ps\n}\n\nflow main {\n    protect {\n        mut b: [Particle] <- [Particle:]\n        b = fill()\n    }\n}\n",
+    );
+}
+
+#[test]
 fn allocation_taints_follow_a_consumed_inout_argument_into_a_composite_result() {
     assert_message(
         "shape Particle [\n    mass: f64\n]\n\nflow take\n    <-> src: [Particle]\n    => [Particle]\n{\n    => src\n}\n\nflow main {\n    mut b: [Particle]\n    protect {\n        mut a: [Particle]\n        alloc(-> a, Particle, 1)\n        b = take(<-> a)\n    }\n}\n",
@@ -1999,6 +2030,21 @@ fn comptime_explicit_casts_still_truncate() {
 }
 
 #[test]
+fn comptime_equality_compares_slices_shapes_and_mark_choices_structurally() {
+    assert_clean(
+        "shape Point [ x: i32, y: i32 ]\nopen mark Mode [ Fast, Safe ]\nopen choice Result [ Ok: i32, Err: i32 ]\n\nSAME_POINT: bool <- comptime Point[ x: 1, y: 2 ] == Point[ x: 1, y: 2 ]\nDIFF_POINT: bool <- comptime Point[ x: 1, y: 2 ] != Point[ x: 2, y: 1 ]\nSAME_SLICE: bool <- comptime [i32: 1, 2] == [i32: 1, 2]\nDIFF_SLICE: bool <- comptime [i32: 1, 2] != [i32: 2, 1]\nSAME_MARK: bool <- comptime Mode.Fast == Mode.Fast\nDIFF_MARK: bool <- comptime Mode.Fast != Mode.Safe\nSAME_CHOICE: bool <- comptime Result.Ok(7) == Result.Ok(7)\nDIFF_CHOICE: bool <- comptime Result.Ok(7) != Result.Ok(8)\n\nflow main\n    => i32\n{\n    if SAME_POINT and DIFF_POINT and SAME_SLICE and DIFF_SLICE and SAME_MARK and DIFF_MARK and SAME_CHOICE and DIFF_CHOICE {\n        => 0\n    }\n    => 1\n}\n",
+    );
+}
+
+#[test]
+fn comptime_structural_comparison_does_not_allow_ordering() {
+    assert_message(
+        "shape Point [ x: i32, y: i32 ]\n\nA: bool <- comptime Point[ x: 1, y: 2 ] < Point[ x: 2, y: 1 ]\n\nflow main\n    => i32\n{\n    => A as i32\n}\n",
+        "comparison requires numeric compile-time values",
+    );
+}
+
+#[test]
 fn comptime_unsigned_arithmetic_wraps_at_its_width() {
     assert_clean(
         "U: u8 <- comptime 250 + 10\nV: u8 <- comptime 255 - 255\nW: u8 <- comptime 200 as u8\n\nflow main\n    => i32\n{\n    => U as i32 + V as i32 + W as i32\n}\n",
@@ -2464,11 +2510,23 @@ fn splice_requires_a_comptime_code_value() {
 }
 
 #[test]
-fn unquote_accepts_only_scalar_constants() {
-    // Verify that unquote can now accept composite values like slices
-    // (previously rejected with "only scalar constants can be unquoted")
-    messages(
+fn unquote_accepts_scalar_and_composite_constants() {
+    // Slice and shape constants are reconstructed as literal expressions.
+    assert_clean(
         "comptime flow bad\n    => Code\n{\n    => quote {\n        xs <- unquote([1, 2])\n    }\n}\n\nflow main {\n    splice bad()\n}\n",
+    );
+    assert_clean(
+        "shape Point [ x: i32, y: i32 ]\n\ncomptime flow bad\n    => Code\n{\n    => quote {\n        p <- unquote(Point[ x: 1, y: 2 ])\n        print_int(p.x)\n    }\n}\n\nflow main {\n    splice bad()\n}\n",
+    );
+}
+
+#[test]
+fn unquote_accepts_mark_and_choice_constants() {
+    assert_clean(
+        "open mark Mode [ Fast, Safe ]\n\ncomptime flow bad\n    => Code\n{\n    => quote {\n        m <- unquote(Mode.Fast)\n        if m == Mode.Fast {\n            print_int(1)\n        }\n    }\n}\n\nflow main {\n    splice bad()\n}\n",
+    );
+    assert_clean(
+        "open choice Result [ Ok: i32, Err: i32 ]\n\ncomptime flow bad\n    => Code\n{\n    => quote {\n        r <- unquote(Result.Ok(7))\n        if r is Result.Ok {\n            print_int(r.Ok)\n        }\n    }\n}\n\nflow main {\n    splice bad()\n}\n",
     );
 }
 

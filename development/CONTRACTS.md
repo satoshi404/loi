@@ -72,15 +72,15 @@ Formato de cada contrato: descrição, fase, pré-condição, permitido, proibid
 - **Permitido:** escrita de qualquer campo de uma saída `->` inicializa o valor inteiro; junção consumido+vivo mantém estado conservador; loops podem executar zero vezes.
 - **Proibido:** uso de valor parcialmente movido em caminho que ainda depende do campo consumido; escape de partially-consumed value via `<-` com leitura sobre campo consumido.
 - **Testes:** `tests/checker.rs` (path-sensitive consumption/read summaries), `tests/views.rs`, `src/checker.rs::flow_integration_tests::nested_consumption_is_applied_at_the_call_site`, `nested_read_summary_detects_a_moved_field`.
-- **C11/LLVM:** ✓ / parcial. **Spec:** `PROGRESS.md` (limitação documentada), `LOI_SPEC.md` §4.2. **Status:** cobertura existente ampliada para composição de caminhos aninhados (ver `AUDIT_DATA_FLOW.md`); moves, taints e loans do estado transiente usam `DataPath` e a mesma regra `may_overlap` (FASE 3, `DECISIONS.md` 2026-11-25).
+- **C11/LLVM:** ✓ / parcial. **Spec:** `PROGRESS.md` (limitação documentada), `LOI_SPEC.md` §4.2. **Status:** DECISÃO ACEITA — a inicialização é whole-path (escrever um campo inicializa o valor inteiro) e loops são tratados como possivelmente zero vezes, como já listado em *Permitido*. Cobertura ampliada para composição de caminhos aninhados (ver `AUDIT_DATA_FLOW.md`); moves, taints e loans do estado transiente usam `DataPath` e a mesma regra `may_overlap` (FASE 3, `DECISIONS.md` 2026-11-25).
 
 ## CONTRACT-DIR-001 — `<-` é leitura
 
 - **Fase:** checker.
-- **Permitido:** ler parâmetro; passar `<-` para flow que só lê.
-- **Proibido:** escrever through `<-`; mover valor emprestado; aliases que permitam escrita.
-- **Testes:** `tests/checker.rs::checks_parameter_directions_at_call_sites`.
-- **C11/LLVM:** ✓ / parcial. **Spec:** `SINTAXE.md` §3; `LOI_SPEC.md` §4.2.
+- **Permitido:** ler parâmetro; passar `<-` para flow que só lê; passar composto `<-` por valor (headers de slice continuam apontando para o storage do chamador).
+- **Proibido:** escrever through `<-`; mover valor emprestado; aliases que permitam escrita; observar mutações no composto lido.
+- **Testes:** `tests/checker.rs::checks_parameter_directions_at_call_sites`, `tests/llvm.rs` (paridade de direções).
+- **C11/LLVM:** ✓ / parcial. **Spec:** `SINTAXE.md` §3 e «Directions»; `LOI_SPEC.md` §4.2; `DECISIONS.md` 2026-11-10. **Status:** DECISÃO ACEITA para `OPEN-06` — o C11 passa compostos `<-` por valor e o checker garante uso somente-leitura; como não há aliasing observável em código single-threaded, não é necessário introduzir ABI de endereço para `<-`.
 
 ## CONTRACT-DIR-002 — `->` inicializa saída do chamador
 
@@ -145,15 +145,15 @@ Formato de cada contrato: descrição, fase, pré-condição, permitido, proibid
 - **Permitido:** `xs.len = n` e `xs.len += n` quando `n <= cap`; `alloc` registra `cap`; fatias sem entrada na tabela interna (literal, `view`, I/O, `clone`, shim) usam `cap == len`. Sair de `protect` restaura as entradas criadas na região.
 - **Proibido:** escrever `n > cap`, expor `.cap`, criar intrinsic, sintaxe ou API pública nova.
 - **Testes:** `tests/slice_capacity.rs` (4 testes C11 ↔ LLVM, inclusive `protect` aninhado); `tests/abi_golden.rs`, `tests/bindgen.rs`, `tests/llvm.rs::process_shims_link_in_both_backends`.
-- **C11/LLVM:** ✓ / ✓. **Spec:** `LOI_SPEC.md` §4 «Length» e §6.2; `SINTAXE.md` §12; `DECISIONS.md` 2026-11-30 (tabela lateral). **Status:** IMPLEMENTADO — provisório sob `OPEN-02`.
+- **C11/LLVM:** ✓ / ✓. **Spec:** `LOI_SPEC.md` §4 «Length» e §6.2; `SINTAXE.md` §12; `DECISIONS.md` 2026-11-30 (tabela lateral). **Status:** RESOLVIDO para `OPEN-02` — a escrita acima da capacidade trap em runtime nos dois backends. A tabela lateral preserva o ABI de dois campos; uma capacidade de primeira classe continua possível como evolução futura, mas o comportamento atual é contrato fechado.
 
 ## CONTRACT-PROT-002 — Taint através de `<->`
 
 - **Fase:** checker.
-- **Permitido:** propagar taint de `protect` para saídas que podem conter slice; conservadorismo em calls desconhecidos.
-- **Proibido:** perder taint quando helper apenas muta armazenamento `<->` (limitação conhecida).
-- **Testes:** `tests/checker.rs` (protect taint), `tests/codegen.rs`.
-- **C11/LLVM:** ✓ / parcial. **Spec:** `PROGRESS.md` (limitação documentada). **Status:** OPEN — decidir se a aproximação é contrato ou bug.
+- **Permitido:** propagar taint de `protect` para saídas que podem conter slice; conservadorismo em calls desconhecidos; propagar o taint quando um callee sem `protect` próprio escreve uma alocação num parâmetro `<->`.
+- **Proibido:** perder taint quando helper apenas muta armazenamento `<->`; taintar um parâmetro cujos caminhos escritos não podem conter slice.
+- **Testes:** `tests/checker.rs::allocation_taints_follow_an_inout_argument_written_by_an_allocating_callee`, `allocation_taints_do_not_follow_scalar_writes_to_an_unrelated_inout_argument`, `allocation_taints_follow_the_result_of_an_allocating_callee`, `allocation_taints_follow_a_consumed_inout_argument_into_an_out_argument`.
+- **C11/LLVM:** ✓ / parcial. **Spec:** `PROGRESS.md`; `LOI_SPEC.md` §4.9. **Status:** RESOLVIDO — a escrita `<->` é coberta pelo resumo de efeitos do callee (`writes`/`inits`/`moves`), então só parâmetros que podem receber slice são taintados; results de callees com alocação não guardada também herdam a região do chamador.
 
 ## CONTRACT-GUARD-001 — Release exatamente uma vez
 
@@ -169,7 +169,7 @@ Formato de cada contrato: descrição, fase, pré-condição, permitido, proibid
 - **Permitido:** `<Shape>_release` exato; nome manglado para instância genérica (`Box<i32>` → `box__i32_release`).
 - **Proibido:** tipo qualificado resolvido para nome não manglado; assinatura incompatível.
 - **Testes:** `tests/guard.rs::guard_accepts_a_generic_shape_type_after_monomorphization`, `tests/modules.rs::guard_with_qualified_shape_resolves_its_release_flow`.
-- **C11/LLVM:** ✓ / n/a. **Spec:** `LOI_SPEC.md` §4.5; `DECISIONS.md`. **Status:** OPEN-07 (convenção de mangling para recursos genéricos).
+- **C11/LLVM:** ✓ / n/a. **Spec:** `LOI_SPEC.md` §4.5; `DECISIONS.md`. **Status:** RESOLVIDO para `OPEN-07` — a instância genérica recebe o nome manglado antes do checker (`Box<i32>` → `Box__i32`), e `release_flow_name_for` aplica snake_case a esse nome (`box__i32_release`). O teste nomeia exatamente esse fluxo e o módulo qualificado mantém o prefixo.
 
 ## CONTRACT-TYPE-001 — Tipos, coercion e casts
 
@@ -267,12 +267,12 @@ Formato de cada contrato: descrição, fase, pré-condição, permitido, proibid
 - **AUD-016 / CONTRACT-OWN-003:** move antes de `break`/`continue` em loop.
 - **AUD-017 / CONTRACT-EFF-001:** `<-` de composto parcialmente movido para extern flow.
 
-## Contratos ainda em aberto
+## Contratos resolvidos até a Frente 5
 
-- **CONTRACT-PROT-002:** taint de `protect` através de `<->` — aproximação conservadora atual é contrato ou lacuna a corrigir? (sem mudança nesta auditoria)
+- **CONTRACT-PROT-002:** resolvido — o taint de `protect` segue parâmetros `<->` escritos por callees que alocam e também resultados de callees com alocação não guardada. Ver a seção do contrato e `DECISIONS.md` 2026-12-01.
 - **CONTRACT-TYPE-003:** resolvido — mark/choice como argumento direto passam a ser tratados como valores (AUD-014).
 - **CONTRACT-TYPE-001 / OPEN-04:** resolvido — literal negativo é dobrado na largura esperada nos dois backends (AUD-015).
-- **CONTRACT-GUARD-002 / OPEN-07:** convenção de release para recursos genéricos.
-- **OPEN-02:** resolvido provisoriamente na Frente 5 — escrita além da capacidade trap em C11/LLVM; veja `CONTRACT-PROT-003`. Uma capacidade de primeira classe ainda poderia substituir a tabela lateral.
-- **OPEN-05:** conversão slice ↔ `cstr` além de literais.
-- **OPEN-06:** `<-` de composto (endereço vs valor no C11).
+- **CONTRACT-GUARD-002 / OPEN-07:** resolvido — a instância genérica é manglada antes do checker e o nome de release derivado (`Box<i32>` → `box__i32_release`) é encontrado pelos testes de `guard`.
+- **OPEN-02:** resolvido — escrita além da capacidade trap em C11/LLVM; veja `CONTRACT-PROT-003`. Uma capacidade de primeira classe continua possível como evolução, mas o comportamento atual é contrato fechado.
+- **OPEN-05:** resolvido — `as` converte `cstr` ↔ `[u8]` por helpers `loi_cstr_to_slice` / `loi_slice_to_cstr`, não só literais; ver `tests/codegen.rs`.
+- **OPEN-06:** resolvido como decisão de linguagem — o C11 passa compostos `<-` por valor e o checker garante uso somente-leitura; ver `CONTRACT-DIR-001` e `DECISIONS.md`.
