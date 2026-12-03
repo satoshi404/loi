@@ -6,9 +6,13 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#0a0e14">
   <title>Loi — a flow-shaped systems language</title>
-  <meta name="description" content="Loi is a compiled systems language built around explicit directions, single ownership and lexical memory regions. Canonical Flow Syntax, a C11 backend and a real playground.">
+  <meta name="description" content="Loi is a compiled systems language with explicit data flow, single ownership, and lexical memory regions. Features: canonical Flow Syntax, C11 & LLVM backends, LSP, WebAssembly playground, and zero-cost abstractions.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" as="style" href="assets/site.css">
   <link rel="stylesheet" href="assets/site.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -16,11 +20,11 @@
   <header class="site-header">
     <div class="container nav">
       <a class="brand" href="index.html" aria-label="Loi home">
-        <span class="brand-mark"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
+        <span class="brand-mark" aria-hidden="true"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
         <span>Loi</span>
-        <span class="brand-badge">v0.2</span>
+        <span class="brand-badge">v0.2.0</span>
       </a>
-      <nav class="nav-links" aria-label="Primary">
+      <nav class="nav-links" aria-label="Primary navigation">
         <a href="docs.html">Documentation</a>
         <a href="docs.html#language">Language</a>
         <a href="docs.html#ownership">Ownership</a>
@@ -29,7 +33,7 @@
       </nav>
       <div class="nav-actions">
         <a class="btn btn-primary btn-small" href="playground.html">Try Loi</a>
-        <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false">
+        <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="nav-links">
           <span></span>
         </button>
       </div>
@@ -37,11 +41,11 @@
   </header>
 
   <main id="main">
-    <section class="hero">
+    <section class="hero" aria-labelledby="hero-title">
       <div class="container hero-grid">
         <div>
-          <span class="eyebrow"><span class="dot"></span> Loi Flow Syntax · canonical</span>
-          <h1>Program like <span class="gradient-text">data flows.</span></h1>
+          <span class="eyebrow" aria-hidden="true"><span class="dot"></span> Loi Flow Syntax · canonical</span>
+          <h1 id="hero-title">Program like <span class="gradient-text">data flows.</span></h1>
           <p class="hero-lead">
             Loi is a compiled systems language where every signature states what comes in
             and what goes out. <strong>Brackets are data, braces are scopes, arrows are movement.</strong>
@@ -52,9 +56,10 @@
             <a class="btn" href="playground.html">Open playground <span aria-hidden="true">→</span></a>
           </div>
           <div class="hero-meta">
-            <span><i></i> C11 backend</span>
-            <span><i></i> 500+ automated tests</span>
-            <span><i></i> LSP + WebAssembly playground</span>
+            <span><i aria-hidden="true"></i> C11 &amp; LLVM backends</span>
+            <span><i aria-hidden="true"></i> 900+ automated tests</span>
+            <span><i aria-hidden="true"></i> LSP + WebAssembly playground</span>
+            <span><i aria-hidden="true"></i> Multi-file builds</span>
           </div>
         </div>
 
@@ -62,7 +67,7 @@
           <div class="code-window-bar">
             <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="code-filename">particle.loi</span>
-            <button class="code-copy" type="button" data-copy>copy</button>
+            <button class="code-copy" type="button" data-copy aria-label="Copy code">copy</button>
           </div>
           <pre><code class="language-loi" data-loi>shape Vec2 { x: f64, y: f64 }
 
@@ -100,8 +105,9 @@ open flow main
       </div>
     </section>
 
-    <section class="section-tight">
+    <section class="section-tight" aria-labelledby="stats-title">
       <div class="container">
+        <h2 id="stats-title" class="visually-hidden">Key statistics</h2>
         <div class="stats reveal">
           <div class="stat">
             <div class="stat-value">4</div>
@@ -119,15 +125,19 @@ open flow main
             <div class="stat-value">LLVM</div>
             <div class="stat-label">preferred backend</div>
           </div>
+          <div class="stat">
+            <div class="stat-value">900+</div>
+            <div class="stat-label">tests passing</div>
+          </div>
         </div>
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" aria-labelledby="why-loi">
       <div class="container">
         <div class="section-head reveal">
           <p class="section-kicker">Why Loi</p>
-          <h2>The language tells you where the data goes.</h2>
+          <h2 id="why-loi">The language tells you where the data goes.</h2>
           <p class="section-sub">
             Loi removes the hidden parts of systems programming: implicit copies,
             borrowed-forever values and cleanup you have to remember. The shape of a
@@ -205,11 +215,11 @@ open flow main
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" aria-labelledby="flow-syntax">
       <div class="container split">
         <div class="split-head reveal">
           <p class="section-kicker">The Flow Syntax</p>
-          <h2>Read the direction of every value.</h2>
+          <h2 id="flow-syntax">Read the direction of every value.</h2>
           <p>
             Loi's surface is built from three ideas: braces delimit scopes, brackets delimit
             data, and arrows show movement. The same glyphs appear in declarations, calls
@@ -242,7 +252,7 @@ open flow main
           <div class="code-window-bar">
             <span class="code-dots" aria-hidden="true"><i></i><i></i><i></i></span>
             <span class="code-filename">directions.loi</span>
-            <button class="code-copy" type="button" data-copy>copy</button>
+            <button class="code-copy" type="button" data-copy aria-label="Copy code">copy</button>
           </div>
           <pre><code class="language-loi" data-loi>// A flow declares its data flow up front.
 open flow normalize
@@ -270,11 +280,92 @@ open flow main
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" aria-labelledby="recent-features">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="section-kicker">New in v0.2.0</p>
+          <h2 id="recent-features">Recent additions</h2>
+          <p class="section-sub">
+            The compiler now supports user-declared variadic flows in both backends,
+            multi-file LLVM builds, and improved diagnostics.
+          </p>
+        </div>
+
+        <div class="feature-grid">
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4h12l4 4v12H4V4z"/><path d="M12 8v8M12 8l4 4M12 8l-4 4"/></svg>
+            </div>
+            <h3>Variadic flows</h3>
+            <p>
+              <code>flow count(... xs: i32) => u64 { => len(xs) }</code> —
+              trailing arguments collected into a slice. Works in C11 and LLVM.
+            </p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M8 12h8M12 8v8"/></svg>
+            </div>
+            <h3>LLVM multi-file builds</h3>
+            <p>
+              <code>loi build --backend llvm a.loi b.loi -o prog</code> —
+              compiles each file to an object and links them. Use <code>--obj-dir</code> for incremental builds.
+            </p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/></svg>
+            </div>
+            <h3>Color diagnostics</h3>
+            <p>
+              Compiler output now uses ANSI colors on Windows (via <code>ENABLE_VIRTUAL_TERMINAL_PROCESSING</code>),
+              respecting <code>NO_COLOR</code> and <code>CLICOLOR_FORCE</code>.
+            </p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v14H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg>
+            </div>
+            <h3>std::color</h3>
+            <p>
+              New module <code>stdlib/std/color.loi</code> with <code>color_wrap</code>,
+              <code>color_rgb</code>, named colors and styles — all pure Loi.
+            </p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg>
+            </div>
+            <h3>Help per command</h3>
+            <p>
+              <code>loi --help build</code> and <code>loi help build</code> show concise
+              per-command and per-option help. Unknown topics exit with code 2.
+            </p>
+          </article>
+
+          <article class="feature-card reveal">
+            <div class="feature-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h10M4 17h13"/></svg>
+            </div>
+            <h3>Slice capacity trap</h3>
+            <p>
+              <code>xs.len = n</code> now traps when <code>n &gt; capacity</code> with
+              identical message in both backends. <code>.cap</code> is internal.
+            </p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" aria-labelledby="quick-start">
       <div class="container">
         <div class="section-head reveal">
           <p class="section-kicker">Quick start</p>
-          <h2>From source to executable in three commands.</h2>
+          <h2 id="quick-start">From source to executable in three commands.</h2>
         </div>
 
         <div class="split">
@@ -331,11 +422,11 @@ open flow main
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" aria-labelledby="playground">
       <div class="container">
         <div class="section-head reveal">
           <p class="section-kicker">Playground</p>
-          <h2>Do código à janela, sem mudar de ferramenta.</h2>
+          <h2 id="playground">Do código à janela, sem mudar de ferramenta.</h2>
           <p class="section-sub">
             O mesmo botão Run compila programas de console, abre renderização raylib e toca áudio.
             Enquanto você edita, o servidor LSP escrito em Loi publica diagnósticos reais.
@@ -384,11 +475,11 @@ open flow main
       </div>
     </section>
 
-    <section class="section">
+    <section class="section" aria-labelledby="explore">
       <div class="container">
         <div class="section-head reveal">
           <p class="section-kicker">Explore</p>
-          <h2>Documentation, examples and a real playground.</h2>
+          <h2 id="explore">Documentation, examples and a real playground.</h2>
           <p class="section-sub">
             The playground compiles and runs code with the actual Loi compiler on a local
             Node server. The documentation covers the complete canonical language.
@@ -414,7 +505,7 @@ open flow main
             <div class="feature-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.5 2.8 8.5 7 10 4.2-1.5 7-5.5 7-10V6z"/><path d="m9 12 2 2 4-5"/></svg>
             </div>
-            <h3>Ownership & memory</h3>
+            <h3>Ownership &amp; memory</h3>
             <p><code>give</code>, <code>clone</code>, <code>protect</code> and the region model.</p>
           </a>
           <a class="feature-card reveal" href="docs.html#stdlib">
@@ -442,7 +533,7 @@ open flow main
       </div>
     </section>
 
-    <section class="section-tight">
+    <section class="section-tight" aria-labelledby="status">
       <div class="container">
         <div class="callout reveal">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
@@ -461,7 +552,7 @@ open flow main
       <div class="footer-grid">
         <div class="footer-brand">
           <a class="brand" href="index.html">
-            <span class="brand-mark"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
+            <span class="brand-mark" aria-hidden="true"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
             <span>Loi</span>
           </a>
           <p>A compiled systems language built around explicit flow, single ownership and lexical memory regions.</p>
@@ -489,7 +580,7 @@ open flow main
         </div>
       </div>
       <div class="footer-bottom">
-        <span><i></i> Loi 0.2.0 · Flow Syntax</span>
+        <span><i aria-hidden="true"></i> Loi 0.2.0 · Flow Syntax</span>
         <span>MIT OR Apache-2.0 · built with Rust and C11</span>
       </div>
     </div>

@@ -8,7 +8,11 @@
   <title>Playground — Loi</title>
   <meta name="description" content="Edit, check, format and run Loi in the browser. The playground drives the real Loi compiler on a local Node server.">
   <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" as="style" href="assets/site.css">
   <link rel="stylesheet" href="assets/site.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -16,11 +20,11 @@
   <header class="site-header">
     <div class="container nav">
       <a class="brand" href="index.html" aria-label="Loi home">
-        <span class="brand-mark"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
+        <span class="brand-mark" aria-hidden="true"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
         <span>Loi</span>
-        <span class="brand-badge">v0.2</span>
+        <span class="brand-badge">v0.2.0</span>
       </a>
-      <nav class="nav-links" aria-label="Primary">
+      <nav class="nav-links" aria-label="Primary navigation">
         <a href="docs.html">Documentation</a>
         <a href="docs.html#language">Language</a>
         <a href="docs.html#ownership">Ownership</a>
@@ -29,7 +33,7 @@
       </nav>
       <div class="nav-actions">
         <a class="btn btn-primary btn-small" href="docs.html#getting-started">Get started</a>
-        <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false">
+        <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="nav-links">
           <span></span>
         </button>
       </div>
@@ -37,23 +41,23 @@
   </header>
 
   <main id="main">
-    <section class="playground-page">
+    <section class="playground-page" aria-labelledby="playground-title">
       <div class="container">
         <div class="playground-head">
           <div>
             <p class="section-kicker">Playground</p>
-            <h1>Write Loi. Run the real compiler.</h1>
+            <h1 id="playground-title">Write Loi. Run the real compiler.</h1>
             <p>
-              Um editor real para o compilador real. Console, raylib e áudio usam o mesmo botão
-              Run; o servidor escolhe o alvo e abre uma janela WebAssembly quando o programa
-              desenha ou toca som. O LSP publica diagnósticos enquanto você edita.
+              A real editor for the real compiler. Console, raylib and audio use the same
+              Run button; the server picks the target and opens a WebAssembly window when
+              the program draws or plays sound. The LSP publishes diagnostics as you type.
             </p>
           </div>
           <div class="playground-status-group">
-            <span class="playground-status" id="playground-status">
+            <span class="playground-status" id="playground-status" aria-live="polite">
               <i aria-hidden="true"></i><span>Checking server…</span>
             </span>
-            <span class="playground-status" id="lsp-status">
+            <span class="playground-status" id="lsp-status" aria-live="polite">
               <i aria-hidden="true"></i><span>LSP off</span>
             </span>
           </div>
@@ -147,10 +151,10 @@ open flow main
         </div>
 
         <p class="playground-hint">
-          <kbd>Ctrl</kbd>+<kbd>Enter</kbd> roda, <kbd>Shift</kbd>+<kbd>Ctrl</kbd>+<kbd>Enter</kbd> checa,
-          <kbd>Tab</kbd> indenta. O LSP roda o servidor escrito em Loi e publica diagnósticos em
-          Problems. Programas rodam na máquina do servidor: use apenas localmente, com
-          <code>node website/server.mjs</code> após <code>cargo build</code>.
+          <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs, <kbd>Shift</kbd>+<kbd>Ctrl</kbd>+<kbd>Enter</kbd> checks,
+          <kbd>Tab</kbd> indents. The LSP runs the server written in Loi and publishes diagnostics in
+          Problems. Programs run on the server machine: use only locally, with
+          <code>node website/server.mjs</code> after <code>cargo build</code>.
         </p>
       </div>
     </section>
@@ -161,7 +165,7 @@ open flow main
       <div class="footer-grid">
         <div class="footer-brand">
           <a class="brand" href="index.html">
-            <span class="brand-mark"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
+            <span class="brand-mark" aria-hidden="true"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
             <span>Loi</span>
           </a>
           <p>A compiled systems language built around explicit flow, single ownership and lexical memory regions.</p>
@@ -189,7 +193,7 @@ open flow main
         </div>
       </div>
       <div class="footer-bottom">
-        <span><i></i> Loi 0.2.0 · Flow Syntax</span>
+        <span><i aria-hidden="true"></i> Loi 0.2.0 · Flow Syntax</span>
         <span>MIT OR Apache-2.0 · built with Rust and C11</span>
       </div>
     </div>
