@@ -1,0 +1,31 @@
+// Terminal styling is plain byte-string work: `std::color` wraps text in ANSI
+// SGR sequences and leaves the decision to use them to the caller. No shim and
+// no environment lookup are involved.
+//
+// Preferred: loi build examples/std_color.loi -o std_color
+import std::color
+
+open flow main
+    => i32
+{
+    protect {
+        label <- color::bold("build")
+        status <- color::green("ok")
+        print(label)
+        print(" ")
+        print(status)
+        print("\n")
+        // A caller that honors NO_COLOR can check before using a style.
+        warning <- color::yellow("warning")
+        if not color::styled(warning) {
+            => 1
+        }
+        print(warning)
+        print("\n")
+        // 24-bit foreground color: ESC[38;2;r;g;bm ... ESC[0m.
+        accent <- color::rgb("accent", 90, 160, 255)
+        print(accent)
+        print("\n")
+    }
+    => 0
+}

@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "include/raylib.h"
+#include "raylib.h"
 
 typedef struct loi_t_Vector2 loi_t_Vector2;
 struct loi_t_Vector2 {

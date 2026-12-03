@@ -259,7 +259,10 @@ fn assert_runtime_error(name: &str, imports: &[&str], body: &str, stderr: &str) 
         .output()
         .expect("built program should run");
     assert_eq!(run.status.code(), Some(1));
-    assert_eq!(String::from_utf8_lossy(&run.stderr), stderr);
+    // Runtime traps print the compiled source path; `{program}` keeps the
+    // temporary directory out of the expectation.
+    let expected = stderr.replace("{program}", &program.display().to_string());
+    assert_eq!(String::from_utf8_lossy(&run.stderr), expected);
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -588,7 +591,7 @@ fn view_rejects_out_of_bounds_ranges_at_runtime() {
     }
 }
 "#,
-        "loi: view range out of bounds at 5:17\n",
+        "error: view range out of bounds\n  --> {program}:5:17\n",
     );
 }
 

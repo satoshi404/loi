@@ -3233,6 +3233,40 @@ fn semantic_info_completes_qualified_exports() {
 }
 
 #[test]
+fn semantic_info_completes_the_std_package_root() {
+    let dir = test_dir("semantic-std-root");
+    let input = dir.join("main.loi");
+    fs::write(
+        &input,
+        "import std\n\nopen flow main\n    => i32\n{\n    std::\n    => 0\n}\n",
+    )
+    .expect("input should be writable");
+
+    let output = Command::new(loi())
+        .arg("semantic-info")
+        .arg(&input)
+        .args(["--kind", "completion", "--line", "6", "--column", "10"])
+        .output()
+        .expect("loi should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        output.status.success(),
+        "semantic-info failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json = String::from_utf8(output.stdout).expect("completion should be UTF-8");
+    // `std` is a package root: its re-exported symbols come from the theme
+    // files under stdlib/std and must be visible through the `std::` alias.
+    for label in ["str_concat", "vec_new", "fmt_label"] {
+        assert!(
+            json.contains(&format!("\"label\":\"{label}\"")),
+            "missing {label}: {json}"
+        );
+    }
+}
+
+#[test]
 fn semantic_info_completes_import_paths_and_modules() {
     let dir = test_dir("semantic-imports");
     let std = dir.join("std.loi");

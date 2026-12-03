@@ -20,18 +20,15 @@ fn test_dir(name: &str) -> PathBuf {
 #[test]
 fn abi_golden_c_output_is_stable() {
     let bless = std::env::var_os("LOI_BLESS").is_some_and(|v| v == "1");
-    let fixture = repo_root().join("tests/abi/scalars.loi");
     let expected_path = repo_root().join("tests/abi/scalars.expected.c");
     let dir = test_dir("scalars");
     let out = dir.join("out.c");
 
+    // Relative input keeps the embedded `LOI_SOURCE_FILE` (used by runtime
+    // traps) independent of the machine's checkout path.
     let output = Command::new(loi())
-        .args([
-            "gen",
-            fixture.to_str().unwrap(),
-            "-o",
-            out.to_str().unwrap(),
-        ])
+        .current_dir(repo_root())
+        .args(["gen", "tests/abi/scalars.loi", "-o", out.to_str().unwrap()])
         .output()
         .expect("loi gen should run");
     assert!(

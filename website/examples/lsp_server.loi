@@ -256,6 +256,42 @@ open flow publish_diagnostics_for
     check_and_publish(compiler, path, uri)
 }
 
+/// True when the cursor directly follows one `:`. VS Code triggers completion
+/// on every colon, but only `alias::` (the second colon) has qualified names;
+/// the single colon of `name:` and `field: Type` must stay quiet.
+flow follows_single_colon
+    <- source: [u8]
+    <- line: i64
+    <- character: i64
+    => bool
+{
+    mut current: i64 <- 1
+    mut index: u64 <- 0
+    mut start: u64 <- 0
+    while index < source.len and current < line {
+        if source[index] == 10 {
+            current += 1
+            start = index + 1
+        }
+        index += 1
+    }
+    mut end: u64 <- start + (character as u64) - 1
+    if end > source.len {
+        end = source.len
+    }
+    mut at: u64 <- end
+    while at > start and (source[at - 1] == 32 or source[at - 1] == 9) {
+        at -= 1
+    }
+    if at < 2 or source[at - 1] != 58 {
+        => false
+    }
+    if source[at - 2] == 58 {
+        => false
+    }
+    => true
+}
+
 /// Answer `textDocument/completion` by asking `loi complete` about the last
 /// editor buffer. LSP positions are 0-based; the compiler takes 1-based ones.
 flow complete_for
@@ -326,6 +362,11 @@ flow complete_for
                 =>
             }
         }
+    }
+
+    if follows_single_colon(source, line, character) {
+        lsp_send_completion(request.id, "[]")
+        =>
     }
 
     mut args: Vec<[u8]>
@@ -572,7 +613,7 @@ open flow dispatch
     => bool
 {
     if str_eq(request.method, "initialize") {
-        jsonrpc_send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
+        jsonrpc_send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
         => true
     }
     if str_eq(request.method, "shutdown") {

@@ -27,15 +27,18 @@ pub use asm::{generate_asm, generate_asm_from_program};
 pub use ast::*;
 pub use checker::{check, check_with_warnings, check_with_warnings_from};
 pub use codegen::{
-    CodegenError, generate_c, generate_c_subset, generate_header, generate_header_named,
-    generate_ir,
+    CodegenError, generate_c, generate_c_subset, generate_c_with_source, generate_header,
+    generate_header_named, generate_ir,
 };
 pub use complete::{CompletionItem, completions, to_json as completions_to_json};
 pub use diagnostic::{ColorChoice, Diagnostic, ErrorFormat, Severity};
 pub use expand::expand_program;
 pub use ir::{IrBuilder, IrModule};
 pub use lexer::{Comment, LexError, Lexer, tokenize, tokenize_with_comments};
-pub use llvm::{generate_llvm_ir, generate_llvm_ir_with, helper_symbols_in_c_sources};
+pub use llvm::{
+    generate_llvm_ir, generate_llvm_ir_with, generate_llvm_ir_with_source,
+    helper_symbols_in_c_sources,
+};
 pub use lsp_info::{InfoKind, info_json as lsp_info_json};
 pub use monomorphize::{
     instantiation_name, monomorphize, monomorphize_for_check, monomorphize_with_instances,

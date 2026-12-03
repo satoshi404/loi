@@ -556,10 +556,48 @@ struct Painter {
 impl Painter {
     fn paint(&self, color: &str, text: &str) -> String {
         if self.enabled {
+            enable_ansi();
             format!("{color}{text}{RESET}")
         } else {
             text.to_string()
         }
+    }
+}
+
+/// Ask the Windows console to interpret ANSI escape sequences.
+///
+/// Modern Windows terminals understand SGR colors, but only after the console
+/// handle has `ENABLE_VIRTUAL_TERMINAL_PROCESSING` set. Without this call the
+/// escapes are printed literally (`←[33mwarning`), which is why colors looked
+/// broken in `cmd.exe` even though the renderer was already emitting them.
+/// Other platforms are a no-op and the call runs at most once per process.
+fn enable_ansi() {
+    #[cfg(windows)]
+    {
+        use std::ffi::c_void;
+        use std::sync::Once;
+
+        const STD_ERROR_HANDLE: u32 = 0xFFFF_FFF4;
+        const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0000_0004;
+
+        unsafe extern "system" {
+            fn GetStdHandle(std_handle: u32) -> *mut c_void;
+            fn GetConsoleMode(console_handle: *mut c_void, mode: *mut u32) -> i32;
+            fn SetConsoleMode(console_handle: *mut c_void, mode: u32) -> i32;
+        }
+
+        static ONCE: Once = Once::new();
+        ONCE.call_once(|| {
+            // SAFETY: the three calls only inspect and update the standard
+            // error console handle; failure leaves the terminal unchanged.
+            unsafe {
+                let handle = GetStdHandle(STD_ERROR_HANDLE);
+                let mut mode = 0u32;
+                if GetConsoleMode(handle, &mut mode) != 0 {
+                    SetConsoleMode(handle, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+                }
+            }
+        });
     }
 }
 
@@ -899,5 +937,20 @@ error: use of moved value 'SAMPLE'
         assert!(rendered.contains(BLUE));
         assert!(rendered.contains(CYAN));
         assert!(rendered.contains(RESET));
+    }
+
+    #[test]
+    fn colored_warnings_keep_their_location_and_plain_summary() {
+        let warning = Diagnostic::warning("unused variable 'x'", Span::new(1, 5));
+        let rendered = render_all(
+            &[warning],
+            "mut x <- 0\n",
+            "main.loi",
+            ErrorFormat::Human,
+            true,
+        );
+        assert!(rendered.contains("\x1b[33mwarning\x1b[0m: unused variable 'x'"));
+        assert!(rendered.contains("main.loi:1:5"));
+        assert!(rendered.ends_with("1 warning\n"));
     }
 }

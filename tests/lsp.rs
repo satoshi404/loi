@@ -193,7 +193,7 @@ fn canonical_document_uri(path: &Path) -> String {
 }
 
 fn capabilities() -> &'static str {
-    r#"{"textDocumentSync":1,"publishDiagnosticsProvider":true,"completionProvider":{"resolveProvider":false,"triggerCharacters":["."]},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"documentSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","string","function","type","variable","comment"],"tokenModifiers":[]},"full":true},"codeActionProvider":true,"codeLensProvider":{"resolveProvider":false},"callHierarchyProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]}}"#
+    r#"{"textDocumentSync":1,"publishDiagnosticsProvider":true,"completionProvider":{"resolveProvider":false,"triggerCharacters":[".",":"]},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"documentSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","string","function","type","variable","comment"],"tokenModifiers":[]},"full":true},"codeActionProvider":true,"codeLensProvider":{"resolveProvider":false},"callHierarchyProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]}}"#
 }
 
 fn initialize(id: u64) -> String {

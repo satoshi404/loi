@@ -188,8 +188,39 @@ fn assert_runtime_trap(name: &str, source: &str, harness: &str, message: &str) {
     );
     let stderr = String::from_utf8_lossy(&run.stderr);
     assert!(
-        stderr.contains(message) && stderr.contains(" at "),
+        stderr.contains(message) && stderr.contains("error: ") && stderr.contains("  --> "),
         "expected {message:?} with a source position, got: {stderr}"
+    );
+}
+
+#[test]
+fn panic_reports_the_message_and_the_compiled_source_location() {
+    if !has_c_compiler() {
+        eprintln!("skipping panic_reports_the_message_and_the_compiled_source_location");
+        return;
+    }
+    let source = "open flow boom {\n    panic(\"boom\")\n}\n";
+    let tokens = tokenize(source, "<test>").expect("source should lex");
+    let program = parse(tokens).expect("source should parse");
+    assert!(check(&program).is_empty());
+    let generated = loi::generate_c_with_source(&program, None, Some("main.loi"))
+        .expect("source should generate C");
+    let Some(run) = compile_and_run_output(
+        "panic-location",
+        &generated,
+        "int main(void) { loi_fn_boom(); return 0; }",
+    ) else {
+        return;
+    };
+    assert_eq!(run.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&run.stderr);
+    assert!(
+        stderr.contains("panic: boom"),
+        "unexpected panic output: {stderr}"
+    );
+    assert!(
+        stderr.contains("--> main.loi:2:5"),
+        "panic should point at the compiled source: {stderr}"
     );
 }
 
@@ -1296,7 +1327,8 @@ fn wrong_choice_payload_aborts_with_declaration_and_position() {
         String::from_utf8_lossy(&run.stdout)
     );
     assert!(
-        stderr.contains("loi: choice 'Result' does not hold 'Err' at 20:8"),
+        stderr.contains("error: choice 'Result' does not hold 'Err'")
+            && stderr.contains("--> 20:8"),
         "expected the declaration, variant and source position in the abort message, got: {stderr}"
     );
 }

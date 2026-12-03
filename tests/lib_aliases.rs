@@ -31,6 +31,27 @@ fn planned_aliases() -> Vec<(&'static str, &'static [&'static str])> {
     vec![
         ("std/fmt.loi", &["label", "line", "parens"]),
         (
+            "std/color.loi",
+            &[
+                "paint",
+                "reset",
+                "styled",
+                "black",
+                "red",
+                "green",
+                "yellow",
+                "blue",
+                "magenta",
+                "cyan",
+                "white",
+                "bold",
+                "dim",
+                "italic",
+                "underline",
+                "rgb",
+            ],
+        ),
+        (
             "std/vec.loi",
             &[
                 "new",

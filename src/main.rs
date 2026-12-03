@@ -2016,7 +2016,12 @@ fn gen_source(
     }
     if let Some(ir_path) = emit_llvm_ir {
         ensure_distinct_output(path, ir_path);
-        match loi::generate_llvm_ir(&program) {
+        let source_file = path.display().to_string();
+        match loi::generate_llvm_ir_with_source(
+            &program,
+            &std::collections::HashSet::new(),
+            Some(&source_file),
+        ) {
             Ok(ir) => {
                 if let Err(error) = fs::write(ir_path, ir) {
                     eprintln!("loi: {}: {error}", ir_path.display());
@@ -2161,13 +2166,15 @@ fn build_llvm_source(
         diagnostics,
     );
     let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
-    let ir = match loi::generate_llvm_ir_with(&program, &provided_symbols) {
-        Ok(ir) => ir,
-        Err(error) => {
-            eprintln!("loi: {}: {error}", input_path.display());
-            process::exit(1);
-        }
-    };
+    let source_file = input_path.display().to_string();
+    let ir =
+        match loi::generate_llvm_ir_with_source(&program, &provided_symbols, Some(&source_file)) {
+            Ok(ir) => ir,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
 
     let output_path = options
         .output
@@ -3960,7 +3967,8 @@ fn generate_checked_program(
         diagnostics,
     );
 
-    match loi::generate_c(program, source_map_path) {
+    let source_file = path.display().to_string();
+    match loi::generate_c_with_source(program, source_map_path, Some(&source_file)) {
         Ok(c_source) => c_source,
         Err(error) => {
             eprintln!("loi: {}: {error}", path.display());

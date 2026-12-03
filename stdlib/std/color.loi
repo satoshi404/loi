@@ -1,0 +1,282 @@
+//! ANSI SGR colors and text styles for terminal output.
+//!
+//! Re-exported by `stdlib/std.loi`. Every helper allocates a new byte string in
+//! the caller's `protect` region. Nothing here inspects the environment: a
+//! caller that must support `NO_COLOR` or redirected output decides whether to
+//! use the styled string or the plain text.
+//!
+//! ```loi
+//! import std::color
+//!
+//! protect {
+//!     print(color::green("ok"))
+//!     print(color::bold(color::yellow("warning")))
+//! }
+//! ```
+import "str.loi"
+
+import "convert.loi"
+
+/// Wrap `text` in the SGR sequence `code` and a trailing reset.
+open flow color_wrap
+    <- text: [u8]
+    <- code: [u8]
+    => [u8]
+{
+    prefix <- str_concat("\x1b[", code)
+    opened <- str_concat(prefix, "m")
+    body <- str_concat(opened, text)
+    => str_concat(body, "\x1b[0m")
+}
+
+/// The reset sequence, for callers that compose styles by hand.
+open flow color_reset
+    => [u8]
+{
+    => "\x1b[0m"
+}
+
+/// True when `text` starts with an SGR escape, so a caller can avoid nesting.
+open flow color_styled
+    <- text: [u8]
+    => bool
+{
+    if text.len < 2 {
+        => false
+    }
+    => text[0] == 0x1b and text[1] == 91
+}
+
+open flow color_black
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "30")
+}
+
+open flow color_red
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "31")
+}
+
+open flow color_green
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "32")
+}
+
+open flow color_yellow
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "33")
+}
+
+open flow color_blue
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "34")
+}
+
+open flow color_magenta
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "35")
+}
+
+open flow color_cyan
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "36")
+}
+
+open flow color_white
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "37")
+}
+
+open flow color_bold
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "1")
+}
+
+open flow color_dim
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "2")
+}
+
+open flow color_italic
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "3")
+}
+
+open flow color_underline
+    <- text: [u8]
+    => [u8]
+{
+    => color_wrap(text, "4")
+}
+
+/// 24-bit foreground color (`ESC[38;2;r;g;bm`).
+open flow color_rgb
+    <- text: [u8]
+    <- red: u8
+    <- green: u8
+    <- blue: u8
+    => [u8]
+{
+    prefix <- str_concat("38;2;", u64_to_bytes(red as u64))
+    red_part <- str_concat(prefix, ";")
+    green_part <- str_concat(red_part, u64_to_bytes(green as u64))
+    green_end <- str_concat(green_part, ";")
+    code <- str_concat(green_end, u64_to_bytes(blue as u64))
+    => color_wrap(text, code)
+}
+
+// Short aliases: after `import std::color` the module is already the context,
+// so `color::green(...)` is the natural spelling. The `color_*` names stay for
+// broad `import "stdlib/std.loi"` builds and for existing programs.
+/// Wrap `text` in an SGR code. Short alias of `color_wrap`.
+open flow paint
+    <- text: [u8]
+    <- code: [u8]
+    => [u8]
+{
+    => color_wrap(text, code)
+}
+
+/// Short alias of `color_reset`.
+open flow reset
+    => [u8]
+{
+    => color_reset()
+}
+
+/// Short alias of `color_styled`.
+open flow styled
+    <- text: [u8]
+    => bool
+{
+    => color_styled(text)
+}
+
+/// Short alias of `color_black`.
+open flow black
+    <- text: [u8]
+    => [u8]
+{
+    => color_black(text)
+}
+
+/// Short alias of `color_red`.
+open flow red
+    <- text: [u8]
+    => [u8]
+{
+    => color_red(text)
+}
+
+/// Short alias of `color_green`.
+open flow green
+    <- text: [u8]
+    => [u8]
+{
+    => color_green(text)
+}
+
+/// Short alias of `color_yellow`.
+open flow yellow
+    <- text: [u8]
+    => [u8]
+{
+    => color_yellow(text)
+}
+
+/// Short alias of `color_blue`.
+open flow blue
+    <- text: [u8]
+    => [u8]
+{
+    => color_blue(text)
+}
+
+/// Short alias of `color_magenta`.
+open flow magenta
+    <- text: [u8]
+    => [u8]
+{
+    => color_magenta(text)
+}
+
+/// Short alias of `color_cyan`.
+open flow cyan
+    <- text: [u8]
+    => [u8]
+{
+    => color_cyan(text)
+}
+
+/// Short alias of `color_white`.
+open flow white
+    <- text: [u8]
+    => [u8]
+{
+    => color_white(text)
+}
+
+/// Short alias of `color_bold`.
+open flow bold
+    <- text: [u8]
+    => [u8]
+{
+    => color_bold(text)
+}
+
+/// Short alias of `color_dim`.
+open flow dim
+    <- text: [u8]
+    => [u8]
+{
+    => color_dim(text)
+}
+
+/// Short alias of `color_italic`.
+open flow italic
+    <- text: [u8]
+    => [u8]
+{
+    => color_italic(text)
+}
+
+/// Short alias of `color_underline`.
+open flow underline
+    <- text: [u8]
+    => [u8]
+{
+    => color_underline(text)
+}
+
+/// Short alias of `color_rgb`.
+open flow rgb
+    <- text: [u8]
+    <- red: u8
+    <- green: u8
+    <- blue: u8
+    => [u8]
+{
+    => color_rgb(text, red, green, blue)
+}

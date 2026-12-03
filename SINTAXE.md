@@ -1268,7 +1268,7 @@ open flow serve_one
         }
         jsonrpc_send_result(
             request.id,
-            "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\"]}}}"
+            "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]}}}"
         )
     }
     => true
@@ -1349,8 +1349,19 @@ LSP message is `message: help`, for example
 
 Compiler diagnostics are colored by default, even when stderr is redirected.
 `--color never` and a non-empty `NO_COLOR` turn colors off; `--color auto`
-restores terminal-only detection. Every diagnostic keeps its source location
-and, when available, a `help` suggestion appended to the LSP message.
+restores terminal-only detection. On Windows the compiler enables
+`ENABLE_VIRTUAL_TERMINAL_PROCESSING` before writing the first escape, so
+`cmd.exe` and PowerShell render the colors instead of the raw sequences. Every
+diagnostic keeps its source location and, when available, a `help` suggestion
+appended to the LSP message.
+
+Runtime traps use the same visual language. A checked arithmetic, indexing or
+`panic` failure prints `error: MESSAGE` (or `panic: MESSAGE`) followed by
+`--> file:line:column`, with the compiled source path and 1-based position.
+Runtime colors follow `CLICOLOR_FORCE`, `NO_COLOR` and terminal detection:
+redirected stderr stays plain, unlike compiler diagnostics. The LLVM backend
+prints the same text without ANSI codes, because textual IR cannot enable
+virtual-terminal processing on Windows.
 
 ### Editor completion
 
@@ -1461,7 +1472,7 @@ to the same declarations and C symbols.
 | Package root | Internal files | C shim |
 |---|---|---|
 | `stdlib/core.loi` | `core/option.loi`, `core/result.loi`, `core/cmp.loi`, `core/mem.loi`, `core/ops.loi` | none |
-| `stdlib/std.loi` | `std/num.loi`, `std/convert.loi`, `std/str.loi`, `std/vec.loi`, `std/slice.loi`, `std/map.loi`, `std/hash.loi`, `std/crc32.loi`, `std/random.loi`, `std/ctype.loi`, `std/fmt.loi`, `std/debug.loi`, `std/iter.loi` | none |
+| `stdlib/std.loi` | `std/num.loi`, `std/convert.loi`, `std/str.loi`, `std/vec.loi`, `std/slice.loi`, `std/map.loi`, `std/hash.loi`, `std/crc32.loi`, `std/random.loi`, `std/ctype.loi`, `std/fmt.loi`, `std/color.loi`, `std/debug.loi`, `std/iter.loi` | none |
 | `stdlib/runtime.loi` | `runtime/arena.loi`, `runtime/panic.loi`, `runtime/hooks.loi` | none today |
 | `stdlib/math.loi` | `math/const.loi`, `math/generic.loi`, `math/float.loi`, `math/integer.loi` | none |
 | `stdlib/os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | C11: `stdlib/os_shim.c` for env/file/cache; LLVM implements env/file directly; time uses intrinsics |
@@ -1493,7 +1504,7 @@ to names that actually repeat.
 | `stdlib/vec.loi` | `Vec<T>`, `vec_new<T>`, `vec_len<T>`, `vec_capacity<T>`, `vec_is_empty<T>`, `vec_get<T>`, `vec_set<T>`, `vec_push<T>`, `vec_pop<T>`, `vec_find<T>`, `vec_from_slice<T>`, `vec_view<T>`, `vec_as_slice<T>`, `vec_reserve<T>`, `vec_clear<T>`, `vec_reverse<T>`, `vec_sort<T>`, `vec_binary_search<T>` | no; `vec_new<T>` needs no `protect`, growing flows do |
 | `stdlib/slice.loi` | `slice_view<T>`, `slice_len<T>`, `slice_is_empty<T>`, `slice_get<T>`, `slice_first<T>`, `slice_last<T>`, `slice_find<T>`, `slice_equals_u8`, `slice_clone<T>`, `slice_copy<T>`, `slice_reverse<T>` | no; allocators need `protect` |
 | `stdlib/string.loi` | `STRING_MAX_LEN`, `str_is_ascii_space`, `str_trim`, `str_concat`, `str_reverse`, `str_repeat`, `str_count`, `str_index_of`, `str_contains`, `str_len`, `str_eq`, `str_starts_with`, `str_find` | no; owned results need `protect` |
-| `stdlib/std.loi` (fmt/debug/iter) | `fmt_label`/`label`, `fmt_line`/`line`, `fmt_parens`/`parens`, `debug_assert`, `debug_expect_i64_eq`, `debug_expect_u64_lt`, `iter_len<T>`, `iter_sum_u64`, `iter_any_i64`, `iter_all_positive_i64` | no; `fmt_*` results need `protect` |
+| `stdlib/std.loi` (fmt/color/debug/iter) | `fmt_label`/`label`, `fmt_line`/`line`, `fmt_parens`/`parens`, `color_wrap`/`paint`, `color_red`/`red`, `color_green`/`green`, `color_yellow`/`yellow`, `color_blue`/`blue`, `color_magenta`/`magenta`, `color_cyan`/`cyan`, `color_white`/`white`, `color_black`/`black`, `color_bold`/`bold`, `color_dim`/`dim`, `color_italic`/`italic`, `color_underline`/`underline`, `color_rgb`/`rgb`, `color_reset`/`reset`, `color_styled`/`styled`, `debug_assert`, `debug_expect_i64_eq`, `debug_expect_u64_lt`, `iter_len<T>`, `iter_sum_u64`, `iter_any_i64`, `iter_all_positive_i64` | no; every styled string needs `protect` |
 | `stdlib/hash.loi` | `HASH_OFFSET`, `HASH_PRIME`, `hash_bytes_seeded`, `hash_bytes`, `hash_str`, `hash_u64_seeded`, `hash_u64`, `hash_pair_u64` | no |
 | `stdlib/crc32.loi` | `CRC32_POLY`, `CRC32_INIT`, `CRC32_XOROUT`, `CRC32_TABLE`, `crc32_update`, `crc32_extend`, `crc32_bytes` | no |
 | `stdlib/map.loi` | `IntMap<V>`, `StrMap<V>`, `map_int_new<V>`, `map_int_len<V>`, `map_int_capacity<V>`, `map_int_contains<V>`, `map_int_get<V>`, `map_int_get_or<V>`, `map_int_lookup<V>`, `map_int_set<V>`, `map_int_remove<V>`, `map_int_clear<V>`, and the matching `map_str_*` flows | no; mutators need `protect` |
@@ -1508,9 +1519,15 @@ to names that actually repeat.
 | `stdlib/process.loi` | `Process`, `process_spawn`, `process_spawn_args`, `process_ok`, `process_stdout_len`, `process_stderr_len`, `process_read_stdout`, `process_read_stderr`, `process_stdout`, `process_stderr`, `process_exit_code`, `process_release` | `stdlib/process_shim.c`; use it with `guard` |
 
 `stdlib/std/fmt.loi` has short aliases `label`, `line` and `parens` beside the
-original `fmt_*` names. A narrow import makes the module the context, so
-`import std::fmt` allows `fmt::line(...)`; the `fmt_*` spellings remain for
-broad imports such as `std::fmt_line(...)` and for existing programs.
+original `fmt_*` names. `stdlib/std/color.loi` follows the same rule with
+`paint`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `black`,
+`bold`, `dim`, `italic`, `underline`, `rgb`, `reset` and `styled` beside the
+`color_*` flows. Its helpers wrap text in SGR sequences (`\x1b[…m` plus a
+reset) and allocate in the caller's `protect`; they never inspect the terminal,
+so `NO_COLOR` and redirection stay the caller's decision. A narrow import makes
+the module the context, so `import std::fmt` allows `fmt::line(...)` and
+`import std::color` allows `color::green(...)`; the prefixed spellings remain
+for broad imports such as `std::fmt_line(...)` and for existing programs.
 
 The convention now extends module by module across `stdlib/`: `import std::vec`
 offers `vec::new`, `vec::size`, `vec::push` and friends, `import core::option`
@@ -2027,6 +2044,7 @@ Reference programs:
 - `examples/ordering.loi` — structural equality and `Ord` sorting/search.
 - `examples/std_collections.loi` — `Vec<T>`, `IntMap<V>`/`StrMap<V>`, `Option<T>`,
   `Result<T,E>`, bounds and `protect` in one program.
+- `examples/std_color.loi` — ANSI color and style helpers from `std::color`
 - `examples/std_text.loi` — UTF-8 bytes, JSON parsing/building and `format`
   without a C shim.
 - `examples/std_io.loi` — guarded file handles, stdin lines, stdout and byte

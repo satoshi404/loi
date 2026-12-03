@@ -13,3 +13,6 @@ __pycache__/
 !/stdlib/**/*.loi
 *.o
 *.loi-stamp
+
+
+/windows_playground/

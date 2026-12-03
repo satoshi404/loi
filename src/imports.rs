@@ -262,13 +262,28 @@ pub fn shim_candidates_with(path: &Path, extra_roots: &[PathBuf]) -> Vec<PathBuf
 }
 
 fn absolute_path(path: &Path) -> PathBuf {
-    fs::canonicalize(path).unwrap_or_else(|_| {
+    let absolute = fs::canonicalize(path).unwrap_or_else(|_| {
         if path.is_absolute() {
             path.to_path_buf()
         } else {
             std::env::current_dir().unwrap_or_default().join(path)
         }
-    })
+    });
+    // Windows canonicalization returns an extended-length path (`\\?\C:\...`).
+    // MinGW `cc` parses those backslashes as escapes and cannot open the file, so
+    // shim candidates must keep the plain spelling before reaching the linker.
+    strip_verbatim_prefix(absolute)
+}
+
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let text = path.as_os_str().to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path
 }
 
 /// Absolute directory containing the importing file, independent of cwd.

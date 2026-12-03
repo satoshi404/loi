@@ -11,6 +11,40 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Cores no console, traps de runtime e `std::color` (`2026-12-02`):**
+  diagnósticos do compilador passaram a habilitar
+  `ENABLE_VIRTUAL_TERMINAL_PROCESSING` no Windows antes do primeiro escape,
+  então `warning`/`error` aparecem coloridos em `cmd.exe`/PowerShell em vez de
+  mostrar as sequências cruas. Traps de runtime agora usam o mesmo formato
+  profissional do compilador: `error: MENSAGEM` (ou `panic: MENSAGEM`) seguido
+  de `--> arquivo:linha:coluna`, com o caminho compilado embutido pelo backend
+  C11 (`generate_c_with_source`) e pelo LLVM (`generate_llvm_ir_with_source`).
+  As cores de runtime seguem `CLICOLOR_FORCE`, `NO_COLOR` e detecção de
+  terminal; o backend LLVM imprime o mesmo texto sem ANSI porque IR textual
+  não consegue habilitar virtual terminal no Windows. A stdlib ganhou
+  `stdlib/std/color.loi`: `color_wrap`/`paint`, `color_reset`/`reset`,
+  `color_styled`/`styled`, cores nomeadas, estilos e `color_rgb`/`rgb`, todos
+  puros e alocados no `protect` do chamador; `examples/std_color.loi` mostra o
+  uso.
+  Código: `src/diagnostic.rs`, `src/codegen.rs`, `src/llvm.rs`, `src/main.rs`,
+  `src/lib.rs`, `stdlib/std.loi`, `stdlib/std/color.loi`.
+  Testes: `tests/color.rs` (3), `tests/diagnostic_render.rs`,
+  `tests/codegen.rs::panic_reports_the_message_and_the_compiled_source_location`
+  e o golden ABI regerado. Gates: `cargo test --test color` → **3 passed**;
+  `cargo test --test diagnostic_render` → **1 passed**;
+  `cargo test --test codegen` → **111 passed, 2 failed** (as duas falhas são
+  pré-existentes no Windows: o harness C embute caminhos com `\` sem escapar);
+  `cargo test --test abi_golden` → **1 passed**; `cargo test --test lsp` →
+  **14 passed**; `cargo test --test lib_aliases` → **3 passed, 1 failed** e
+  `cargo test --test cli` → **62 passed, 6 failed**, todas falhas pré-existentes
+  no Windows (caminhos com `\` em arquivos de teste, `.exe` ausente em
+  `output/demo` e goldens com separador `/`); `cargo test --test errors` manteve
+  as duas falhas pré-existentes (separador de caminho e stack overflow no caso
+  de recursão comptime). `cargo fmt --all -- --check` e
+  `cargo clippy --all-targets -- -D warnings` → exit 0;
+  `py tools/sync_examples.py --check`, `py tools/check_goldens.py` e
+  `git diff --check` → limpos.
+
 - **Frente 5 concluída e contratos fechados (`2026-12-01`):**
   restavam duas lacunas reais de escape interprocedural. O checker agora
   propaga a região do `protect` do chamador para um argumento `<->` quando o

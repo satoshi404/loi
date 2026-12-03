@@ -27,6 +27,39 @@ pub fn generate_llvm_ir(program: &Program) -> Result<String, String> {
     generate_llvm_ir_with(program, &HashSet::new())
 }
 
+/// Generate LLVM IR and name the compiled source file in runtime traps.
+///
+/// The emitted helpers print `error: ...` followed by `--> file:line:column`
+/// so a trap from a built program identifies the Loi source, matching the C11
+/// backend. ANSI colors stay disabled here: the IR has no way to enable
+/// virtual-terminal processing on Windows consoles.
+pub fn generate_llvm_ir_with_source(
+    program: &Program,
+    provided_symbols: &HashSet<String>,
+    source_file: Option<&str>,
+) -> Result<String, String> {
+    let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
+        let error = &errors[0];
+        format!(
+            "{}:{}: {}",
+            error.span.line, error.span.column, error.message
+        )
+    })?;
+    expanded.items.retain(|item| {
+        !matches!(item, ast::Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))
+    });
+    let (owned, errors) = crate::monomorphize::monomorphize(&expanded);
+    if let Some(error) = errors.first() {
+        return Err(format!(
+            "{}:{}: {}",
+            error.span.line, error.span.column, error.message
+        ));
+    }
+    let mut emitter = Emitter::new(&owned, provided_symbols)?;
+    emitter.source_file = source_file.map(str::to_string);
+    emitter.emit_module()
+}
+
 /// Generate LLVM IR while treating helper symbols implemented by linked C
 /// sources as externally provided. This prevents duplicate definitions when a
 /// program passes explicit `--c-source` shims that overlap the LLVM helpers.
@@ -72,6 +105,20 @@ pub fn helper_symbols_in_c_sources(sources: &[impl AsRef<Path>]) -> HashSet<Stri
         })
         .map(|symbol| (*symbol).to_string())
         .collect()
+}
+
+/// Escape a Rust string for use inside an LLVM string constant.
+fn ir_string_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        match byte {
+            b'\\' => out.push_str("\\\\"),
+            b'"' => out.push_str("\\\""),
+            0x20..=0x7e => out.push(byte as char),
+            other => out.push_str(&format!("\\{:02X}", other)),
+        }
+    }
+    out
 }
 
 /// A basic block under construction.
@@ -181,6 +228,8 @@ struct Emitter<'a> {
     cmp_definitions: String,
     cmp_helpers_emitted: HashSet<String>,
     provided_symbols: HashSet<String>,
+    /// Path printed by runtime traps; `None` leaves it empty.
+    source_file: Option<String>,
 }
 
 impl<'a> Emitter<'a> {
@@ -218,6 +267,7 @@ impl<'a> Emitter<'a> {
             cmp_definitions: String::new(),
             cmp_helpers_emitted: HashSet::new(),
             provided_symbols: provided_symbols.clone(),
+            source_file: None,
         };
         emitter.collect_names();
         {
@@ -1065,6 +1115,12 @@ impl<'a> Emitter<'a> {
         result.push_str(&helpers);
         result.push_str(&declarations);
         result.push_str(&body);
+        let source_file = self.source_file.clone().unwrap_or_default();
+        result.push_str(&format!(
+            "@.loi_source_file = internal constant [{} x i8] c\"{}\\00\"\n",
+            source_file.len() + 1,
+            ir_string_escape(&source_file)
+        ));
         result.push_str(LOI_SLICE_RUNTIME);
         result.push_str(&self.clone_definitions);
         result.push_str(&self.cmp_definitions);
@@ -2272,11 +2328,10 @@ impl<'a> Emitter<'a> {
                     .line(format!("{data} = extractvalue %LoiSlice {slice}, 0"));
                 self.current
                     .line(format!("{length} = extractvalue %LoiSlice {slice}, 1"));
-                let stream = self.load_stream("@stderr");
                 self.current.line(format!(
-                    "call i64 @fwrite(ptr {data}, i64 1, i64 {length}, ptr {stream})"
+                    "call void @loi_panic(ptr {data}, i64 {length}, i64 {}, i64 {})",
+                    span.line, span.column
                 ));
-                self.current.line("call void @exit(i32 1)".to_string());
                 Ok("void".to_string())
             }
             "len" => {
@@ -5795,7 +5850,8 @@ declare i32 @memcmp(ptr, ptr, i64)
 @loi_cap_entries = internal global ptr null
 @loi_cap_count = internal global i64 0
 @loi_cap_capacity = internal global i64 0
-@.loi_fail_fmt = internal constant [20 x i8] c"loi: %s at %zu:%zu\0A\00"
+@.loi_fail_fmt = internal constant [28 x i8] c"error: %s\0A  --> %s:%zu:%zu\0A\00"
+@.loi_panic_fmt = internal constant [30 x i8] c"panic: %.*s\0A  --> %s:%zu:%zu\0A\00"
 @.loi_arena_fail = internal constant [24 x i8] c"arena allocation failed\00"
 @.loi_slice_alloc_fail = internal constant [26 x i8] c"slice allocation overflow\00"
 @.loi_slice_repeat_overflow = internal constant [26 x i8] c"slice repetition overflow\00"
@@ -5808,9 +5864,21 @@ declare i32 @memcmp(ptr, ptr, i64)
 
 define void @loi_runtime_fail(ptr %message, i64 %line, i64 %column) {
 entry:
-  %fmt = getelementptr inbounds [20 x i8], ptr @.loi_fail_fmt, i64 0, i64 0
+  %fmt = getelementptr inbounds [28 x i8], ptr @.loi_fail_fmt, i64 0, i64 0
+  %file = getelementptr inbounds i8, ptr @.loi_source_file, i64 0
   %stream = load ptr, ptr @stderr
-  %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, ptr %message, i64 %line, i64 %column)
+  %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, ptr %message, ptr %file, i64 %line, i64 %column)
+  call void @exit(i32 1)
+  unreachable
+}
+
+define void @loi_panic(ptr %message, i64 %length, i64 %line, i64 %column) {
+entry:
+  %fmt = getelementptr inbounds [30 x i8], ptr @.loi_panic_fmt, i64 0, i64 0
+  %file = getelementptr inbounds i8, ptr @.loi_source_file, i64 0
+  %stream = load ptr, ptr @stderr
+  %length32 = trunc i64 %length to i32
+  %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, i32 %length32, ptr %message, ptr %file, i64 %line, i64 %column)
   call void @exit(i32 1)
   unreachable
 }
@@ -5872,7 +5940,7 @@ grow:
   br i1 %failed, label %fail, label %install
 
 fail:
-  %message = getelementptr inbounds [29 x i8], ptr @.loi_cap_fail, i64 0, i64 0
+  %message = getelementptr inbounds [28 x i8], ptr @.loi_cap_fail, i64 0, i64 0
   call void @loi_runtime_fail(ptr %message, i64 0, i64 0)
   unreachable
 
@@ -6121,7 +6189,7 @@ skip_b:
   ret %LoiSlice %result_s
 
 overflow_fail:
-  %msg = getelementptr inbounds [29 x i8], ptr @.loi_slice_concat_overflow, i64 0, i64 0
+  %msg = getelementptr inbounds [28 x i8], ptr @.loi_slice_concat_overflow, i64 0, i64 0
   call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
   unreachable
 }

@@ -191,7 +191,10 @@ fn slice_len_write_beyond_capacity_traps_in_both_backends() {
     let llvm = build_and_run(&input, "llvm");
     let _ = fs::remove_dir_all(&dir);
 
-    let expected = "loi: slice length exceeds capacity at 5:5\n";
+    let expected = format!(
+        "error: slice length exceeds capacity\n  --> {}:5:5\n",
+        input.display()
+    );
     for (backend, run) in [("C11", c11), ("LLVM", llvm)] {
         assert_eq!(run.code, Some(1), "{backend} should trap");
         assert_eq!(run.stderr, expected, "{backend} trap message");
@@ -211,7 +214,10 @@ fn compound_slice_len_write_checks_capacity_in_both_backends() {
     let llvm = build_and_run(&input, "llvm");
     let _ = fs::remove_dir_all(&dir);
 
-    let expected = "loi: slice length exceeds capacity at 4:5\n";
+    let expected = format!(
+        "error: slice length exceeds capacity\n  --> {}:4:5\n",
+        input.display()
+    );
     for (backend, run) in [("C11", c11), ("LLVM", llvm)] {
         assert_eq!(run.code, Some(1), "{backend} should trap");
         assert_eq!(run.stderr, expected, "{backend} trap message");

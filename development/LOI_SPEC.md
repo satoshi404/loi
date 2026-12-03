@@ -878,7 +878,7 @@ client's file. The example server derives the shadow from a hash of the URI and
 places it in the document's own directory so relative imports keep working, and
 falls back to reading the real file only for notifications with no text. The
 server advertises full-document synchronization, the diagnostics provider and
-`completionProvider` (`resolveProvider: false`, `triggerCharacters: ["."]`) in
+`completionProvider` (`resolveProvider: false`, `triggerCharacters: [".", ":"]`) in
 `initialize`. `os_env` reads the `LOI_COMPILER` setting used to locate the
 compiler. The server is shipped as a separate `loi-lsp` executable (like
 `clangd` beside `clang`); `cargo build` creates it next to `loi`, and its
