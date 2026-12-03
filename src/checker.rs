@@ -491,6 +491,54 @@ impl Checker {
         self.diagnostics.push(Diagnostic::from_error(message, span));
     }
 
+    /// Report an error with a "Try this instead" suggestion.
+    fn error_with_suggestion(
+        &mut self,
+        span: Span,
+        message: impl Into<String>,
+        suggestion: impl Into<String>,
+    ) {
+        let mut diagnostic = Diagnostic::from_error(message, span);
+        diagnostic = diagnostic.with_help(format!("try {}", suggestion.into()));
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Report an error with a "Use this instead" suggestion.
+    fn error_use_instead(
+        &mut self,
+        span: Span,
+        message: impl Into<String>,
+        instead: impl Into<String>,
+    ) {
+        let mut diagnostic = Diagnostic::from_error(message, span);
+        diagnostic = diagnostic.with_help(format!("use {} instead", instead.into()));
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Report an error with an "Initialize with" suggestion.
+    fn error_initialize_with(
+        &mut self,
+        span: Span,
+        message: impl Into<String>,
+        init: impl Into<String>,
+    ) {
+        let mut diagnostic = Diagnostic::from_error(message, span);
+        diagnostic = diagnostic.with_help(format!("initialize with {}", init.into()));
+        self.diagnostics.push(diagnostic);
+    }
+
+    /// Report an error with a "Cast to" suggestion.
+    fn error_cast_to(
+        &mut self,
+        span: Span,
+        message: impl Into<String>,
+        cast: impl Into<String>,
+    ) {
+        let mut diagnostic = Diagnostic::from_error(message, span);
+        diagnostic = diagnostic.with_help(format!("cast to {}", cast.into()));
+        self.diagnostics.push(diagnostic);
+    }
+
     /// Report an unknown name and suggest the closest declaration when one is
     /// close enough. Message text is unchanged; the suggestion is a help line.
     fn error_unknown(
@@ -647,9 +695,10 @@ impl Checker {
                 Item::Import(_) => {}
                 Item::Opaque(decl) => {
                     if is_intrinsic_name(&decl.name) {
-                        self.error(
+                        self.error_use_instead(
                             decl.span,
                             format!("intrinsic '{}' cannot be redeclared", decl.name),
+                            format!("a different name like my_{}", decl.name),
                         );
                     } else if self.opaques.contains(&decl.name)
                         || self.interfaces.contains_key(&decl.name)
@@ -665,9 +714,10 @@ impl Checker {
                 }
                 Item::Global(decl) => {
                     if is_intrinsic_name(&decl.name) {
-                        self.error(
+                        self.error_use_instead(
                             decl.span,
                             format!("intrinsic '{}' cannot be redeclared", decl.name),
+                            format!("a different name like my_{}", decl.name),
                         );
                         continue;
                     }
@@ -705,9 +755,10 @@ impl Checker {
                 }
                 Item::Interface(decl) => {
                     if is_intrinsic_name(&decl.name) {
-                        self.error(
+                        self.error_use_instead(
                             decl.span,
                             format!("intrinsic '{}' cannot be redeclared", decl.name),
+                            format!("a different name like my_{}", decl.name),
                         );
                     } else if self.interfaces.contains_key(&decl.name) {
                         self.error(decl.span, format!("duplicate shape '{}'", decl.name));
@@ -737,9 +788,10 @@ impl Checker {
                 }
                 Item::Function(decl) => {
                     if is_intrinsic_name(&decl.name) {
-                        self.error(
+                        self.error_use_instead(
                             decl.span,
                             format!("intrinsic '{}' cannot be redeclared", decl.name),
+                            format!("a different name like my_{}", decl.name),
                         );
                     } else if self.opaques.contains(&decl.name) {
                         self.error(
@@ -790,7 +842,11 @@ impl Checker {
     /// bodies are resolved later, after `shape` fields are known.
     fn register_sum_type_name(&mut self, name: &str, span: Span, keyword: &str) {
         if is_intrinsic_name(name) {
-            self.error(span, format!("intrinsic '{name}' cannot be redeclared"));
+            self.error_use_instead(
+                span,
+                format!("intrinsic '{name}' cannot be redeclared"),
+                "a different name like my_{name}",
+            );
         } else if self.interfaces.contains_key(name)
             || self.marks.contains_key(name)
             || self.choices.contains_key(name)
@@ -2380,9 +2436,10 @@ impl Checker {
                     Ty::Slice(element) => (**element).clone(),
                     Ty::Error => Ty::Error,
                     other => {
-                        self.error(
+                        self.error_use_instead(
                             iterable.span,
                             format!("cannot iterate over type {other}, expected a slice"),
+                            "a slice like [1, 2, 3]",
                         );
                         Ty::Error
                     }
@@ -2525,16 +2582,18 @@ impl Checker {
     fn check_range_bounds(&mut self, start_ty: &Ty, end_ty: &Ty, start: &Expr, end: &Expr) -> Ty {
         let mut valid = true;
         if !start_ty.is_integer() && !start_ty.is_error() {
-            self.error(
+            self.error_use_instead(
                 start.span,
                 format!("range start must be an integer, found {start_ty}"),
+                "an integer like 0 or 1",
             );
             valid = false;
         }
         if !end_ty.is_integer() && !end_ty.is_error() {
-            self.error(
+            self.error_use_instead(
                 end.span,
                 format!("range end must be an integer, found {end_ty}"),
+                "an integer like 10",
             );
             valid = false;
         }
@@ -2588,9 +2647,18 @@ impl Checker {
     fn check_condition(&mut self, condition: &Expr) {
         let ty = self.check_expr(condition);
         if !matches!(ty, Ty::Bool | Ty::Error) {
-            self.error(
+            let suggestion = match &ty {
+                Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 => "x != 0",
+                Ty::F32 | Ty::F64 => "x != 0.0",
+                Ty::Slice(_) => "len(xs) != 0",
+                Ty::CStr => "cstr != 0",
+                Ty::Opaque(_) => "handle != 0",
+                _ => "a comparison like x != 0",
+            };
+            self.error_use_instead(
                 condition.span,
                 format!("condition must be bool, found {ty}"),
+                suggestion,
             );
         }
     }
@@ -2700,10 +2768,24 @@ impl Checker {
                 let value_regions = self.value_regions(value);
                 self.check_write(&info, true, target.span);
                 if !self.assignable_expr(&info.ty, &value_ty, value) {
-                    self.error(
-                        value.span,
-                        format!("cannot assign {} to {}", value_ty, info.ty),
-                    );
+                    let suggestion = if self.type_contains_slice(&value_ty) && self.type_contains_slice(&info.ty) {
+                        Some("clone() to duplicate".to_string())
+                    } else if matches!(value_ty, Ty::Slice(_)) && matches!(info.ty, Ty::Slice(_)) {
+                        Some("view() for a borrowed slice".to_string())
+                    } else if value_ty.is_numeric() && info.ty.is_numeric() && value_ty != info.ty {
+                        Some(format!("as {}", info.ty))
+                    } else if value_ty.is_cstr() && matches!(info.ty, Ty::Slice(_)) {
+                        Some("as [u8]".to_string())
+                    } else if matches!(value_ty, Ty::Slice(_)) && info.ty.is_cstr() {
+                        Some("as cstr".to_string())
+                    } else {
+                        None
+                    };
+                    if let Some(sugg) = suggestion {
+                        self.error_use_instead(value.span, format!("cannot assign {} to {}", value_ty, info.ty), sugg);
+                    } else {
+                        self.error(value.span, format!("cannot assign {} to {}", value_ty, info.ty));
+                    }
                 }
                 self.check_literal_range(value, &info.ty);
                 if self.type_contains_slice(&info.ty) {
@@ -2736,41 +2818,35 @@ impl Checker {
                 );
                 if integer_only {
                     if !info.ty.is_integer() && !info.ty.is_error() {
-                        self.error(
+                        self.error_cast_to(
                             target.span,
-                            format!(
-                                "compound assignment requires an integer target, found {}",
-                                info.ty
-                            ),
+                            format!("compound assignment requires an integer target, found {}", info.ty),
+                            "as i32",
                         );
                         return;
                     }
                     if !value_ty.is_integer() && !value_ty.is_error() {
-                        self.error(
+                        self.error_cast_to(
                             value.span,
-                            format!(
-                                "compound assignment requires an integer value, found {value_ty}"
-                            ),
+                            format!("compound assignment requires an integer value, found {value_ty}"),
+                            "as i32",
                         );
                         return;
                     }
                 } else {
                     if !info.ty.is_numeric() && !info.ty.is_error() {
-                        self.error(
+                        self.error_cast_to(
                             target.span,
-                            format!(
-                                "compound assignment requires a numeric target, found {}",
-                                info.ty
-                            ),
+                            format!("compound assignment requires a numeric target, found {}", info.ty),
+                            "as i32",
                         );
                         return;
                     }
                     if !value_ty.is_numeric() && !value_ty.is_error() {
-                        self.error(
+                        self.error_cast_to(
                             value.span,
-                            format!(
-                                "compound assignment requires a numeric value, found {value_ty}"
-                            ),
+                            format!("compound assignment requires a numeric value, found {value_ty}"),
+                            "as i32",
                         );
                         return;
                     }
@@ -2827,7 +2903,19 @@ impl Checker {
                     let initialized = var.initialized;
                     let moved = path_is_moved(&var.moved, "");
                     if !initialized {
-                        self.error(expr.span, format!("use of uninitialized variable '{name}'"));
+                        let init_suggestion = match &var.ty {
+                            Ty::Slice(_) => "alloc(-&gt; name, T, n) or [T:]".to_string(),
+                            Ty::Named(name) if self.interfaces.contains_key(name) => "Shape { fields... }".to_string(),
+                            Ty::Choice(_) => "Choice.Variant(value)".to_string(),
+                            Ty::Mark(_) => "Mark.Variant".to_string(),
+                            Ty::Bool => "true or false".to_string(),
+                            Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 => "a numeric literal".to_string(),
+                            Ty::F32 | Ty::F64 => "a float literal".to_string(),
+                            Ty::CStr => "a string literal".to_string(),
+                            Ty::Opaque(_) => "an opaque handle".to_string(),
+                            _ => "a value".to_string(),
+                        };
+                        self.error_initialize_with(expr.span, format!("use of uninitialized variable '{name}'"), init_suggestion);
                     } else if moved {
                         self.error_moved(
                             expr.span,
@@ -2927,7 +3015,26 @@ impl Checker {
                     || (source.is_choice() && target.is_numeric())
                     || (source.is_numeric() && target.is_choice()))
                 {
-                    self.error(ty.span(), format!("cannot cast {source} to {target}"));
+                    let suggestion = match (&source, &target) {
+                        (Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32, Ty::I64 | Ty::U64) => Some("as i64".to_string()),
+                        (Ty::I64 | Ty::U64, Ty::I32 | Ty::U32 | Ty::I16 | Ty::U16 | Ty::I8 | Ty::U8) => Some("as i32".to_string()),
+                        (Ty::F32, Ty::F64) => Some("as f64".to_string()),
+                        (Ty::F64, Ty::F32) => Some("as f32".to_string()),
+                        (Ty::CStr, Ty::Slice(_)) => Some("as [u8]".to_string()),
+                        (Ty::Slice(_), Ty::CStr) => Some("as cstr".to_string()),
+                        // Numeric to float and float to numeric
+                        (Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64, Ty::F32 | Ty::F64) => Some("as f64".to_string()),
+                        (Ty::F32 | Ty::F64, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64) => Some("as i32".to_string()),
+                        // Numeric to cstr and cstr to numeric
+                        (Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64, Ty::CStr) => Some("as cstr".to_string()),
+                        (Ty::CStr, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64) => Some("as i32".to_string()),
+                        _ => None,
+                    };
+                    if let Some(cast) = suggestion {
+                        self.error_cast_to(ty.span(), format!("cannot cast {source} to {target}"), cast);
+                    } else {
+                        self.error(ty.span(), format!("cannot cast {source} to {target}"));
+                    }
                 }
                 target
             }
@@ -3145,9 +3252,10 @@ impl Checker {
         };
         let bits = integer_bits(ty).unwrap_or(32);
         if count < 0 || count as u128 >= bits {
-            self.error(
+            self.error_use_instead(
                 value.span,
                 format!("shift count {count} is out of range for {ty} (0..{bits})"),
+                format!("a value in 0..{bits}"),
             );
         }
     }
