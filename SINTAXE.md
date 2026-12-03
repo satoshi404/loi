@@ -507,15 +507,14 @@ Rules:
   used by another argument in the same call while a write direction is active.
 - Passing the same value twice as `<-` is allowed.
 - A call may declare any number of `->` parameters plus one `=> T`.
-- `... xs: T` is a provisional final input parameter (C11 backend only). The
+- `... xs: T` is a provisional final input parameter. The
   body sees `xs` as `[]T`, so `len(xs)` is the number of trailing arguments;
   `f()` gives an empty slice.
   There may be only one variadic parameter and it must come last. Its element
   type is restricted to numeric scalars, `bool`, `cstr` and opaque handles;
   composites, nested slices and callbacks are rejected. `extern flow` and
-  callbacks cannot be variadic, and the LLVM backend rejects variadic flows.
-  The C11 backend packs the trailing values into a `LoiSlice`; no C varargs ABI
-  is involved.
+  callbacks cannot be variadic. Both backends pack the trailing values into a
+  `LoiSlice`; no C varargs ABI is involved.
 - `=>` is sugar for a hidden out-parameter; the surface meaning is "result".
 
 ---
@@ -1673,13 +1672,13 @@ Everything outside that subset is rejected with an `LLVM backend does not
 support ...` diagnostic instead of being lowered incorrectly: indirect calls,
 callback slices, nested or non-scalar callback signatures, slices whose element
 is a callback, opaque handle or recursive user type, shapes carrying callbacks,
-unresolved generic flow or shape declarations, user-declared variadic flows,
-non-constant file-scope `Code` bindings and intrinsics without an LLVM lowering.
-`build --backend llvm` is limited to a single source file and an executable;
-it rejects `--emit obj|lib`, `--emit-c`, `--emit-h`, `--emit-ir`,
-`--emit-llvm-ir`, `--arena-size`, `--source-map` and `--auto-c-source` with exit
-2. `examples/llvm_scalars.loi`, `examples/llvm_slices.loi`,
-`examples/choices.loi`, `examples/ordering.loi` and
+unresolved generic flow or shape declarations, non-constant file-scope `Code`
+bindings and intrinsics without an LLVM lowering.
+`build --backend llvm` accepts multiple input files and `--obj-dir` for
+multi-object builds; it still rejects `--emit obj|lib`, `--emit-c`, `--emit-h`,
+`--emit-ir`, `--emit-llvm-ir`, `--arena-size`, `--source-map` and
+`--auto-c-source` with exit 2. `examples/llvm_scalars.loi`,
+`examples/llvm_slices.loi`, `examples/choices.loi`, `examples/ordering.loi` and
 `examples/recent_features.loi` are complete programs that build with both
 backends and print the same output.
 

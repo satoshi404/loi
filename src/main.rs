@@ -2124,14 +2124,17 @@ fn build_llvm_source(
     source: &str,
     diagnostics: DiagnosticOptions,
 ) {
+    // Use multi-object pipeline for multiple files or when --obj-dir is specified.
+    if options.paths.len() > 1 || options.obj_dir.is_some() {
+        build_llvm_multifile(options, input_path, diagnostics);
+        return;
+    }
+
     let reject = |message: &str| -> ! {
         eprintln!("loi: LLVM backend {message}");
         process::exit(2);
     };
 
-    if options.paths.len() != 1 {
-        reject("supports only a single input file");
-    }
     if options.build_kind != BuildKind::Exe {
         reject("supports only executable builds");
     }
@@ -2168,7 +2171,7 @@ fn build_llvm_source(
     let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
     let source_file = input_path.display().to_string();
     let ir =
-        match loi::generate_llvm_ir_with_source(&program, &provided_symbols, Some(&source_file)) {
+        match loi::generate_llvm_ir_with(&program, &provided_symbols, Some(&source_file)) {
             Ok(ir) => ir,
             Err(error) => {
                 eprintln!("loi: {}: {error}", input_path.display());
@@ -2209,6 +2212,236 @@ fn build_llvm_source(
     command.arg("-lm");
     let success = run_tool(&compiler, "LLVM compiler", &mut command);
     let _ = fs::remove_file(&ir_path);
+    if !success {
+        process::exit(1);
+    }
+}
+
+/// Multi-file LLVM build: check the merged program once, then emit one
+/// LLVM IR module per input, compile each to an object file, and link.
+fn build_llvm_multifile(
+    options: &Options,
+    primary_path: &Path,
+    diagnostics: DiagnosticOptions,
+) {
+    let reject = |message: &str| -> ! {
+        eprintln!("loi: LLVM backend {message}");
+        process::exit(2);
+    };
+
+    // Multi-file restrictions (some may be lifted in the future).
+    if options.build_kind != BuildKind::Exe {
+        reject("supports only executable builds");
+    }
+    if options.emit_c.is_some() {
+        reject("does not support '--emit-c'");
+    }
+    if options.emit_h.is_some() {
+        reject("does not support '--emit-h'");
+    }
+    if options.emit_ir.is_some() {
+        reject("does not support '--emit-ir'");
+    }
+    if options.emit_llvm_ir.is_some() {
+        reject("does not support '--emit-llvm-ir'");
+    }
+    if options.arena_size.is_some() {
+        reject("does not support '--arena-size'");
+    }
+    if options.source_map.is_some() {
+        reject("does not support '--source-map'");
+    }
+    if options.auto_c_source {
+        reject("does not support '--auto-c-source'");
+    }
+
+    let obj_dir = options.obj_dir.clone().unwrap_or_else(|| {
+        // Create a temporary object directory for this build.
+        std::env::temp_dir().join(format!(
+            "loi-llvm-obj-{}-{}",
+            std::process::id(),
+            std::fs::read_dir(std::env::temp_dir())
+                .map(|mut d| d.next().is_some() as usize)
+                .unwrap_or(0)
+        ))
+    });
+
+    if let Err(error) = fs::create_dir_all(&obj_dir) {
+        eprintln!("loi: {}: {error}", obj_dir.display());
+        process::exit(1);
+    }
+
+    // Phase 1: Load all modules and track ownership per input file.
+    let mut registry = ModuleRegistry::default();
+    let mut seen_inputs = HashSet::new();
+    let mut roots: Vec<(PathBuf, HashSet<usize>, String)> = Vec::new();
+    for input_path in &options.paths {
+        if !seen_inputs.insert(canonical_key(input_path)) {
+            continue;
+        }
+        let source = match fs::read_to_string(input_path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
+        let before = registry.modules.len();
+        load_module(
+            &source,
+            input_path,
+            diagnostics,
+            &options.lib_dirs,
+            &mut registry,
+            &mut Vec::new(),
+            false,
+        );
+        let owned = (before..registry.modules.len()).collect::<HashSet<usize>>();
+        roots.push((input_path.clone(), owned, source));
+    }
+
+    let (merged_items, names_by_module) = resolve_and_flatten(&registry, diagnostics);
+    let mut units: Vec<(PathBuf, HashSet<String>, String)> = Vec::new();
+    for (input_path, owned, source) in &roots {
+        let defined = owned
+            .iter()
+            .filter_map(|id| names_by_module.get(id))
+            .flatten()
+            .cloned()
+            .collect();
+        units.push((input_path.clone(), defined, source.clone()));
+    }
+    let merged = loi::Program {
+        items: merged_items,
+    };
+    // Monomorphization creates declarations such as `ident__i32` after the
+    // per-module name lists above are built. Map each instance back to its
+    // template so the translation unit owning the template also defines the
+    // instance; otherwise multi-object links see undefined symbols.
+    let (_, _, instance_bases) = loi::monomorphize_with_instances(&merged);
+    let primary_source = units
+        .iter()
+        .find(|(input, _, _)| input == primary_path)
+        .map(|(_, _, source)| source.as_str())
+        .unwrap_or("");
+    let primary_id = registry
+        .by_path
+        .get(&canonical_key(primary_path))
+        .copied()
+        .unwrap_or(0);
+    let primary = loi::Program {
+        items: registry.modules[primary_id].items.clone(),
+    };
+    report_diagnostics(
+        primary_path,
+        primary_source,
+        &loi::check_with_warnings_from(&merged, &primary),
+        diagnostics,
+    );
+
+    let extern_flows = collect_extern_flows_from_units(&units, &options.lib_dirs);
+    let link_sources = with_auto_c_sources(
+        &options.c_sources,
+        false, // auto_c_source is rejected above
+        &extern_flows,
+        &options.lib_dirs,
+        diagnostics,
+    );
+
+    let compiler = Tool::from_env("CC", "clang");
+    let mut object_files = Vec::new();
+    let mut object_stems: HashMap<String, usize> = HashMap::new();
+
+    for (input_path, defined, _source) in &units {
+        let mut unit_defined = defined.clone();
+        for (instance, base) in &instance_bases {
+            if defined.contains(base) {
+                unit_defined.insert(instance.clone());
+            }
+        }
+        let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
+        let ir = match loi::generate_llvm_ir_with_subset(
+            &merged,
+            &provided_symbols,
+            Some(&unit_defined),
+            Some(&input_path.display().to_string()),
+        ) {
+            Ok(ir) => ir,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
+
+        let base_stem = input_path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .filter(|stem| !stem.is_empty())
+            .unwrap_or("output")
+            .to_string();
+        let stem = {
+            let count = object_stems.entry(base_stem.clone()).or_insert(0);
+            let chosen = if *count == 0 {
+                base_stem
+            } else {
+                format!("{base_stem}-{}", *count + 1)
+            };
+            *count += 1;
+            chosen
+        };
+        let object_path = obj_dir.join(format!("{stem}.o"));
+        ensure_distinct_output(input_path, &object_path);
+
+        let ir_path = temporary_path("ll");
+        if let Err(error) = fs::write(&ir_path, ir) {
+            eprintln!("loi: {}: {error}", ir_path.display());
+            process::exit(1);
+        }
+
+        // Compile the LLVM IR to an object file.
+        let mut command = compiler.command();
+        command.arg("-Wno-override-module");
+        command.arg("-std=c11");
+        if let Some(profile) = options.profile {
+            command.arg(profile.cc_flag());
+        }
+        command.arg("-c").arg("-x").arg("ir").arg("-o").arg(&object_path).arg(&ir_path);
+        if !run_tool(&compiler, "LLVM compiler", &mut command) {
+            process::exit(1);
+        }
+        let _ = fs::remove_file(&ir_path);
+        object_files.push(object_path);
+    }
+
+    // Link the object files.
+    let output_path = options
+        .output
+        .clone()
+        .unwrap_or_else(|| BuildKind::Exe.default_output(primary_path));
+    ensure_distinct_output(primary_path, &output_path);
+
+    let mut command = compiler.command();
+    if let Some(profile) = options.profile {
+        command.arg(profile.cc_flag());
+    }
+    for flag in &options.cc_flags {
+        command.arg(flag);
+    }
+    for obj in &object_files {
+        command.arg(obj);
+    }
+    for source in &link_sources {
+        command.arg(source);
+    }
+    command.arg("-o").arg(&output_path);
+    command.arg("-lm");
+    let success = run_tool(&compiler, "LLVM linker", &mut command);
+
+    // Clean up temporary object directory if we created it.
+    if options.obj_dir.is_none() {
+        let _ = fs::remove_dir_all(&obj_dir);
+    }
+
     if !success {
         process::exit(1);
     }

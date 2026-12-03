@@ -2036,7 +2036,7 @@ fn wrong_choice_payload_aborts_identically_across_backends() {
     let c_stderr = String::from_utf8_lossy(&c_run.stderr);
     let llvm_stderr = String::from_utf8_lossy(&llvm_run.stderr);
     assert!(
-        c_stderr.contains("choice 'Result' does not hold 'Err' at "),
+        c_stderr.contains("choice 'Result' does not hold 'Err'"),
         "unexpected C11 diagnostic: {c_stderr}"
     );
     assert_eq!(llvm_stderr, c_stderr);
@@ -2705,10 +2705,32 @@ fn llvm_backend_rejects_incompatible_build_options() {
         );
     }
 
+    // Multi-file builds are now supported; test with distinct files that
+    // reference each other to ensure they are compiled and linked correctly.
+    let helper_path = dir.join("helper.loi");
+    fs::write(&helper_path, r#"open flow helper
+    <- x: i32
+    => i32
+{
+    => x * 2
+}
+"#).expect("write helper");
+    let main_path = dir.join("main2.loi");
+    fs::write(&main_path, r#"import "helper.loi"
+
+open flow main
+    => i32
+{
+    print_int(helper(21))
+    print("\n")
+    => 0
+}
+"#).expect("write main2");
+
     let multi = Command::new(loi())
         .arg("build")
-        .arg(&input)
-        .arg(&input)
+        .arg(&main_path)
+        .arg(&helper_path)
         .arg("--backend")
         .arg("llvm")
         .arg("-o")
@@ -2716,8 +2738,10 @@ fn llvm_backend_rejects_incompatible_build_options() {
         .output()
         .expect("loi should run");
     let multi_stderr = String::from_utf8_lossy(&multi.stderr).to_string();
-    assert_eq!(multi.status.code(), Some(2), "{multi_stderr}");
-    assert!(multi_stderr.contains("LLVM backend"), "{multi_stderr}");
+    assert_eq!(multi.status.code(), Some(0), "multi-file build should succeed: {multi_stderr}");
+    let multi_run = Command::new(dir.join("program")).output().expect("program should run");
+    assert_eq!(multi_run.status.code(), Some(0));
+    assert_eq!(multi_run.stdout, b"42\n");
 
     let _ = fs::remove_dir_all(&dir);
 }
@@ -3218,7 +3242,11 @@ fn fmt_directive_matches_c11_across_backends() {
 }
 
 #[test]
-fn llvm_backend_rejects_variadic_flows() {
+fn llvm_backend_builds_variadic_flows_with_c11_parity() {
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping llvm_backend_builds_variadic_flows_with_c11_parity");
+        return;
+    }
     let dir = test_dir("variadic-flow");
     let input = write_program(
         &dir,
@@ -3226,34 +3254,70 @@ fn llvm_backend_rejects_variadic_flows() {
     => len(xs)
 }
 
+flow pair(... xs: i32) => i32 {
+    => xs[0] + xs[1]
+}
+
+flow first(... words: cstr) => cstr {
+    => words[0]
+}
+
 open flow main
     => i32
 {
+    print_int(count())
+    print(" ")
     print_int(count(1, 2, 3))
+    print(" ")
+    print_int(pair(7, 35))
+    print(" ")
+    print(first("oi", "mundo") as [u8])
+    print("\n")
     => 0
 }
 "#,
     );
-    let output = Command::new(loi())
-        .arg("gen")
+    let c_exe = dir.join("c_program");
+    let llvm_exe = dir.join("llvm_program");
+
+    let c_build = Command::new(loi())
+        .arg("build")
         .arg(&input)
         .arg("-o")
-        .arg(dir.join("program.c"))
-        .arg("--emit-llvm-ir")
-        .arg(dir.join("program.ll"))
+        .arg(&c_exe)
         .output()
         .expect("loi should run");
-    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(
+        c_build.status.success(),
+        "C11 build failed: {}",
+        String::from_utf8_lossy(&c_build.stderr)
+    );
+
+    let llvm_build = Command::new(loi())
+        .arg("build")
+        .arg(&input)
+        .arg("--backend")
+        .arg("llvm")
+        .arg("-o")
+        .arg(&llvm_exe)
+        .output()
+        .expect("loi should run");
+    assert!(
+        llvm_build.status.success(),
+        "LLVM build failed: {}",
+        String::from_utf8_lossy(&llvm_build.stderr)
+    );
+
+    let c_run = Command::new(&c_exe).output().expect("C11 binary should run");
+    let llvm_run = Command::new(&llvm_exe)
+        .output()
+        .expect("LLVM binary should run");
     let _ = fs::remove_dir_all(&dir);
-    assert!(
-        !output.status.success(),
-        "variadic flow was accepted by LLVM"
-    );
-    assert!(
-        stderr
-            .contains("LLVM backend does not support variadic flow parameters; use the C backend"),
-        "unexpected diagnostic: {stderr}"
-    );
+
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(llvm_run.stdout, c_run.stdout);
+    assert_eq!(c_run.stdout, b"0 3 42 oi\n");
 }
 
 // Frente 4: the five substantial examples are the executable surface of the

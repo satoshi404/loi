@@ -458,13 +458,13 @@ These rules were added to unblock real programs and are implemented and tested. 
   operation, allowed only as the direct argument of `print`, `eprint` or
   `panic`; the produced bytes are consumed at once, so no caller `protect` is
   required. `print` and `eprint` never append a newline.
-- **Provisional user variadics (C11 only):** a flow may declare one final
+- **Provisional user variadics:** a flow may declare one final
   `... xs: T`. The body sees `xs` as `[]T`, so `len(xs)` is the number of
-  trailing arguments and a call with none gives an empty slice. The C11 backend
-  packs the trailing values into a `LoiSlice`; there is no C varargs ABI. The
+  trailing arguments and a call with none gives an empty slice. Both backends
+  pack the trailing values into a `LoiSlice`; there is no C varargs ABI. The
   element type is restricted to numeric scalars, `bool`, `cstr` and opaque
-  handles. `extern flow`, callbacks and the LLVM backend reject variadics with
-  a diagnostic. The canonical spelling is in `SINTAXE.md` §6.
+  handles. `extern flow` and callbacks cannot be variadic. The canonical
+  spelling is in `SINTAXE.md` §6.
 - The library is a set of explicitly imported files: `stdlib/std.loi` (integer/float and byte-string helpers, including integer-to-decimal conversion), `stdlib/math.loi` (generic and `comptime` math), `stdlib/ctype.loi` (ASCII byte helpers), `stdlib/option.loi` and `stdlib/result.loi` (optional and error-carrying values), `stdlib/encoding/base64.loi` (pure RFC 4648 encoding), `stdlib/json.loi` (JSON documents), `stdlib/jsonrpc.loi` (JSON-RPC 2.0 transport), `stdlib/lsp.loi` (LSP diagnostics and completion bridge), `stdlib/process.loi` (process spawning with captured output), `stdlib/os.loi` and `stdlib/net.loi` (thin POSIX bindings with C shims), and `stdlib/stdio.loi` (deterministic byte I/O on the standard streams, also via a C shim). The pure files use only the features above; the five shim-backed files (`os`, `net`, `stdio`, `process`, `lsp`) use `extern flow` declarations and must be linked with their shims in native/trusted builds. Browser-submitted playground programs never link `process_shim.c` or `lsp_shim.c` (see `DECISIONS.md`).
 
 **Optional and error values (Block A6).**
@@ -1223,10 +1223,10 @@ Everything outside that subset is rejected before emission with an `LLVM backend
 does not support ...` diagnostic rather than lowered approximately: indirect
 calls, callback slices, nested or non-scalar callback signatures, slices whose
 element is a callback, opaque handle or recursive user type, shapes carrying
-callbacks, unresolved generic declarations, user-declared variadic flows,
-non-constant `Code` globals and intrinsics without an LLVM lowering.
-`build --backend llvm` is restricted to a single source file and an executable;
-C-only build options are rejected with exit 2.
+callbacks, unresolved generic declarations, non-constant `Code` globals and
+intrinsics without an LLVM lowering.
+`build --backend llvm` accepts multiple input files and `--obj-dir` for
+multi-object builds; C-only build options are rejected with exit 2.
 
 **Status:** implemented for the subset above; C11 remains the default backend,
 the semantic oracle and the regression path.

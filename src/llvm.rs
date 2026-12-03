@@ -24,7 +24,7 @@ use crate::types::{self, CallbackSig, Ty};
 /// scalar subset. The caller reports it with the source path and a normal
 /// frontend-style diagnostic prefix.
 pub fn generate_llvm_ir(program: &Program) -> Result<String, String> {
-    generate_llvm_ir_with(program, &HashSet::new())
+    generate_llvm_ir_with(program, &HashSet::new(), None)
 }
 
 /// Generate LLVM IR and name the compiled source file in runtime traps.
@@ -56,6 +56,8 @@ pub fn generate_llvm_ir_with_source(
         ));
     }
     let mut emitter = Emitter::new(&owned, provided_symbols)?;
+    // Single-file mode: always emit helpers.
+    emitter.emit_helpers = true;
     emitter.source_file = source_file.map(str::to_string);
     emitter.emit_module()
 }
@@ -66,6 +68,22 @@ pub fn generate_llvm_ir_with_source(
 pub fn generate_llvm_ir_with(
     program: &Program,
     provided_symbols: &HashSet<String>,
+    source_file: Option<&str>,
+) -> Result<String, String> {
+    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file)
+}
+
+/// Generate LLVM IR for a subset of functions (multi-file builds).
+///
+/// `defined` contains the names of functions that should be defined in this
+/// translation unit. Other functions are emitted as external declarations.
+/// Runtime helpers and clone/comparison helpers are only emitted when
+/// `emit_helpers` is true (typically for the translation unit containing `main`).
+pub fn generate_llvm_ir_with_subset(
+    program: &Program,
+    provided_symbols: &HashSet<String>,
+    defined: Option<&HashSet<String>>,
+    source_file: Option<&str>,
 ) -> Result<String, String> {
     let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
         let error = &errors[0];
@@ -85,6 +103,15 @@ pub fn generate_llvm_ir_with(
         ));
     }
     let mut emitter = Emitter::new(&owned, provided_symbols)?;
+    if let Some(def) = defined {
+        emitter.defined = def.clone();
+        emitter.is_multi_file = true;
+    }
+    // Compute emit_helpers after is_multi_file is set.
+    // Single-file mode (not is_multi_file): always emit helpers.
+    // Multi-file mode: only emit helpers if this unit defines "main".
+    emitter.emit_helpers = !emitter.is_multi_file || emitter.defined.contains("main");
+    emitter.source_file = source_file.map(str::to_string);
     emitter.emit_module()
 }
 
@@ -230,6 +257,15 @@ struct Emitter<'a> {
     provided_symbols: HashSet<String>,
     /// Path printed by runtime traps; `None` leaves it empty.
     source_file: Option<String>,
+    /// Functions that should be defined in this translation unit (multi-file).
+    /// If empty, all non-external functions are defined (single-file mode).
+    defined: HashSet<String>,
+    /// Whether to emit runtime helpers (clone, cmp, slice, etc.). Only true for
+    /// the translation unit containing `main` (or first unit in multi-file).
+    emit_helpers: bool,
+    /// Whether this emitter was explicitly configured for multi-file mode
+    /// (even if `defined` is empty).
+    is_multi_file: bool,
 }
 
 impl<'a> Emitter<'a> {
@@ -268,6 +304,9 @@ impl<'a> Emitter<'a> {
             cmp_helpers_emitted: HashSet::new(),
             provided_symbols: provided_symbols.clone(),
             source_file: None,
+            defined: HashSet::new(),
+            emit_helpers: false,
+            is_multi_file: false,
         };
         emitter.collect_names();
         {
@@ -371,12 +410,6 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 Item::Function(decl) => {
-                    if decl.params.iter().any(|param| param.variadic) {
-                        return Err(
-                            "LLVM backend does not support variadic flow parameters; use the C backend"
-                                .to_string(),
-                        );
-                    }
                     for param in &decl.params {
                         self.validate_type(&param.ty)?;
                     }
@@ -1038,7 +1071,7 @@ impl<'a> Emitter<'a> {
                 .iter()
                 .map(|param| {
                     if param.direction == Direction::In {
-                        self.ast_type(&param.ty).and_then(|ty| self.llvm_type(&ty))
+                        self.param_ty(param).and_then(|ty| self.llvm_type(&ty))
                     } else {
                         Ok("ptr".to_string())
                     }
@@ -1047,14 +1080,51 @@ impl<'a> Emitter<'a> {
             let signature = params.join(", ");
             declarations.push_str(&format!("declare {return_ty} @{name}({signature})\n"));
         }
+
+        let is_multi_file = self.is_multi_file;
+
+        // Emit external declarations for functions defined in other translation units.
+        if is_multi_file {
+            for decl in self.program.items.iter().filter_map(|item| match item {
+                Item::Function(decl) => Some(decl),
+                _ => None,
+            }) {
+                if decl.external {
+                    continue;
+                }
+                if self.defined.contains(&decl.name) {
+                    continue; // Defined in this unit.
+                }
+                let name = self.function_name(decl);
+                let return_ty = self.llvm_type(&self.signature_return(decl))?;
+                let params = decl
+                    .params
+                    .iter()
+                    .map(|param| {
+                        if param.direction == Direction::In {
+                            self.param_ty(param).and_then(|ty| self.llvm_type(&ty))
+                        } else {
+                            Ok("ptr".to_string())
+                        }
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let signature = params.join(", ");
+                declarations.push_str(&format!("declare {return_ty} @{name}({signature})\n"));
+            }
+        }
         declarations.push('\n');
 
         let mut body = String::new();
+        let is_multi_file = self.is_multi_file;
         for decl in self.program.items.iter().filter_map(|item| match item {
             Item::Function(decl) => Some(decl),
             _ => None,
         }) {
             if decl.external {
+                continue;
+            }
+            if is_multi_file && !self.defined.contains(&decl.name) {
+                // Function is defined in another translation unit; skip definition.
                 continue;
             }
             self.emit_function(decl, &mut body)?;
@@ -1076,35 +1146,37 @@ impl<'a> Emitter<'a> {
         }
 
         let mut helpers = String::new();
-        if self.uses_float_helper {
-            helpers.push_str(&declare_float_helper_decls());
-            helpers.push_str(LOI_PRINT_FLOAT_HELPER);
-        }
-        for name in &self.uses_math {
-            let params = if *name == "pow" {
-                "double, double"
-            } else {
-                "double"
-            };
-            helpers.push_str(&format!("declare double @{name}({params})\n"));
-        }
-        if self.uses_sleep_ms {
-            helpers.push_str(LOI_SLEEP_MS_HELPER);
-        }
-        if uses_stdio_helpers {
-            helpers.push_str(LOI_STDIO_HELPERS);
-        }
-        if uses_env_helpers {
-            helpers.push_str(LOI_ENV_HELPERS);
-        }
-        if uses_file_helpers {
-            helpers.push_str(LOI_FILE_HELPERS);
-        }
-        if uses_net_helpers {
-            helpers.push_str(LOI_NET_HELPERS);
-        }
-        if !helpers.is_empty() {
-            helpers.push('\n');
+        if self.emit_helpers {
+            if self.uses_float_helper {
+                helpers.push_str(&declare_float_helper_decls());
+                helpers.push_str(LOI_PRINT_FLOAT_HELPER);
+            }
+            for name in &self.uses_math {
+                let params = if *name == "pow" {
+                    "double, double"
+                } else {
+                    "double"
+                };
+                helpers.push_str(&format!("declare double @{name}({params})\n"));
+            }
+            if self.uses_sleep_ms {
+                helpers.push_str(LOI_SLEEP_MS_HELPER);
+            }
+            if uses_stdio_helpers {
+                helpers.push_str(LOI_STDIO_HELPERS);
+            }
+            if uses_env_helpers {
+                helpers.push_str(LOI_ENV_HELPERS);
+            }
+            if uses_file_helpers {
+                helpers.push_str(LOI_FILE_HELPERS);
+            }
+            if uses_net_helpers {
+                helpers.push_str(LOI_NET_HELPERS);
+            }
+            if !helpers.is_empty() {
+                helpers.push('\n');
+            }
         }
 
         let globals = self.emit_globals()?;
@@ -1121,14 +1193,16 @@ impl<'a> Emitter<'a> {
             source_file.len() + 1,
             ir_string_escape(&source_file)
         ));
-        result.push_str(LOI_SLICE_RUNTIME);
-        result.push_str(&self.clone_definitions);
-        result.push_str(&self.cmp_definitions);
-        if self.uses_read_line {
-            result.push_str(LOI_READ_LINE_HELPER);
-        }
-        if self.uses_file_io {
-            result.push_str(LOI_FILE_IO_HELPERS);
+        if self.emit_helpers {
+            result.push_str(LOI_SLICE_RUNTIME);
+            result.push_str(&self.clone_definitions);
+            result.push_str(&self.cmp_definitions);
+            if self.uses_read_line {
+                result.push_str(LOI_READ_LINE_HELPER);
+            }
+            if self.uses_file_io {
+                result.push_str(LOI_FILE_IO_HELPERS);
+            }
         }
         Ok(result)
     }
@@ -1146,7 +1220,7 @@ impl<'a> Emitter<'a> {
         let mut parameters = Vec::new();
         let mut scope = HashMap::new();
         for param in &decl.params {
-            let semantic = self.ast_type(&param.ty)?;
+            let semantic = self.param_ty(param)?;
             let local = self.fresh_local(&param.name);
             if param.direction == Direction::In {
                 let ty = self.llvm_type(&semantic)?;
@@ -1792,7 +1866,9 @@ impl<'a> Emitter<'a> {
                         format!("LLVM backend could not resolve function '{name}'")
                     })?;
                     let mut values = Vec::new();
-                    for (arg, param) in args.iter().zip(decl.params.iter()) {
+                    let variadic_index = decl.params.iter().position(|param| param.variadic);
+                    let fixed_params = variadic_index.unwrap_or(decl.params.len());
+                    for (arg, param) in args.iter().zip(decl.params.iter().take(fixed_params)) {
                         if param.direction == Direction::In {
                             let expected = self.ast_type(&param.ty)?;
                             let inferred = self.infer(&arg.value, Some(&expected))?;
@@ -1809,6 +1885,12 @@ impl<'a> Emitter<'a> {
                             let (address, _) = self.gen_place(&arg.value)?;
                             values.push(format!("ptr {address}"));
                         }
+                    }
+                    if let Some(index) = variadic_index {
+                        let element = self.ast_type(&decl.params[index].ty)?;
+                        let slice =
+                            self.gen_variadic_slice(&args[index.min(args.len())..], &element)?;
+                        values.push(format!("%LoiSlice {slice}"));
                     }
                     let rendered = values.join(", ");
                     let result = self.fresh("%call");
@@ -3201,6 +3283,7 @@ impl<'a> Emitter<'a> {
             Ty::I32 | Ty::U32 | Ty::IntLiteral | Ty::F32 | Ty::Mark(_) => (4, 4),
             Ty::I64 | Ty::U64 | Ty::F64 | Ty::FloatLiteral => (8, 8),
             Ty::Opaque(_) => (8, 8),
+            Ty::CStr => (8, 8),
             Ty::Slice(_) => (16, 8),
             Ty::Named(name) if self.shapes.contains_key(name) => {
                 if seen.iter().any(|entry| entry == name) {
@@ -3495,6 +3578,17 @@ impl<'a> Emitter<'a> {
             Ty::I32
         } else {
             declared
+        }
+    }
+
+    /// A variadic parameter is declared with its element type, but its flow
+    /// body receives the collected arguments as a `%LoiSlice`, matching C11.
+    fn param_ty(&self, param: &Param) -> Result<Ty, String> {
+        let ty = self.ast_type(&param.ty)?;
+        if param.variadic {
+            Ok(Ty::Slice(Box::new(ty)))
+        } else {
+            Ok(ty)
         }
     }
 
@@ -4177,14 +4271,15 @@ impl<'a> Emitter<'a> {
         // cstr <-> [u8] conversions need runtime helpers.
         if from.is_cstr() && to.is_slice_of_u8() {
             let result = self.fresh("%cstr.to.slice");
+            let slice_data = self.fresh("%cstr.to.slice.data");
             let len = self.fresh("%cstr.len");
             self.current
                 .line(format!("{len} = call i64 @strlen(ptr {value})"));
             self.current.line(format!(
-                "{result} = insertvalue %LoiSlice undef, ptr {value}, 0"
+                "{slice_data} = insertvalue %LoiSlice undef, ptr {value}, 0"
             ));
             self.current.line(format!(
-                "{result} = insertvalue %LoiSlice {result}, i64 {len}, 1"
+                "{result} = insertvalue %LoiSlice {slice_data}, i64 {len}, 1"
             ));
             return Ok(result);
         }
@@ -4328,6 +4423,50 @@ impl<'a> Emitter<'a> {
         };
         self.current.line(instruction);
         Ok(result)
+    }
+
+    /// Pack trailing call arguments into the `%LoiSlice` a variadic parameter
+    /// receives. The values live in a stack array for the duration of the call,
+    /// matching the C11 compound literal and its `LoiSlice` ABI.
+    fn gen_variadic_slice(
+        &mut self,
+        args: &[CallArg],
+        element: &Ty,
+    ) -> Result<String, String> {
+        let element_ty = self.llvm_type(element)?;
+        let len = args.len();
+        let slice_data = self.fresh("%varargs.slice.data");
+        let slice = self.fresh("%varargs.slice");
+        if len == 0 {
+            self.current.line(format!(
+                "{slice_data} = insertvalue %LoiSlice undef, ptr null, 0"
+            ));
+            self.current.line(format!(
+                "{slice} = insertvalue %LoiSlice {slice_data}, i64 0, 1"
+            ));
+            return Ok(slice);
+        }
+        let array = self.fresh("%varargs.array");
+        self.current
+            .line(format!("{array} = alloca [{len} x {element_ty}]"));
+        for (index, arg) in args.iter().enumerate() {
+            let inferred = self.infer(&arg.value, Some(element))?;
+            let code = self.gen_expr(&arg.value, Some(element))?;
+            let code = self.coerce(&code, &inferred, element)?;
+            let slot = self.fresh("%varargs.slot");
+            self.current.line(format!(
+                "{slot} = getelementptr inbounds [{len} x {element_ty}], ptr {array}, i64 0, i64 {index}"
+            ));
+            self.current
+                .line(format!("store {element_ty} {code}, ptr {slot}"));
+        }
+        self.current.line(format!(
+            "{slice_data} = insertvalue %LoiSlice undef, ptr {array}, 0"
+        ));
+        self.current.line(format!(
+            "{slice} = insertvalue %LoiSlice {slice_data}, i64 {len}, 1"
+        ));
+        Ok(slice)
     }
 
     fn gen_slice_concat(
