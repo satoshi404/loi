@@ -346,6 +346,30 @@ fn lsp_server_publishes_real_compiler_diagnostics() {
 }
 
 #[test]
+fn lsp_server_resolves_toolchain_imports_in_a_standalone_project() {
+    if !has_c_compiler() {
+        eprintln!(
+            "skipping lsp_server_resolves_toolchain_imports_in_a_standalone_project: cc not found"
+        );
+        return;
+    }
+    let dir = test_dir("toolchain-import");
+    let source = "import build as loi_build\n\nopen flow main\n    => i32\n{\n    => 0\n}\n";
+    let uri = document_uri(&dir.join("build.loi"));
+
+    let mut input = frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+    input.extend(frame(&did_open(&uri, source)));
+
+    // `loi check` is spawned without --stdlib-dir; the compiler's fallback
+    // toolchain root must resolve `build` just like a project-local stdlib/.
+    let mut expected = frame(&initialize(1));
+    expected.extend(frame(&published(&uri, "")));
+
+    assert_server(&dir, &input, &expected);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn lsp_server_publishes_warnings_with_severity_two() {
     if !has_c_compiler() {
         eprintln!("skipping lsp_server_publishes_warnings_with_severity_two: cc not found");

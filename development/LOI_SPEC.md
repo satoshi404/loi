@@ -446,9 +446,10 @@ These rules were added to unblock real programs and are implemented and tested. 
   grouped (`std::{fmt, vec as v}`) spellings resolve to the narrow module file
   `stdlib/<package>/<module>.loi` (deeper paths append segments before the file
   name). The `stdlib/` root is the nearest one found by walking ancestors of the
-  importing file, so resolution is deterministic and independent of the process
-  cwd; there is no manifest, global search path, download or generated index.
-  The local module name is the last path segment or group item, overridden by
+  importing file, followed by explicit library roots and the compiler
+  installation's own `stdlib/`, so resolution is deterministic and independent
+  of the process cwd; there is no manifest, global search path, download or
+  generated index. The local module name is the last path segment or group item, overridden by
   `as`. Alias collisions, cycles and missing modules are errors, and explicit
   path imports keep the rules above. A bare package root (`import std`) resolves
   to `stdlib/std.loi`, binds the package name (overridable with `as`), and exposes
@@ -458,10 +459,13 @@ These rules were added to unblock real programs and are implemented and tested. 
   adds a root checked after the
   ancestors of the importing file, in the order given. A root contains
   `<package>.loi` or `<package>/`; it lets a project outside the compiler tree
-  use the shipped library without copying it or relying on the process cwd.
-  Project-local `stdlib/` directories always take precedence. The flag is
-  repeatable and supported by `check`, `gen` and `build`; the linker's
-  `extern flow` collector and `--auto-c-source` use the same roots.
+  use a vendored library without copying it or relying on the process cwd.
+  Project-local `stdlib/` directories always take precedence. The compiler
+  installation's own `stdlib/` is appended as the final fallback, so toolchain
+  packages such as `std` and `build` also resolve outside the repository. The
+  flag is repeatable and supported by `check`, `gen`, `build` and
+  `semantic-info`; the linker's `extern flow` collector and `--auto-c-source`
+  use the same roots.
 - **Same names in several modules:** a declaration name may repeat in different
   modules. All contributions with that source name receive the internal name
   `<module>::<name>`; the C backend sanitizes `::` to `__`, so `a::helper`

@@ -1002,8 +1002,9 @@ p   <- m::Point { x: 1, y: 2 }
 - **Logical imports (FASE 3):** `import std::fmt`, `import std::fmt as format`,
   `import std::{fmt, vec}` and `import std::{fmt as f, vec as v}` resolve to the
   narrow files `stdlib/std/fmt.loi`, `stdlib/std/vec.loi`, etc. The `stdlib/` directory is
-  the nearest one found by walking ancestors of the importing file; there is no
-  search path, manifest, cwd lookup or download. The local module name is the
+  the nearest one found by walking ancestors of the importing file; after those
+  ancestors, explicit library roots and the compiler installation's own
+  `stdlib/` are tried. There is no cwd lookup, manifest or download. The local module name is the
   last segment (or group item) unless `as` overrides it; duplicate aliases,
   cycles and missing modules are errors. A bare package root is also supported:
   `import std` loads `stdlib/std.loi` and binds `std`, with `as` overriding the
@@ -1015,9 +1016,13 @@ p   <- m::Point { x: 1, y: 2 }
   `loi check main.loi --stdlib-dir /path/to/loi/stdlib`. The flag is repeatable and
   roots are searched in order, **after** any nearer project `stdlib/` directory, so
   local declarations always win. A root must be a directory containing
-  `<package>.loi` or `<package>/`. This is an explicit equivalent of a compiler
-  include path: there is still no cwd lookup, manifest, search path or download.
-  The older `--lib-dir` spelling remains accepted as an alias.
+  `<package>.loi` or `<package>/`. The compiler installation's own `stdlib/`
+  (beside the running `loi`, or `LOI_STDLIB_DIR` when set) is the final
+  fallback, so a standalone project or an editor running `loi check` can import
+  `std`, `build` and other toolchain packages without copying them. This is an
+  explicit equivalent of a compiler include path: there is still no cwd lookup,
+  manifest or download. The older `--lib-dir` spelling remains accepted as an
+  alias.
   Supported by `check`, `gen` and `build`; `--auto-c-source` also discovers shims
   from these roots.
 
@@ -1846,9 +1851,10 @@ loi build game.loi -o game \
   process cwd, and explicit `--c-source` files keep their order and are linked
   once. The flag is opt-in and is rejected with `--emit obj` and `--backend llvm`.
 - `--stdlib-dir DIR` adds a library root for logical imports (§13); repeatable, and
-  shared by `check`, `gen` and `build`. Use it when the source is outside the
-  compiler repository: `loi build main.loi -o main --stdlib-dir /path/to/loi/stdlib`.
-  Project-local `stdlib/` directories are still checked first.
+  shared by `check`, `gen`, `build` and `semantic-info`. Use it to add a project
+  or vendored library: `loi build main.loi -o main --stdlib-dir vendor/stdlib`.
+  Project-local `stdlib/` directories are still checked first, and the compiler
+  installation's own `stdlib/` remains the final fallback.
 - `--obj-dir DIR` writes `<stem>.o` and `<stem>.h` into `DIR` (created if needed)
   instead of beside each source. It forces the multi-object pipeline even for a
   single input, so one source and many sources take the same path; an explicit

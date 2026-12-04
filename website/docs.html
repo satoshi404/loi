@@ -758,8 +758,12 @@ open flow main
             binds <code>format</code>, and <code>import std::{fmt, vec}</code>
             loads both narrow files (each item accepts <code>as</code>). The
             <code>stdlib/</code> directory is the nearest one found by walking
-            ancestors of the importing file: no global search path, manifest,
-            cwd lookup or download. <code>import std</code> loads
+            ancestors of the importing file. After that, explicit
+            <code>--stdlib-dir</code> roots and the compiler installation's own
+            <code>stdlib/</code> are tried, so a standalone project or editor can
+            import <code>std</code>, <code>build</code> and other toolchain
+            packages without copying them. There is no cwd lookup, manifest or
+            download. <code>import std</code> loads
             <code>stdlib/std.loi</code> and binds <code>std</code> (or the <code>as</code>
             alias); its <code>open import</code> declarations define the exposed
             surface. It does not create submodule aliases, so <code>std::fmt</code>
@@ -1284,8 +1288,13 @@ flow main
               <code>code --install-extension loi-lsp-0.2.0.vsix</code>. Provides syntax highlighting,
               diagnostics, completion, hover, go-to-definition, signature help, semantic tokens,
               inlay hints, folding, code actions and a custom file icon.</li>
-            <li><strong>Neovim:</strong> <code>loi-lsp</code> binary works with built-in LSP client
-              (<code>vim.lsp.start</code>) or <code>nvim-lspconfig</code>.</li>
+            <li><strong>Neovim:</strong> load <code>editors/nvim/loi.lua</code>; it registers
+              the <code>.loi</code> filetype, starts <code>loi-lsp</code> through the
+              built-in client on Neovim 0.11+ (or <code>nvim-lspconfig</code> on older
+              releases), uses <code>build.loi</code> and <code>.git</code> as workspace
+              markers, and adds optional hover/definition/references/rename keymaps.
+              Set <code>vim.g.loi_lsp_cmd</code> when the binary is not on
+              <code>PATH</code>.</li>
             <li><strong>Emacs:</strong> <code>lsp-mode</code> with <code>loi-lsp</code> binary.</li>
             <li>All editors connect to the <code>loi-lsp</code> binary over stdio. The binary
               caches the Loi LSP server on first use and passes <code>LOI_COMPILER</code>.</li>

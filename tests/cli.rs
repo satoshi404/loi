@@ -2430,8 +2430,8 @@ fn namespace_import_diagnostics_are_anchored_to_the_importing_file() {
     let dir = test_dir("namespace-import-diagnostic");
     let file = dir.join("program.loi");
     for source in [
-        "import std::fmt\nflow main {\n    => 0\n}\n",
-        "import std::{fmt as f, vec}\nflow main {\n    => 0\n}\n",
+        "import missing_pkg::fmt\nflow main {\n    => 0\n}\n",
+        "import missing_pkg::{fmt as f, vec}\nflow main {\n    => 0\n}\n",
     ] {
         fs::write(&file, source).expect("input should be writable");
         let output = Command::new(loi())
@@ -2444,7 +2444,7 @@ fn namespace_import_diagnostics_are_anchored_to_the_importing_file() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             stderr,
-            format!("{}:1:8: unknown package 'std'\n", file.display()),
+            format!("{}:1:8: unknown package 'missing_pkg'\n", file.display()),
             "unexpected diagnostic for {source}"
         );
     }

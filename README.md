@@ -180,6 +180,23 @@ not fit your setup. A status-bar item shows the live number of Loi errors and
 warnings (and opens Problems when clicked); **Loi: Restart Language Server**
 and **Loi: Show Language Server Output** are in the Command Palette.
 
+For Neovim, point `vim.g.loi_lsp_cmd` at the binary and load the bundled
+integration; it works with the built-in client on Neovim 0.11+ and falls back to
+`nvim-lspconfig` on older releases:
+
+```lua
+vim.g.loi_lsp_cmd = "/absolute/path/to/loi-lsp"
+dofile("/absolute/path/to/loi/editors/nvim/loi.lua")
+```
+
+The plugin registers the `loi` filetype, uses `build.loi` and `.git` as
+workspace markers, and adds buffer-local hover, definition, references, rename
+and code-action keymaps (disable with `vim.g.loi_lsp_keymaps = false`). Set
+`vim.g.loi_lsp_autocomplete = true` to enable completion on Neovim 0.11+.
+`loi check` and the LSP resolve toolchain packages such as `build` and `std`
+from the compiler's own `stdlib/` even when the project has no local copy, so a
+generated `build.loi` produces no false import error in the editor.
+
 Every mode accepts `--error-format human|short|json` (default `human`) and
 `--color auto|always|never` (default `auto`). Human diagnostics show the source
 line with labelled underlines and a final error count; `short` keeps the

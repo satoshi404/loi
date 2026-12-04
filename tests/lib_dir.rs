@@ -99,6 +99,31 @@ fn lib_dir_resolves_a_package_from_an_external_project() {
 }
 
 #[test]
+fn toolchain_library_is_the_fallback_for_standalone_projects() {
+    let dir = test_dir("toolchain-fallback");
+    write(
+        &dir,
+        "build.loi",
+        "import build as loi_build\n\
+         import std\n\
+         \n\
+         open flow main\n\
+             => i32\n\
+         {\n\
+             => 0\n\
+         }\n",
+    );
+    let output = run_in(&dir, &["check", "build.loi"]);
+    assert_ok(&output, "check");
+    assert!(
+        stderr(&output).is_empty(),
+        "toolchain imports should not produce diagnostics: {}",
+        stderr(&output)
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn lib_dir_builds_and_runs_an_external_project() {
     let dir = test_dir("build");
     write(&dir, "main.loi", MAIN_FMT);

@@ -119,7 +119,7 @@ fn show_help(topic: Option<&str>) -> ! {
 }
 
 fn main() {
-    let options = Options::parse();
+    let mut options = Options::parse();
 
     if options.mode == "init" {
         init_project(&options.paths[0]);
@@ -133,6 +133,11 @@ fn main() {
         clean_source(&options);
         return;
     }
+
+    // Project-local `stdlib/` directories still win because the resolver checks
+    // them first; this only makes toolchain packages (`build`, `std`, ...)
+    // available to standalone projects and editor checks that pass no roots.
+    options.lib_dirs = with_toolchain_lib_dirs(&options.lib_dirs);
 
     // Single-file modes read the source from the first path.
     let primary_path = options.paths.first().expect("path should exist");
@@ -1066,6 +1071,47 @@ open flow main
 /// `LOI_TOOLCHAIN_LIB` is kept as a compatibility alias. Otherwise look beside
 /// the running compiler and finally at the compile-time manifest directory,
 /// which keeps `cargo test` and local builds working.
+/// Explicit library roots followed by the compiler installation's `stdlib/`.
+///
+/// The toolchain root is a fallback, never a replacement: the resolver checks
+/// the importing file's ancestors first, then the roots in this list, so a
+/// project-local `stdlib/` and `--stdlib-dir` always win. Environment aliases
+/// are honored for editors and CI, followed by the standard library shipped
+/// beside the running compiler (or the checkout used for `cargo test`).
+fn with_toolchain_lib_dirs(lib_dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut roots = lib_dirs.to_vec();
+    let mut push = |candidate: PathBuf| {
+        if candidate.is_dir() && !roots.contains(&candidate) {
+            roots.push(candidate);
+        }
+    };
+    for key in [
+        "LOI_STDLIB_DIR",
+        "LOI_LIB_DIR",
+        "LOI_TOOLCHAIN_STDLIB",
+        "LOI_TOOLCHAIN_LIB",
+    ] {
+        if let Ok(dir) = env::var(key)
+            && !dir.is_empty()
+        {
+            push(PathBuf::from(dir));
+        }
+    }
+    if let Ok(exe) = env::current_exe() {
+        for ancestor in exe.ancestors() {
+            let candidate = ancestor.join("stdlib");
+            if candidate.join("std.loi").is_file() || candidate.join("build.loi").is_file() {
+                push(candidate);
+            }
+        }
+    }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    if manifest.join("std.loi").is_file() {
+        push(manifest);
+    }
+    roots
+}
+
 fn toolchain_lib_dir() -> Option<PathBuf> {
     for key in ["LOI_TOOLCHAIN_STDLIB", "LOI_TOOLCHAIN_LIB"] {
         if let Some(value) = env::var_os(key) {
@@ -1604,28 +1650,7 @@ fn completion_json(items: &[SemanticCompletion]) -> String {
 /// This keeps semantic queries independent of the document's directory while
 /// still using the resolver's ordinary root precedence.
 fn semantic_lib_dirs(lib_dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut roots = lib_dirs.to_vec();
-    let mut candidates = Vec::new();
-    for key in ["LOI_STDLIB_DIR", "LOI_LIB_DIR"] {
-        if let Ok(dir) = env::var(key)
-            && !dir.is_empty()
-        {
-            candidates.push(PathBuf::from(dir));
-        }
-    }
-    if let Ok(exe) = env::current_exe()
-        && let Some(parent) = exe.parent()
-    {
-        candidates.push(parent.join("../../stdlib"));
-        candidates.push(parent.join("../stdlib"));
-        candidates.push(parent.join("stdlib"));
-    }
-    for candidate in candidates {
-        if candidate.is_dir() && !roots.contains(&candidate) {
-            roots.push(candidate);
-        }
-    }
-    roots
+    with_toolchain_lib_dirs(lib_dirs)
 }
 
 fn package_completions(

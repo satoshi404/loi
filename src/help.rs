@@ -262,9 +262,12 @@ USAGE:
 About:
     Add DIR to the search path for logical imports such as `std::fmt`.
     Repeat the flag to add more roots; they are searched in order.
+    A project-local stdlib/ is checked first, and the compiler's own
+    stdlib/ is the final fallback, so toolchain packages work without
+    copying them into the project.
 
 Example:
-    loi check main.loi --stdlib-dir stdlib
+    loi check main.loi --stdlib-dir vendor/stdlib
 "#;
 
 const ERROR_FORMAT: &str = r#"loi --error-format FORMAT — Choose the diagnostic format

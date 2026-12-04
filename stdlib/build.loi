@@ -25,7 +25,18 @@ import process
 /// Create it with `new`, configure it with `source`, `mode`, `optimize`,
 /// `target`, `profile`, `lib` and `cc_flag`, then pass it to `run`. All slices
 /// and vectors stay valid until the enclosing `protect` block ends.
-open shape BuildPlan {
+
+open mark Mode {
+    NATIVE,
+    RELEASE,
+    SIZE,
+    TEST,
+    WEB,
+}
+
+// TODO: Ideia link system libries 
+
+open shape Plan {
     name: [u8]
     sources: Vec<[u8]>
     libs: Vec<[u8]>
@@ -65,7 +76,7 @@ flow valid_mode
 }
 
 flow apply_optimize
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- level: [u8]
 {
     if not valid_optimize(level) {
@@ -82,7 +93,7 @@ flow apply_optimize
 /// Start a plan with `name` and safe defaults: exe, native, no optimization.
 open flow new
     <- name: [u8]
-    -> plan: BuildPlan
+    -> plan: Plan
 {
     if name.len == 0 {
         panic("loi build: project name must not be empty\n")
@@ -111,7 +122,7 @@ open flow new
 
 /// Add one source file. Paths are resolved from the project root.
 open flow source
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- path: [u8]
 {
     if path.len == 0 {
@@ -122,7 +133,7 @@ open flow source
 
 /// Add a system library. The runner forwards `--cc-flag -lNAME` to the linker.
 open flow lib
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- name: [u8]
 {
     if name.len == 0 or name[0] == 45 {
@@ -141,7 +152,7 @@ open flow lib
 
 /// Add a raw C compiler/linker flag, for example `-Iinclude` or `-Llib`.
 open flow cc_flag
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- flag: [u8]
 {
     if flag.len == 0 {
@@ -152,7 +163,7 @@ open flow cc_flag
 
 /// Select the output kind: `exe`, `obj` or `lib`.
 open flow target
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- value: [u8]
 {
     if not valid_target(value) {
@@ -163,7 +174,7 @@ open flow target
 
 /// Select the debug-information profile independently of `optimize`.
 open flow profile
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- value: [u8]
 {
     if not valid_profile(value) {
@@ -175,7 +186,7 @@ open flow profile
 /// Select `none`, `debug`, `speed` or `size`. This also picks a matching
 /// profile: `speed` and `size` use `release`; the others use `debug`.
 open flow optimize
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- level: [u8]
 {
     apply_optimize(<-> plan, level)
@@ -184,7 +195,7 @@ open flow optimize
 /// Apply a named preset. `native`/`test` are debug builds, `release` is -O2,
 /// `size` is -Os, and `web` adds the Emscripten flags (requires `CC=emcc`).
 open flow mode
-    <-> plan: BuildPlan
+    <-> plan: Plan
     <- value: [u8]
 {
     if not valid_mode(value) {
@@ -225,7 +236,7 @@ flow artifact_path
 /// Compile every declared source and write the artifact under `output/`.
 /// Returns the compiler's exit status; a cache hit prints `[make] up to date`.
 open flow run
-    <- plan: BuildPlan
+    <- plan: Plan
     => i32
 {
     protect {
@@ -235,7 +246,7 @@ open flow run
             => fail("loi make: plan has no name\n")
         }
         mut target: [u8] <- clone(plan.target)
-        mut profile: [u8] <- clone(plan.profile)
+        mut profile: [u8] <- clone(plan.profile) 
         env_target <- os_env("LOI_BUILD_TARGET")
         if env_target.len > 0 {
             target = str_trim(env_target)

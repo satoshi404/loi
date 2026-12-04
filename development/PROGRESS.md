@@ -11,6 +11,21 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Imports da toolchain no editor (`2026-12-04`):**
+  o LSP roda `loi check` sem flags, então um projeto criado por `loi init`
+  mostrava `unknown package 'build'` ao abrir `build.loi` no Neovim, embora
+  `loi make` funcionasse. `check`, `gen`, `build` e `semantic-info` agora
+  acrescentam o `stdlib/` da instalação do compilador como fallback depois das
+  raízes ancestrais e de `--stdlib-dir`; as variáveis `LOI_STDLIB_DIR`,
+  `LOI_LIB_DIR`, `LOI_TOOLCHAIN_STDLIB` e `LOI_TOOLCHAIN_LIB` também entram
+  nessa busca. `editors/nvim/loi.lua` passou a usar `build.loi`/`.git` como
+  marcadores de raiz, aceitar `cmd` em string ou lista e oferecer keymaps e
+  autocomplete opcionais. Código: `src/main.rs`, `src/help.rs`,
+  `editors/nvim/loi.lua`. Testes: `tests/lib_dir.rs`
+  (`toolchain_library_is_the_fallback_for_standalone_projects`) e
+  `tests/lsp.rs` (`lsp_server_resolves_toolchain_imports_in_a_standalone_project`).
+  Docs: `SINTAXE.md` §13, `development/LOI_SPEC.md` §4.8, `README.md`,
+  `website/docs.html`.
 - **Atributos de layout `with { ... }` (`2026-12-03`):**
   a linguagem ganhou blocos de atributos antes de qualquer declaração, com
   chaves e valores no formato Loi (`align: 16`) em vez da sintaxe de C/Rust.
