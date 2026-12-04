@@ -11,6 +11,31 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Atributos de layout `with { ... }` (`2026-12-03`):**
+  a linguagem ganhou blocos de atributos antes de qualquer declaração, com
+  chaves e valores no formato Loi (`align: 16`) em vez da sintaxe de C/Rust.
+  A superfície implementada é `align: N` em shapes e globais, `packed: true` em
+  shapes e `inline: true` em flows; `N` precisa ser potência de dois. Chaves
+  desconhecidas, duplicadas, com tipo errado ou usadas no tipo de declaração
+  errado viram erro com sugestão. O backend C11 emite
+  `__attribute__((aligned(N)))` / `__attribute__((packed))`; o LLVM emite
+  structs empacotados (`<{ ... }>`), `align N` em globais e allocas, e campos
+  alinhados de tamanho zero mais padding para reproduzir o layout C, além de
+  `inlinehint` em flows com `inline: true`. Ficou
+  registrada a limitação de LLVM para shapes simultaneamente `packed` e
+  `align` aninhados. `endian`, `no_panic` e `test` foram deliberadamente
+  deixados de fora para não virarem no-ops silenciosos.
+  Código: `src/token.rs`, `src/ast.rs`, `src/parser.rs`, `src/checker.rs`,
+  `src/pretty.rs`, `src/codegen.rs`, `src/llvm.rs`.
+  Testes: `tests/parser.rs` (parsing e formatação estável),
+  `tests/checker.rs` (valores válidos e inválidos, duplicatas, sugestões),
+  `tests/codegen.rs` (`sizeof`/`offsetof`/`_Alignof` e C11 estrito),
+  `tests/llvm.rs` (IR, compilação e paridade de execução com C11).
+  Docs: `SINTAXE.md` §3.5, `development/LOI_SPEC.md` §4.7a e
+  `website/docs.html`. Gates: `cargo fmt --check`,
+  `cargo clippy --all-targets -- -D warnings` e
+  `cargo test --all-targets`.
+
 - **Cores no console, traps de runtime e `std::color` (`2026-12-02`):**
   diagnósticos do compilador passaram a habilitar
   `ENABLE_VIRTUAL_TERMINAL_PROCESSING` no Windows antes do primeiro escape,

@@ -920,13 +920,40 @@ impl<'a> Emitter<'a> {
                         _ => None,
                     })
                     .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                let packed = decl
+                    .with_attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.bool_attr("packed"))
+                    == Some(true);
                 let mut fields = Vec::new();
                 for field in &decl.fields {
                     let ty = self.ast_type(&field.ty)?;
                     fields.push(self.llvm_type(&ty)?);
                 }
+                // `with { align: N }` raises the type's alignment (and rounds
+                // its size up) like C's `__attribute__((aligned(N)))`. LLVM
+                // has no type-level alignment attribute, so a zero-length
+                // strongly-aligned array plus explicit trailing padding
+                // reproduces the C layout for nested values and slices.
+                let (natural_size, natural_align) = self.natural_shape_layout(&name, packed)?;
+                let declared_align = decl
+                    .with_attrs
+                    .as_ref()
+                    .and_then(|attrs| attrs.int_attr("align"));
+                let target_align = natural_align.max(declared_align.unwrap_or(0));
+                let target_size = Self::align_up(natural_size, target_align);
+                if target_align > natural_align {
+                    fields.push(Self::zero_aligned_type(target_align));
+                }
+                if target_size > natural_size {
+                    fields.push(format!("[{} x i8]", target_size - natural_size));
+                }
+                // `with { packed: true }` removes inter-field padding. LLVM
+                // spells a packed struct with angle brackets; GEP, load and
+                // store already work on the resulting layout.
+                let (open, close) = if packed { ("<{ ", " }>") } else { ("{ ", " }") };
                 out.push_str(&format!(
-                    "{} = type {{ {} }}\n",
+                    "{} = type {open}{}{close}\n",
                     llvm_type_name(&name),
                     fields.join(", ")
                 ));
@@ -1204,7 +1231,7 @@ impl<'a> Emitter<'a> {
                 result.push_str(LOI_FILE_IO_HELPERS);
             }
         }
-        Ok(result)
+        Ok(self.apply_type_alignments(result))
     }
 
     fn emit_function(&mut self, decl: &FunctionDecl, out: &mut String) -> Result<(), String> {
@@ -1274,8 +1301,22 @@ impl<'a> Emitter<'a> {
         } else {
             self.llvm_type(&signature_return)?
         };
+        // `with { inline: true }` is a best-effort hint. LLVM spells it
+        // `inlinehint`; it never changes the ABI and stays valid for recursive
+        // flows, unlike `alwaysinline`.
+        let inline_hint = if decl.name != "main"
+            && decl
+                .with_attrs
+                .as_ref()
+                .and_then(|attrs| attrs.bool_attr("inline"))
+                == Some(true)
+        {
+            " inlinehint"
+        } else {
+            ""
+        };
         out.push_str(&format!(
-            "define {} @{name}({}) {{\n",
+            "define {} @{name}({}){inline_hint} {{\n",
             llvm_ret,
             parameters.join(", ")
         ));
@@ -2872,7 +2913,7 @@ impl<'a> Emitter<'a> {
             max_size = max_size.max(size);
             max_align = max_align.max(alignment);
         }
-        let alignment = max_align.clamp(1, 8);
+        let alignment = max_align.max(4);
         let words = (max_size + alignment - 1) / alignment;
         let align_bits = (alignment * 8) as u32;
         Ok(ChoiceLayout {
@@ -2933,6 +2974,130 @@ impl<'a> Emitter<'a> {
         })
     }
 
+    fn shape_decl(&self, name: &str) -> Option<&InterfaceDecl> {
+        self.program.items.iter().find_map(|item| match item {
+            Item::Interface(decl) if decl.name == name => Some(decl),
+            _ => None,
+        })
+    }
+
+    /// Natural `(size, alignment)` of a shape without its own `align`
+    /// attribute. Nested shapes and choices keep their declared attributes.
+    fn natural_shape_layout(&self, name: &str, packed: bool) -> Result<(i64, i64), String> {
+        let fields = self
+            .shapes
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+        let mut size = 0;
+        let mut alignment = 1;
+        for (_, field_type) in fields {
+            let field = self.ast_type(&field_type)?;
+            let (field_size, field_alignment) = self.value_layout(&field, &mut Vec::new())?;
+            if packed {
+                size += field_size;
+            } else {
+                size = Self::align_up(size, field_alignment);
+                size += field_size;
+                alignment = alignment.max(field_alignment);
+            }
+        }
+        if packed {
+            alignment = 1;
+        }
+        Ok((Self::align_up(size, alignment), alignment))
+    }
+
+    /// LLVM type with size zero and alignment `align`, used to raise a struct's
+    /// alignment without adding bytes.
+    fn zero_aligned_type(align: i64) -> String {
+        if align <= 8 {
+            format!("[0 x i{}]", align * 8)
+        } else {
+            format!("[0 x <{} x i64>]", align / 8)
+        }
+    }
+
+    /// Minimum alignment declared by `with { align: N }` on a shape or choice.
+    fn declared_type_alignment(&self, name: &str) -> Option<i64> {
+        self.program.items.iter().find_map(|item| match item {
+            Item::Interface(decl) if decl.name == name => decl
+                .with_attrs
+                .as_ref()
+                .and_then(|attrs| attrs.int_attr("align")),
+            Item::Choice(decl) if decl.name == name => decl
+                .with_attrs
+                .as_ref()
+                .and_then(|attrs| attrs.int_attr("align")),
+            _ => None,
+        })
+    }
+
+    fn type_alignment(&self, ty: &Ty) -> Option<i64> {
+        match ty {
+            Ty::Named(name) => self.declared_type_alignment(name),
+            Ty::Choice(name) => self.declared_type_alignment(name),
+            _ => None,
+        }
+    }
+
+    /// Append `, align N` to every `alloca` of a type that declares a minimum
+    /// alignment. LLVM has no type-level alignment attribute, so the alignment
+    /// has to be attached to each allocation and global instead.
+    fn apply_type_alignments(&self, text: String) -> String {
+        let mut aligned = HashMap::new();
+        for item in &self.program.items {
+            match item {
+                Item::Interface(decl) => {
+                    if let Some(align) = self.declared_type_alignment(&decl.name) {
+                        aligned.insert(llvm_type_name(&decl.name), align);
+                    }
+                }
+                Item::Choice(decl) => {
+                    if let Some(align) = self.declared_type_alignment(&decl.name) {
+                        aligned.insert(llvm_type_name(&decl.name), align);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if aligned.is_empty() {
+            return text;
+        }
+
+        let mentions_type = |line: &str, ty: &str| {
+            let mut rest = line;
+            while let Some(index) = rest.find(ty) {
+                let after = &rest[index + ty.len()..];
+                let next = after.chars().next();
+                if !next.is_some_and(|ch| ch.is_ascii_alphanumeric() || ch == '_') {
+                    return true;
+                }
+                rest = after;
+            }
+            false
+        };
+
+        let mut out = String::with_capacity(text.len());
+        for line in text.split_inclusive('\n') {
+            let body = line.trim_end_matches('\n');
+            let mut rendered = body.to_string();
+            if body.contains(" alloca ") && !body.contains(", align ") {
+                for (ty, align) in &aligned {
+                    if mentions_type(body, ty) {
+                        rendered = format!("{body}, align {align}");
+                        break;
+                    }
+                }
+            }
+            out.push_str(&rendered);
+            if line.ends_with('\n') {
+                out.push('\n');
+            }
+        }
+        out
+    }
+
     /// File-scope bindings are emitted as internal globals with the same symbol
     /// shape as the C11 backend. Constant initializers are folded by the shared
     /// const evaluator, so `comptime` values agree across backends.
@@ -2942,9 +3107,18 @@ impl<'a> Emitter<'a> {
             let ty = self.global_type(name)?;
             let llvm = self.llvm_type(&ty)?;
             let symbol = format!("@loi_g_{name}");
+            let align = self
+                .globals
+                .get(name)
+                .and_then(|decl| decl.with_attrs.as_ref())
+                .and_then(|attrs| attrs.int_attr("align"))
+                .or_else(|| self.type_alignment(&ty));
+            let align = align
+                .map(|value| format!(", align {value}"))
+                .unwrap_or_default();
             let Some(value) = self.global_values.get(name) else {
                 out.push_str(&format!(
-                    "{symbol} = internal global {llvm} {}\n",
+                    "{symbol} = internal global {llvm} {}{align}\n",
                     self.zero_value(&ty)?
                 ));
                 continue;
@@ -2955,7 +3129,7 @@ impl<'a> Emitter<'a> {
                 out.push('\n');
             }
             out.push_str(&format!(
-                "{symbol} = internal global {llvm} {initializer}\n"
+                "{symbol} = internal global {llvm} {initializer}{align}\n"
             ));
         }
         if !out.is_empty() {
@@ -3297,14 +3471,30 @@ impl<'a> Emitter<'a> {
                     .get(name)
                     .cloned()
                     .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                let packed = self
+                    .shape_decl(name)
+                    .and_then(|decl| decl.with_attrs.as_ref())
+                    .and_then(|attrs| attrs.bool_attr("packed"))
+                    .unwrap_or(false);
                 let mut size = 0;
                 let mut alignment = 1;
                 for (_, field_type) in fields {
                     let field = self.ast_type(&field_type)?;
                     let (field_size, field_alignment) = self.value_layout(&field, seen)?;
-                    size = Self::align_up(size, field_alignment);
-                    size += field_size;
-                    alignment = alignment.max(field_alignment);
+                    if packed {
+                        size += field_size;
+                    } else {
+                        size = Self::align_up(size, field_alignment);
+                        size += field_size;
+                        alignment = alignment.max(field_alignment);
+                    }
+                }
+                if packed {
+                    // A packed struct has alignment 1 regardless of its fields.
+                    alignment = 1;
+                }
+                if let Some(align) = self.declared_type_alignment(name) {
+                    alignment = alignment.max(align);
                 }
                 seen.pop();
                 (Self::align_up(size, alignment), alignment)
@@ -3329,7 +3519,9 @@ impl<'a> Emitter<'a> {
                     payload_align = payload_align.max(alignment);
                 }
                 seen.pop();
-                let alignment = payload_align.clamp(4, 8);
+                // The tag is an i32, so a choice is always at least 4-byte
+                // aligned. Payloads may declare a larger alignment.
+                let alignment = payload_align.max(4);
                 let offset = Self::align_up(4, alignment);
                 let words = (payload_size + alignment - 1) / alignment;
                 (
@@ -4428,11 +4620,7 @@ impl<'a> Emitter<'a> {
     /// Pack trailing call arguments into the `%LoiSlice` a variadic parameter
     /// receives. The values live in a stack array for the duration of the call,
     /// matching the C11 compound literal and its `LoiSlice` ABI.
-    fn gen_variadic_slice(
-        &mut self,
-        args: &[CallArg],
-        element: &Ty,
-    ) -> Result<String, String> {
+    fn gen_variadic_slice(&mut self, args: &[CallArg], element: &Ty) -> Result<String, String> {
         let element_ty = self.llvm_type(element)?;
         let len = args.len();
         let slice_data = self.fresh("%varargs.slice.data");

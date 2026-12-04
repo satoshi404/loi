@@ -225,6 +225,43 @@ fn panic_reports_the_message_and_the_compiled_source_location() {
 }
 
 #[test]
+fn with_layout_attributes_control_c_layout() {
+    let source = "with { packed: true }\nshape PackedOnly {\n    tag: u8\n    value: u32\n}\n\nwith { align: 16 }\nshape Aligned {\n    tag: u8\n    value: u32\n}\n\nwith { align: 32 }\nCOUNT: i32 <- 7\n";
+    let c = generated(source);
+
+    assert!(
+        c.contains("} __attribute__((packed));"),
+        "packed shape should carry a GNU packed attribute:\n{c}"
+    );
+    assert!(
+        c.contains("} __attribute__((aligned(16)));"),
+        "aligned shape should carry a GNU alignment attribute:\n{c}"
+    );
+    assert!(
+        c.contains("loi_g_COUNT __attribute__((aligned(32))) = 7;"),
+        "aligned global should carry a GNU alignment attribute:\n{c}"
+    );
+    assert_strict_c11("with-layout", &c);
+
+    let harness = r#"
+#include <stddef.h>
+#include <stdint.h>
+
+int main(void) {
+    if (sizeof(loi_t_PackedOnly) != 5) return 1;
+    if (_Alignof(loi_t_PackedOnly) != 1) return 2;
+    if (offsetof(loi_t_PackedOnly, loi_f_value) != 1) return 3;
+    if (sizeof(loi_t_Aligned) != 16) return 4;
+    if (_Alignof(loi_t_Aligned) != 16) return 5;
+    if (offsetof(loi_t_Aligned, loi_f_value) != 4) return 6;
+    if ((uintptr_t)&loi_g_COUNT % 32 != 0) return 7;
+    return 0;
+}
+"#;
+    compile_and_run("with-layout", &c, harness);
+}
+
+#[test]
 fn reference_program_generates_c() {
     let c = generated(include_str!("../examples/particles.loi"));
 

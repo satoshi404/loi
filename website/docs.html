@@ -214,6 +214,44 @@ mut p: Particle &lt;- Particle {
             be omitted. <code>shape Name {}</code> is the empty shape.
           </p>
 
+          <h3>Layout attributes</h3>
+          <p>
+            A <code>with { ... }</code> block before a declaration controls memory layout.
+            Keys are ordinary identifiers followed by <code>:</code>, so an attribute block reads
+            like a small configuration record rather than C or Rust attribute syntax.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>layout.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">with {
+    align: 16
+    packed: true
+}
+shape Packet {
+    tag:   u8
+    value: u32
+}
+
+with { align: 32 }
+COUNTER: i32 &lt;- 7
+
+with { inline: true }
+flow checksum
+    &lt;- xs: [u8]
+    =&gt; u32
+{
+    =&gt; 0
+}</code></pre>
+          </div>
+
+          <p>
+            <code>align: N</code> raises the minimum alignment of a shape or global to a
+            power-of-two byte count. <code>packed: true</code> removes padding between a
+            shape's fields. <code>inline: true</code> is a code-generation hint for flows.
+            Attributes belong to exactly one declaration, may not repeat, and are validated
+            per declaration kind. They never change values, ownership or evaluation order.
+          </p>
+
           <h3>Marks and choices</h3>
           <p>
             A <code>mark</code> is a payload-free finite tag set. A <code>choice</code> is a
@@ -1271,6 +1309,7 @@ flow main
               <tr><td><code>particles.loi</code></td><td>Particle system with gravity and bounce</td></tr>
               <tr><td><code>recent_features.loi</code></td><td>Variadic flows, <code>format</code>, <code>comptime</code>, <code>view</code>, <code>clone</code></td></tr>
               <tr><td><code>marks.loi</code></td><td>Finite tag sets with exhaustive matching</td></tr>
+              <tr><td><code>layout.loi</code></td><td><code>with</code> blocks: <code>align</code>, <code>packed</code> and <code>inline</code></td></tr>
               <tr><td><code>choices.loi</code></td><td>Tagged unions with payload safety</td></tr>
               <tr><td><code>views.loi</code></td><td>Zero-copy borrowed slice views</td></tr>
               <tr><td><code>guard_resources.loi</code></td><td>Linear resources with <code>guard</code></td></tr>

@@ -182,6 +182,29 @@ fn c_symbol(name: &str) -> String {
         .collect()
 }
 
+/// Translate `with { ... }` layout attributes into a GNU C attribute list.
+///
+/// The generated C is compiled with GCC/Clang, so `__attribute__` is available
+/// even under `-std=c11 -pedantic-errors`. Unknown or misplaced attributes are
+/// rejected by the checker before code generation.
+fn layout_attributes(attrs: Option<&WithBlock>) -> String {
+    let Some(attrs) = attrs else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if let Some(align) = attrs.int_attr("align") {
+        parts.push(format!("aligned({align})"));
+    }
+    if attrs.bool_attr("packed") == Some(true) {
+        parts.push("packed".to_string());
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" __attribute__(({}))", parts.join(", "))
+    }
+}
+
 /// Reject two resolved Loi names that would produce the same C identifier.
 /// Qualified names are sanitized for C, so a user declaration such as
 /// `a__helper` could otherwise collide with `a::helper`.
@@ -2460,6 +2483,7 @@ impl<'a> Generator<'a> {
             return;
         }
         let ty = self.c_interface(name);
+        let attrs = layout_attributes(decl.with_attrs.as_ref());
         self.emit_with_span(format!("struct {ty} {{"), decl.span, "interface");
         self.depth += 1;
         if decl.fields.is_empty() {
@@ -2474,7 +2498,7 @@ impl<'a> Generator<'a> {
             ));
         }
         self.depth -= 1;
-        self.emit("};");
+        self.emit(format!("}}{attrs};"));
         self.emit("");
     }
 
@@ -2486,6 +2510,7 @@ impl<'a> Generator<'a> {
             return;
         }
         let ty = self.c_interface(name);
+        let attrs = layout_attributes(decl.with_attrs.as_ref());
         self.emit_with_span(format!("struct {ty} {{"), decl.span, "choice");
         self.depth += 1;
         self.emit("uint32_t loi_f_tag;");
@@ -2506,7 +2531,7 @@ impl<'a> Generator<'a> {
             self.emit("} loi_u_payload;");
         }
         self.depth -= 1;
-        self.emit("};");
+        self.emit(format!("}}{attrs};"));
         self.emit("");
     }
 
@@ -2659,11 +2684,12 @@ impl<'a> Generator<'a> {
                 .map(|ty| self.resolve_type(ty))
                 .unwrap_or_else(|| self.ty_of(&decl.value).concretize());
             let c_ty = self.c_type(&ty);
+            let attrs = layout_attributes(decl.with_attrs.as_ref());
             if local {
                 let initializer = self.global_initializer(name, &ty, &decl.value);
-                declarations.push(format!("{c_ty} {c_name} = {initializer};"));
+                declarations.push(format!("{c_ty} {c_name}{attrs} = {initializer};"));
             } else {
-                declarations.push(format!("extern {c_ty} {c_name};"));
+                declarations.push(format!("extern {c_ty} {c_name}{attrs};"));
             }
         }
 

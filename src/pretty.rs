@@ -44,6 +44,15 @@ pub fn format_expr(expr: &Expr) -> String {
     expr_str(expr, 0)
 }
 
+fn format_with_value(value: &WithValue) -> String {
+    match value {
+        WithValue::Bool(value) => value.to_string(),
+        WithValue::Integer(value) => value.to_string(),
+        WithValue::String(value) => format!("\"{}\"", escape_string(value)),
+        WithValue::Identifier(value) => value.clone(),
+    }
+}
+
 /// Format a type using Flow Syntax (`[T]`).
 pub fn format_type(ty: &Type) -> String {
     match ty {
@@ -223,6 +232,18 @@ impl PrettyPrinter {
     }
 
     fn item(&mut self, item: &Item) {
+        let with_attrs = match item {
+            Item::Interface(decl) => decl.with_attrs.as_ref(),
+            Item::Mark(decl) => decl.with_attrs.as_ref(),
+            Item::Choice(decl) => decl.with_attrs.as_ref(),
+            Item::Opaque(decl) => decl.with_attrs.as_ref(),
+            Item::Global(decl) => decl.with_attrs.as_ref(),
+            Item::Function(decl) => decl.with_attrs.as_ref(),
+            Item::Import(_) => None,
+        };
+        if let Some(attrs) = with_attrs {
+            self.with_block(attrs);
+        }
         match item {
             Item::Import(import) => {
                 let prefix = if import.public { "open " } else { "" };
@@ -272,6 +293,23 @@ impl PrettyPrinter {
             Item::Global(global) => self.global(global),
             Item::Function(function) => self.function(function),
         }
+    }
+
+    fn with_block(&mut self, attrs: &WithBlock) {
+        if attrs.attrs.is_empty() {
+            self.line_at(attrs.span.line, "with {}");
+            return;
+        }
+        self.line_at(attrs.span.line, "with {");
+        self.indent += 1;
+        for attr in &attrs.attrs {
+            self.line_at(
+                attr.span.line,
+                format!("{}: {}", attr.key, format_with_value(&attr.value)),
+            );
+        }
+        self.indent -= 1;
+        self.line("}");
     }
 
     fn global(&mut self, global: &GlobalDecl) {

@@ -64,6 +64,7 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
     checker.check_interface_defaults(&program);
     checker.declare_globals(&program);
     checker.check_functions(&program);
+    checker.check_all_with_attrs(&program);
     diagnostics.extend(checker.diagnostics);
     show_source_names(&mut diagnostics, &source_names);
     diagnostics
@@ -528,12 +529,7 @@ impl Checker {
     }
 
     /// Report an error with a "Cast to" suggestion.
-    fn error_cast_to(
-        &mut self,
-        span: Span,
-        message: impl Into<String>,
-        cast: impl Into<String>,
-    ) {
+    fn error_cast_to(&mut self, span: Span, message: impl Into<String>, cast: impl Into<String>) {
         let mut diagnostic = Diagnostic::from_error(message, span);
         diagnostic = diagnostic.with_help(format!("cast to {}", cast.into()));
         self.diagnostics.push(diagnostic);
@@ -1223,6 +1219,95 @@ impl Checker {
                     external: decl.external,
                 },
             );
+        }
+    }
+
+    /// Validate `with { ... }` attributes on a declaration.
+    ///
+    /// Known attributes:
+    /// - `align: N` — minimum alignment in bytes (shape, choice, global).
+    ///   `N` must be a power of two.
+    /// - `packed: true/false` — remove inter-field padding (shape).
+    /// - `inline: true/false` — inline hint (flow).
+    fn check_with_attrs(&mut self, attrs: &WithBlock, decl_kind: &str, _span: Span) {
+        let mut seen = std::collections::HashSet::new();
+        for attr in &attrs.attrs {
+            if !seen.insert(attr.key.as_str()) {
+                self.error(
+                    attr.span,
+                    format!("duplicate attribute '{}' on {decl_kind}", attr.key),
+                );
+                continue;
+            }
+
+            match attr.key.as_str() {
+                "align" => {
+                    let WithValue::Integer(n) = &attr.value else {
+                        self.error(
+                            attr.span,
+                            format!("'align' expects an integer, found {}", attr.value),
+                        );
+                        continue;
+                    };
+                    if *n == 0 || (n & (n - 1)) != 0 {
+                        self.error(
+                            attr.span,
+                            format!("'align' must be a power of two, found {n}"),
+                        );
+                    }
+                    if !matches!(decl_kind, "shape" | "global") {
+                        self.error(
+                            attr.span,
+                            format!(
+                                "'align' is only valid on shapes and globals, not on {decl_kind}"
+                            ),
+                        );
+                    }
+                }
+                "packed" => {
+                    let WithValue::Bool(_) = &attr.value else {
+                        self.error(
+                            attr.span,
+                            format!("'packed' expects a boolean, found {}", attr.value),
+                        );
+                        continue;
+                    };
+                    if !matches!(decl_kind, "shape") {
+                        self.error(
+                            attr.span,
+                            format!("'packed' is only valid on shapes, not on {decl_kind}"),
+                        );
+                    }
+                }
+                "inline" => {
+                    let WithValue::Bool(_) = &attr.value else {
+                        self.error(
+                            attr.span,
+                            format!("'inline' expects a boolean, found {}", attr.value),
+                        );
+                        continue;
+                    };
+                    if !matches!(decl_kind, "flow") {
+                        self.error(
+                            attr.span,
+                            format!("'inline' is only valid on flows, not on {decl_kind}"),
+                        );
+                    }
+                }
+                other => {
+                    let known = match decl_kind {
+                        "shape" => Some("one of: align, packed"),
+                        "global" => Some("one of: align"),
+                        "flow" => Some("one of: inline"),
+                        _ => None,
+                    };
+                    self.error_with_suggestion(
+                        attr.span,
+                        format!("unknown attribute '{other}' on {decl_kind}"),
+                        known.unwrap_or("removing the with block"),
+                    );
+                }
+            }
         }
     }
 
@@ -2648,7 +2733,9 @@ impl Checker {
         let ty = self.check_expr(condition);
         if !matches!(ty, Ty::Bool | Ty::Error) {
             let suggestion = match &ty {
-                Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 => "x != 0",
+                Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 => {
+                    "x != 0"
+                }
                 Ty::F32 | Ty::F64 => "x != 0.0",
                 Ty::Slice(_) => "len(xs) != 0",
                 Ty::CStr => "cstr != 0",
@@ -2768,7 +2855,9 @@ impl Checker {
                 let value_regions = self.value_regions(value);
                 self.check_write(&info, true, target.span);
                 if !self.assignable_expr(&info.ty, &value_ty, value) {
-                    let suggestion = if self.type_contains_slice(&value_ty) && self.type_contains_slice(&info.ty) {
+                    let suggestion = if self.type_contains_slice(&value_ty)
+                        && self.type_contains_slice(&info.ty)
+                    {
                         Some("clone() to duplicate".to_string())
                     } else if matches!(value_ty, Ty::Slice(_)) && matches!(info.ty, Ty::Slice(_)) {
                         Some("view() for a borrowed slice".to_string())
@@ -2782,9 +2871,16 @@ impl Checker {
                         None
                     };
                     if let Some(sugg) = suggestion {
-                        self.error_use_instead(value.span, format!("cannot assign {} to {}", value_ty, info.ty), sugg);
+                        self.error_use_instead(
+                            value.span,
+                            format!("cannot assign {} to {}", value_ty, info.ty),
+                            sugg,
+                        );
                     } else {
-                        self.error(value.span, format!("cannot assign {} to {}", value_ty, info.ty));
+                        self.error(
+                            value.span,
+                            format!("cannot assign {} to {}", value_ty, info.ty),
+                        );
                     }
                 }
                 self.check_literal_range(value, &info.ty);
@@ -2820,7 +2916,10 @@ impl Checker {
                     if !info.ty.is_integer() && !info.ty.is_error() {
                         self.error_cast_to(
                             target.span,
-                            format!("compound assignment requires an integer target, found {}", info.ty),
+                            format!(
+                                "compound assignment requires an integer target, found {}",
+                                info.ty
+                            ),
                             "as i32",
                         );
                         return;
@@ -2828,7 +2927,9 @@ impl Checker {
                     if !value_ty.is_integer() && !value_ty.is_error() {
                         self.error_cast_to(
                             value.span,
-                            format!("compound assignment requires an integer value, found {value_ty}"),
+                            format!(
+                                "compound assignment requires an integer value, found {value_ty}"
+                            ),
                             "as i32",
                         );
                         return;
@@ -2837,7 +2938,10 @@ impl Checker {
                     if !info.ty.is_numeric() && !info.ty.is_error() {
                         self.error_cast_to(
                             target.span,
-                            format!("compound assignment requires a numeric target, found {}", info.ty),
+                            format!(
+                                "compound assignment requires a numeric target, found {}",
+                                info.ty
+                            ),
                             "as i32",
                         );
                         return;
@@ -2845,7 +2949,9 @@ impl Checker {
                     if !value_ty.is_numeric() && !value_ty.is_error() {
                         self.error_cast_to(
                             value.span,
-                            format!("compound assignment requires a numeric value, found {value_ty}"),
+                            format!(
+                                "compound assignment requires a numeric value, found {value_ty}"
+                            ),
                             "as i32",
                         );
                         return;
@@ -2905,17 +3011,30 @@ impl Checker {
                     if !initialized {
                         let init_suggestion = match &var.ty {
                             Ty::Slice(_) => "alloc(-&gt; name, T, n) or [T:]".to_string(),
-                            Ty::Named(name) if self.interfaces.contains_key(name) => "Shape { fields... }".to_string(),
+                            Ty::Named(name) if self.interfaces.contains_key(name) => {
+                                "Shape { fields... }".to_string()
+                            }
                             Ty::Choice(_) => "Choice.Variant(value)".to_string(),
                             Ty::Mark(_) => "Mark.Variant".to_string(),
                             Ty::Bool => "true or false".to_string(),
-                            Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64 => "a numeric literal".to_string(),
+                            Ty::I8
+                            | Ty::U8
+                            | Ty::I16
+                            | Ty::U16
+                            | Ty::I32
+                            | Ty::U32
+                            | Ty::I64
+                            | Ty::U64 => "a numeric literal".to_string(),
                             Ty::F32 | Ty::F64 => "a float literal".to_string(),
                             Ty::CStr => "a string literal".to_string(),
                             Ty::Opaque(_) => "an opaque handle".to_string(),
                             _ => "a value".to_string(),
                         };
-                        self.error_initialize_with(expr.span, format!("use of uninitialized variable '{name}'"), init_suggestion);
+                        self.error_initialize_with(
+                            expr.span,
+                            format!("use of uninitialized variable '{name}'"),
+                            init_suggestion,
+                        );
                     } else if moved {
                         self.error_moved(
                             expr.span,
@@ -3016,22 +3135,72 @@ impl Checker {
                     || (source.is_numeric() && target.is_choice()))
                 {
                     let suggestion = match (&source, &target) {
-                        (Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32, Ty::I64 | Ty::U64) => Some("as i64".to_string()),
-                        (Ty::I64 | Ty::U64, Ty::I32 | Ty::U32 | Ty::I16 | Ty::U16 | Ty::I8 | Ty::U8) => Some("as i32".to_string()),
+                        (
+                            Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32,
+                            Ty::I64 | Ty::U64,
+                        ) => Some("as i64".to_string()),
+                        (
+                            Ty::I64 | Ty::U64,
+                            Ty::I32 | Ty::U32 | Ty::I16 | Ty::U16 | Ty::I8 | Ty::U8,
+                        ) => Some("as i32".to_string()),
                         (Ty::F32, Ty::F64) => Some("as f64".to_string()),
                         (Ty::F64, Ty::F32) => Some("as f32".to_string()),
                         (Ty::CStr, Ty::Slice(_)) => Some("as [u8]".to_string()),
                         (Ty::Slice(_), Ty::CStr) => Some("as cstr".to_string()),
                         // Numeric to float and float to numeric
-                        (Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64, Ty::F32 | Ty::F64) => Some("as f64".to_string()),
-                        (Ty::F32 | Ty::F64, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64) => Some("as i32".to_string()),
+                        (
+                            Ty::I8
+                            | Ty::U8
+                            | Ty::I16
+                            | Ty::U16
+                            | Ty::I32
+                            | Ty::U32
+                            | Ty::I64
+                            | Ty::U64,
+                            Ty::F32 | Ty::F64,
+                        ) => Some("as f64".to_string()),
+                        (
+                            Ty::F32 | Ty::F64,
+                            Ty::I8
+                            | Ty::U8
+                            | Ty::I16
+                            | Ty::U16
+                            | Ty::I32
+                            | Ty::U32
+                            | Ty::I64
+                            | Ty::U64,
+                        ) => Some("as i32".to_string()),
                         // Numeric to cstr and cstr to numeric
-                        (Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64, Ty::CStr) => Some("as cstr".to_string()),
-                        (Ty::CStr, Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32 | Ty::I64 | Ty::U64) => Some("as i32".to_string()),
+                        (
+                            Ty::I8
+                            | Ty::U8
+                            | Ty::I16
+                            | Ty::U16
+                            | Ty::I32
+                            | Ty::U32
+                            | Ty::I64
+                            | Ty::U64,
+                            Ty::CStr,
+                        ) => Some("as cstr".to_string()),
+                        (
+                            Ty::CStr,
+                            Ty::I8
+                            | Ty::U8
+                            | Ty::I16
+                            | Ty::U16
+                            | Ty::I32
+                            | Ty::U32
+                            | Ty::I64
+                            | Ty::U64,
+                        ) => Some("as i32".to_string()),
                         _ => None,
                     };
                     if let Some(cast) = suggestion {
-                        self.error_cast_to(ty.span(), format!("cannot cast {source} to {target}"), cast);
+                        self.error_cast_to(
+                            ty.span(),
+                            format!("cannot cast {source} to {target}"),
+                            cast,
+                        );
                     } else {
                         self.error(ty.span(), format!("cannot cast {source} to {target}"));
                     }
@@ -5682,6 +5851,45 @@ impl Checker {
                 }
             }
             _ => false,
+        }
+    }
+
+    /// Validate `with { ... }` attributes on every declaration in the program.
+    fn check_all_with_attrs(&mut self, program: &Program) {
+        for item in &program.items {
+            match item {
+                Item::Interface(decl) => {
+                    if let Some(attrs) = &decl.with_attrs {
+                        self.check_with_attrs(attrs, "shape", decl.span);
+                    }
+                }
+                Item::Mark(decl) => {
+                    if let Some(attrs) = &decl.with_attrs {
+                        self.check_with_attrs(attrs, "mark", decl.span);
+                    }
+                }
+                Item::Choice(decl) => {
+                    if let Some(attrs) = &decl.with_attrs {
+                        self.check_with_attrs(attrs, "choice", decl.span);
+                    }
+                }
+                Item::Global(decl) => {
+                    if let Some(attrs) = &decl.with_attrs {
+                        self.check_with_attrs(attrs, "global", decl.span);
+                    }
+                }
+                Item::Function(decl) => {
+                    if let Some(attrs) = &decl.with_attrs {
+                        self.check_with_attrs(attrs, "flow", decl.span);
+                    }
+                }
+                Item::Opaque(decl) => {
+                    if let Some(attrs) = &decl.with_attrs {
+                        self.check_with_attrs(attrs, "opaque", decl.span);
+                    }
+                }
+                Item::Import(_) => {}
+            }
         }
     }
 }

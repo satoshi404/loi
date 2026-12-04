@@ -320,6 +320,8 @@ pub struct GlobalDecl {
     pub name: String,
     pub ty: Option<Type>,
     pub value: Expr,
+    /// Optional `with { ... }` attribute block.
+    pub with_attrs: Option<WithBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -333,6 +335,8 @@ pub struct InterfaceDecl {
     /// (`shape Name<T: Copy>`).
     pub type_params: Vec<TypeParam>,
     pub fields: Vec<FieldDecl>,
+    /// Optional `with { ... }` attribute block.
+    pub with_attrs: Option<WithBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -354,6 +358,8 @@ pub struct MarkDecl {
     pub visibility: Visibility,
     pub name: String,
     pub variants: Vec<MarkVariant>,
+    /// Optional `with { ... }` attribute block.
+    pub with_attrs: Option<WithBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -373,6 +379,8 @@ pub struct ChoiceDecl {
     pub visibility: Visibility,
     pub name: String,
     pub variants: Vec<ChoiceVariant>,
+    /// Optional `with { ... }` attribute block.
+    pub with_attrs: Option<WithBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -390,6 +398,8 @@ pub struct OpaqueDecl {
     pub span: Span,
     pub visibility: Visibility,
     pub name: String,
+    /// Optional `with { ... }` attribute block.
+    pub with_attrs: Option<WithBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -412,6 +422,8 @@ pub struct FunctionDecl {
     /// Optional C symbol for an `extern flow ... as <symbol>` declaration.
     /// `None` means the Loi name is the C symbol.
     pub link_name: Option<String>,
+    /// Optional `with { ... }` attribute block.
+    pub with_attrs: Option<WithBlock>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -423,6 +435,64 @@ pub struct Param {
     /// True for `... name: T`. The declared type is the element type; the flow
     /// sees the collected arguments as a `[]T` slice.
     pub variadic: bool,
+}
+
+/// A `with { ... }` attribute block attached to a declaration.
+/// Contains key-value pairs for configuration like alignment, inlining, etc.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithBlock {
+    pub span: Span,
+    pub attrs: Vec<WithAttr>,
+}
+
+impl WithBlock {
+    /// Return the boolean value of `key`, if present with a boolean value.
+    pub fn bool_attr(&self, key: &str) -> Option<bool> {
+        self.attrs
+            .iter()
+            .find_map(|attr| match (&*attr.key, &attr.value) {
+                (name, WithValue::Bool(value)) if name == key => Some(*value),
+                _ => None,
+            })
+    }
+
+    /// Return the integer value of `key`, if present with an integer value.
+    pub fn int_attr(&self, key: &str) -> Option<i64> {
+        self.attrs
+            .iter()
+            .find_map(|attr| match (&*attr.key, &attr.value) {
+                (name, WithValue::Integer(value)) if name == key => Some(*value),
+                _ => None,
+            })
+    }
+}
+
+/// A single attribute inside a `with { }` block: `key: value`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithAttr {
+    pub span: Span,
+    pub key: String,
+    pub value: WithValue,
+}
+
+/// Value of a `with` attribute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WithValue {
+    Bool(bool),
+    Integer(i64),
+    String(String),
+    Identifier(String), // for references to other attrs or keywords like `little`, `true`
+}
+
+impl std::fmt::Display for WithValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WithValue::Bool(b) => write!(f, "{b}"),
+            WithValue::Integer(n) => write!(f, "{n}"),
+            WithValue::String(s) => write!(f, "\"{s}\""),
+            WithValue::Identifier(id) => write!(f, "{id}"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

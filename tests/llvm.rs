@@ -120,6 +120,131 @@ fn emit_llvm_ir_writes_valid_llvm_text() {
 }
 
 #[test]
+fn llvm_backend_emits_packed_and_aligned_layouts() {
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping llvm_backend_emits_packed_and_aligned_layouts");
+        return;
+    }
+    let dir = test_dir("with-layout");
+    let input = write_program(
+        &dir,
+        r#"with { packed: true }
+shape PackedOnly {
+    tag: u8
+    value: u32
+}
+
+with { align: 16 }
+shape Aligned {
+    tag: u8
+    value: u32
+}
+
+with { align: 32 }
+COUNT: i32 <- 7
+
+with { inline: true }
+flow plus_one
+    <- n: i32
+    => i32
+{
+    => n + 1
+}
+
+flow main
+    => i32
+{
+    p: PackedOnly <- PackedOnly { tag: 3, value: 4 }
+    a: Aligned <- Aligned { tag: 1, value: 2 }
+    print_int(p.value as i32 + a.value as i32 + COUNT + plus_one(0))
+    print("\n")
+    => 0
+}
+"#,
+    );
+    let ir_path = dir.join("program.ll");
+    let c_path = dir.join("program.c");
+    let llvm_exe = dir.join("llvm_program");
+    let c_exe = dir.join("c_program");
+
+    let generated = Command::new(loi())
+        .arg("gen")
+        .arg(&input)
+        .arg("-o")
+        .arg(&c_path)
+        .arg("--emit-llvm-ir")
+        .arg(&ir_path)
+        .output()
+        .expect("loi gen should run");
+    assert!(
+        generated.status.success(),
+        "loi gen --emit-llvm-ir failed: {}",
+        String::from_utf8_lossy(&generated.stderr)
+    );
+
+    let ir = fs::read_to_string(&ir_path).expect("LLVM IR should be written");
+    assert!(
+        ir.contains("%loi_t_PackedOnly = type <{ i8, i32 }>"),
+        "packed shape should use an LLVM packed struct:\n{ir}"
+    );
+    assert!(
+        ir.contains("%loi_t_Aligned = type { i8, i32, [0 x <2 x i64>], [8 x i8] }"),
+        "aligned shape should encode alignment and trailing padding:\n{ir}"
+    );
+    assert!(
+        ir.contains("@loi_g_COUNT = internal global i32 7, align 32"),
+        "aligned global should carry an explicit LLVM alignment:\n{ir}"
+    );
+    assert!(
+        ir.contains("alloca %loi_t_Aligned, align 16"),
+        "aligned shape allocations should be explicitly aligned:\n{ir}"
+    );
+    assert!(
+        ir.contains("inlinehint {"),
+        "inline flows should carry an LLVM inline hint:\n{ir}"
+    );
+
+    let llvm_build = Command::new(loi())
+        .arg("build")
+        .arg(&input)
+        .arg("--backend")
+        .arg("llvm")
+        .arg("-o")
+        .arg(&llvm_exe)
+        .output()
+        .expect("loi build --backend llvm should run");
+    assert!(
+        llvm_build.status.success(),
+        "LLVM build failed: {}",
+        String::from_utf8_lossy(&llvm_build.stderr)
+    );
+
+    let c_build = Command::new(loi())
+        .arg("build")
+        .arg(&input)
+        .arg("-o")
+        .arg(&c_exe)
+        .output()
+        .expect("loi build should run");
+    assert!(
+        c_build.status.success(),
+        "C11 build failed: {}",
+        String::from_utf8_lossy(&c_build.stderr)
+    );
+
+    let llvm_run = Command::new(&llvm_exe)
+        .output()
+        .expect("LLVM binary should run");
+    let c_run = Command::new(&c_exe).output().expect("C binary should run");
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.stdout, c_run.stdout);
+    assert_eq!(String::from_utf8_lossy(&c_run.stdout), "14\n");
+}
+
+#[test]
 fn llvm_backend_builds_and_runs_with_the_same_output_as_c11() {
     if !has_tool("cc") || !has_tool("clang") {
         eprintln!("skipping llvm_backend_builds_and_runs_with_the_same_output_as_c11");
@@ -2708,15 +2833,21 @@ fn llvm_backend_rejects_incompatible_build_options() {
     // Multi-file builds are now supported; test with distinct files that
     // reference each other to ensure they are compiled and linked correctly.
     let helper_path = dir.join("helper.loi");
-    fs::write(&helper_path, r#"open flow helper
+    fs::write(
+        &helper_path,
+        r#"open flow helper
     <- x: i32
     => i32
 {
     => x * 2
 }
-"#).expect("write helper");
+"#,
+    )
+    .expect("write helper");
     let main_path = dir.join("main2.loi");
-    fs::write(&main_path, r#"import "helper.loi"
+    fs::write(
+        &main_path,
+        r#"import "helper.loi"
 
 open flow main
     => i32
@@ -2725,7 +2856,9 @@ open flow main
     print("\n")
     => 0
 }
-"#).expect("write main2");
+"#,
+    )
+    .expect("write main2");
 
     let multi = Command::new(loi())
         .arg("build")
@@ -2738,8 +2871,14 @@ open flow main
         .output()
         .expect("loi should run");
     let multi_stderr = String::from_utf8_lossy(&multi.stderr).to_string();
-    assert_eq!(multi.status.code(), Some(0), "multi-file build should succeed: {multi_stderr}");
-    let multi_run = Command::new(dir.join("program")).output().expect("program should run");
+    assert_eq!(
+        multi.status.code(),
+        Some(0),
+        "multi-file build should succeed: {multi_stderr}"
+    );
+    let multi_run = Command::new(dir.join("program"))
+        .output()
+        .expect("program should run");
     assert_eq!(multi_run.status.code(), Some(0));
     assert_eq!(multi_run.stdout, b"42\n");
 
@@ -3308,7 +3447,9 @@ open flow main
         String::from_utf8_lossy(&llvm_build.stderr)
     );
 
-    let c_run = Command::new(&c_exe).output().expect("C11 binary should run");
+    let c_run = Command::new(&c_exe)
+        .output()
+        .expect("C11 binary should run");
     let llvm_run = Command::new(&llvm_exe)
         .output()
         .expect("LLVM binary should run");

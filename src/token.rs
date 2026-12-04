@@ -37,6 +37,7 @@ pub enum TokenKind {
     As,
     True,
     False,
+    With,
 
     // Identifiers and literals
     Identifier,
@@ -136,6 +137,7 @@ impl TokenKind {
             "as" => Self::As,
             "true" => Self::True,
             "false" => Self::False,
+            "with" => Self::With,
             _ => return None,
         };
         Some(kind)
@@ -177,6 +179,7 @@ impl TokenKind {
             Self::As => "as",
             Self::True => "true",
             Self::False => "false",
+            Self::With => "with",
             Self::Identifier => "identifier",
             Self::Integer => "integer",
             Self::Float => "float",

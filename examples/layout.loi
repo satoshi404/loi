@@ -1,0 +1,45 @@
+// Control memory layout with a `with { ... }` block before the declaration.
+// Build and run with:
+//     loi build examples/layout.loi -o layout
+//     ./layout
+//
+// `packed` removes padding between fields, `align` raises the placement
+// boundary, and `inline` hints that a flow is worth inlining. Attributes are
+// metadata: they never change the values the program computes.
+
+with { packed: true }
+shape Wire {
+    tag: u8
+    value: u32
+}
+
+with { align: 16 }
+shape CacheLine {
+    id: i32
+}
+
+with { align: 32 }
+COUNTER: i32 <- 7
+
+with { inline: true }
+flow bump
+    <- amount: i32
+    => i32
+{
+    => amount + COUNTER
+}
+
+open flow main
+    => i32
+{
+    wire: Wire <- Wire { tag: 3, value: 40 }
+    line: CacheLine <- CacheLine { id: bump(2) }
+    if wire.tag != 3 or wire.value != 40 {
+        => 1
+    }
+    if line.id != 9 {
+        => 2
+    }
+    print("layout ok\n")
+    => 0
+}

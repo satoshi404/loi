@@ -165,13 +165,33 @@ impl Parser {
     // Items and types
     // ------------------------------------------------------------------
     fn parse_item(&mut self) -> ParseResult<Item> {
+        // Optional `with { ... }` attribute block. It comes before visibility
+        // so the declaration itself can still start at `open`/`sealed`.
+        let with_attrs = if self.matches(TokenKind::With) {
+            Some(self.parse_with_block()?)
+        } else {
+            None
+        };
+        self.skip_newlines();
+
         let span = self.span_here();
 
         if self.at(TokenKind::Import) {
+            if with_attrs.is_some() {
+                return Err(self.error_current("imports cannot carry with attributes"));
+            }
             return self.parse_import(span, false);
         }
 
         let visibility = self.parse_visibility();
+
+        if self.at(TokenKind::With) {
+            return Err(self.error_current(if with_attrs.is_some() {
+                "only one with block is allowed per declaration"
+            } else {
+                "write 'with { ... }' before 'open' or 'sealed', not after"
+            }));
+        }
 
         if self.at(TokenKind::Import) {
             if visibility != Visibility::Visible {
@@ -187,28 +207,38 @@ impl Parser {
             if !self.at(TokenKind::Flow) {
                 return Err(self.error_current("expected 'flow' after 'comptime'"));
             }
-            let mut decl = self.parse_function(visibility, span)?;
+            let mut decl = self.parse_function(visibility, span, with_attrs)?;
             decl.comptime = true;
             Ok(Item::Function(decl))
         } else if self.at(TokenKind::Shape) {
-            Ok(Item::Interface(self.parse_interface(visibility, span)?))
+            Ok(Item::Interface(
+                self.parse_interface(visibility, span, with_attrs)?,
+            ))
         } else if self.at(TokenKind::Mark) {
-            Ok(Item::Mark(self.parse_mark(visibility, span)?))
+            Ok(Item::Mark(self.parse_mark(visibility, span, with_attrs)?))
         } else if self.at(TokenKind::Choice) {
-            Ok(Item::Choice(self.parse_choice(visibility, span)?))
+            Ok(Item::Choice(
+                self.parse_choice(visibility, span, with_attrs)?,
+            ))
         } else if self.at(TokenKind::Opaque) {
-            Ok(Item::Opaque(self.parse_opaque(visibility, span)?))
+            Ok(Item::Opaque(
+                self.parse_opaque(visibility, span, with_attrs)?,
+            ))
         } else if self.at(TokenKind::Extern) {
             Ok(Item::Function(
-                self.parse_extern_function(visibility, span)?,
+                self.parse_extern_function(visibility, span, with_attrs)?,
             ))
         } else if self.at(TokenKind::Flow) {
-            Ok(Item::Function(self.parse_function(visibility, span)?))
+            Ok(Item::Function(
+                self.parse_function(visibility, span, with_attrs)?,
+            ))
         } else if self.at(TokenKind::Mut)
             || (self.at(TokenKind::Identifier)
                 && matches!(self.peek_kind(1), TokenKind::ArrowIn | TokenKind::Colon))
         {
-            Ok(Item::Global(self.parse_flow_global(visibility, span)?))
+            Ok(Item::Global(
+                self.parse_flow_global(visibility, span, with_attrs)?,
+            ))
         } else {
             Err(self.error_current(format!(
                 "expected 'import', 'open import', 'shape', 'mark', 'choice', 'opaque', 'extern flow', 'flow' or a global binding, found {}",
@@ -309,7 +339,12 @@ impl Parser {
     }
 
     /// Parse the Flow-Syntax global form: `name <- value`, `mut name: T <- value`.
-    fn parse_flow_global(&mut self, visibility: Visibility, span: Span) -> ParseResult<GlobalDecl> {
+    fn parse_flow_global(
+        &mut self,
+        visibility: Visibility,
+        span: Span,
+        with_attrs: Option<WithBlock>,
+    ) -> ParseResult<GlobalDecl> {
         let mutable = self.matches(TokenKind::Mut);
         let name = self.parse_identifier("global name")?;
 
@@ -329,6 +364,7 @@ impl Parser {
             name,
             ty,
             value,
+            with_attrs,
         })
     }
 
@@ -347,6 +383,7 @@ impl Parser {
         &mut self,
         visibility: Visibility,
         span: Span,
+        with_attrs: Option<WithBlock>,
     ) -> ParseResult<InterfaceDecl> {
         if !self.matches(TokenKind::Shape) {
             self.expect(TokenKind::Shape, "'shape'")?;
@@ -406,13 +443,20 @@ impl Parser {
             name,
             type_params,
             fields,
+            with_attrs,
         })
     }
 
     /// `mark Name { A, B }` declares a payload-free tag set.
-    fn parse_mark(&mut self, visibility: Visibility, span: Span) -> ParseResult<MarkDecl> {
+    fn parse_mark(
+        &mut self,
+        visibility: Visibility,
+        span: Span,
+        with_attrs: Option<WithBlock>,
+    ) -> ParseResult<MarkDecl> {
         self.expect(TokenKind::Mark, "'mark'")?;
         let name = self.parse_identifier("mark name")?;
+
         // Mark bodies use braces in Flow Syntax. Brackets accepted for migration.
         let close = if self.matches(TokenKind::LBrace) {
             TokenKind::RBrace
@@ -452,14 +496,21 @@ impl Parser {
             visibility,
             name,
             variants,
+            with_attrs,
         })
     }
 
     /// `choice Name { A: T, B: U }` declares a tagged union with one payload
     /// per variant.
-    fn parse_choice(&mut self, visibility: Visibility, span: Span) -> ParseResult<ChoiceDecl> {
+    fn parse_choice(
+        &mut self,
+        visibility: Visibility,
+        span: Span,
+        with_attrs: Option<WithBlock>,
+    ) -> ParseResult<ChoiceDecl> {
         self.expect(TokenKind::Choice, "'choice'")?;
         let name = self.parse_identifier("choice name")?;
+
         // Choice bodies use braces in Flow Syntax. Brackets accepted for migration.
         let close = if self.matches(TokenKind::LBrace) {
             TokenKind::RBrace
@@ -502,21 +553,33 @@ impl Parser {
             visibility,
             name,
             variants,
+            with_attrs,
         })
     }
 
     /// `opaque Name` declares a foreign handle type.
-    fn parse_opaque(&mut self, visibility: Visibility, span: Span) -> ParseResult<OpaqueDecl> {
+    fn parse_opaque(
+        &mut self,
+        visibility: Visibility,
+        span: Span,
+        with_attrs: Option<WithBlock>,
+    ) -> ParseResult<OpaqueDecl> {
         self.expect(TokenKind::Opaque, "'opaque'")?;
         let name = self.parse_identifier("opaque type name")?;
         Ok(OpaqueDecl {
             span,
             visibility,
             name,
+            with_attrs,
         })
     }
 
-    fn parse_function(&mut self, visibility: Visibility, span: Span) -> ParseResult<FunctionDecl> {
+    fn parse_function(
+        &mut self,
+        visibility: Visibility,
+        span: Span,
+        with_attrs: Option<WithBlock>,
+    ) -> ParseResult<FunctionDecl> {
         if !self.matches(TokenKind::Flow) {
             self.expect(TokenKind::Flow, "'flow'")?;
         }
@@ -540,6 +603,7 @@ impl Parser {
             body,
             external: false,
             link_name: None,
+            with_attrs,
         })
     }
 
@@ -549,6 +613,7 @@ impl Parser {
         &mut self,
         visibility: Visibility,
         span: Span,
+        with_attrs: Option<WithBlock>,
     ) -> ParseResult<FunctionDecl> {
         self.expect(TokenKind::Extern, "'extern'")?;
         self.expect(TokenKind::Flow, "'flow' after 'extern'")?;
@@ -583,6 +648,7 @@ impl Parser {
             },
             external: true,
             link_name,
+            with_attrs,
         })
     }
 
@@ -906,6 +972,70 @@ impl Parser {
         }
         self.expect_type_close()?;
         Ok(params)
+    }
+
+    /// Parse a `with { ... }` attribute block.
+    /// Caller must have already consumed the `with` token.
+    fn parse_with_block(&mut self) -> ParseResult<WithBlock> {
+        let start_span = self.span_here();
+        self.expect(TokenKind::LBrace, "'{'")?;
+        self.skip_newlines();
+
+        let mut attrs = Vec::new();
+        while !self.at(TokenKind::RBrace) {
+            if self.at(TokenKind::Eof) {
+                return Err(self.error_current("unterminated with block"));
+            }
+
+            let attr_span = self.span_here();
+            let key = self.parse_identifier("attribute key")?;
+            self.expect(TokenKind::Colon, "':'")?;
+
+            let value = self.parse_with_value()?;
+            attrs.push(WithAttr {
+                span: attr_span,
+                key,
+                value,
+            });
+
+            self.skip_newlines();
+            if self.matches(TokenKind::Comma) {
+                self.skip_newlines();
+            }
+        }
+
+        let close = self.expect(TokenKind::RBrace, "'}'")?;
+        let end_span = Span::new(close.line, close.column)
+            .with_end(close.line, close.column + close.lexeme.chars().count());
+        Ok(WithBlock {
+            span: start_span.with_end(end_span.end_line(), end_span.end_column()),
+            attrs,
+        })
+    }
+
+    /// Parse a single attribute value in a `with` block.
+    fn parse_with_value(&mut self) -> ParseResult<WithValue> {
+        if self.matches(TokenKind::True) {
+            return Ok(WithValue::Bool(true));
+        }
+        if self.matches(TokenKind::False) {
+            return Ok(WithValue::Bool(false));
+        }
+        if self.at(TokenKind::Integer) {
+            let token = self.expect(TokenKind::Integer, "integer")?;
+            let value = token
+                .lexeme
+                .parse::<i64>()
+                .map_err(|_| self.error_current("invalid integer literal"))?;
+            return Ok(WithValue::Integer(value));
+        }
+        if self.at(TokenKind::String) {
+            let token = self.expect(TokenKind::String, "string")?;
+            return Ok(WithValue::String(token.lexeme));
+        }
+        // Identifier (keywords like `little`, `big`, or references to other attrs)
+        let token = self.expect(TokenKind::Identifier, "attribute value")?;
+        Ok(WithValue::Identifier(token.lexeme))
     }
 
     fn parse_identifier(&mut self, expected: &str) -> ParseResult<String> {

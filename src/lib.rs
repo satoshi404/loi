@@ -37,8 +37,7 @@ pub use ir::{IrBuilder, IrModule};
 pub use lexer::{Comment, LexError, Lexer, tokenize, tokenize_with_comments};
 pub use llvm::{
     generate_llvm_ir, generate_llvm_ir_with, generate_llvm_ir_with_source,
-    generate_llvm_ir_with_subset,
-    helper_symbols_in_c_sources,
+    generate_llvm_ir_with_subset, helper_symbols_in_c_sources,
 };
 pub use lsp_info::{InfoKind, info_json as lsp_info_json};
 pub use monomorphize::{

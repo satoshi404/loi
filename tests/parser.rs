@@ -1294,6 +1294,156 @@ fn parses_quote_unquote_and_splice() {
 }
 
 #[test]
+fn parses_with_blocks_on_declarations() {
+    let program = parse_source(
+        "with {\n    align: 16\n    packed: true\n}\nshape Packet {\n    tag: u8\n    value: u32\n}\n\nwith { align: 32 }\nCOUNT: i32 <- 7\n\nwith { inline: true }\nflow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b\n}\n",
+    );
+
+    let Item::Interface(packet) = &program.items[0] else {
+        panic!("expected the attributed shape");
+    };
+    let attrs = packet.with_attrs.as_ref().expect("shape with block");
+    assert_eq!(attrs.attrs.len(), 2);
+    assert_eq!(attrs.attrs[0].key, "align");
+    assert_eq!(attrs.attrs[0].value, WithValue::Integer(16));
+    assert_eq!(attrs.attrs[1].key, "packed");
+    assert_eq!(attrs.attrs[1].value, WithValue::Bool(true));
+
+    let Item::Global(count) = &program.items[1] else {
+        panic!("expected the attributed global");
+    };
+    assert_eq!(
+        count
+            .with_attrs
+            .as_ref()
+            .expect("global with block")
+            .int_attr("align"),
+        Some(32)
+    );
+
+    let Item::Function(add) = &program.items[2] else {
+        panic!("expected the attributed flow");
+    };
+    assert_eq!(
+        add.with_attrs
+            .as_ref()
+            .expect("flow with block")
+            .bool_attr("inline"),
+        Some(true)
+    );
+}
+
+#[test]
+fn fmt_with_blocks_round_trip() {
+    let source = "with {\n    align: 16\n    packed: true\n}\nshape Packet {\n    tag: u8\n    value: u32\n}\n\nwith { align: 32 }\nCOUNT: i32 <- 7\n";
+    let formatted = format_program(&parse_source(source));
+    assert!(formatted.contains("with {"), "{formatted}");
+    assert!(formatted.contains("align: 16"), "{formatted}");
+    assert!(formatted.contains("packed: true"), "{formatted}");
+    assert!(formatted.contains("align: 32"), "{formatted}");
+
+    let reparsed = parse_source(&formatted);
+    assert_eq!(
+        formatted,
+        format_program(&reparsed),
+        "formatting with blocks should be stable"
+    );
+}
+
+#[test]
+fn with_block_precedes_visibility_and_keeps_declaration_span() {
+    let program = parse_source("with { align: 8 }\nopen shape Shared { x: i32 }\n");
+    let Item::Interface(decl) = &program.items[0] else {
+        panic!("expected the attributed shape");
+    };
+    assert!(matches!(decl.visibility, Visibility::Visible));
+    assert_eq!(
+        decl.with_attrs
+            .as_ref()
+            .expect("shape with block")
+            .int_attr("align"),
+        Some(8)
+    );
+    assert_eq!((decl.span.line, decl.span.column), (2, 1));
+
+    let formatted = format_program(&program);
+    assert!(
+        formatted.contains("with {\n    align: 8\n}\nopen shape Shared"),
+        "{formatted}"
+    );
+}
+
+#[test]
+fn rejects_misplaced_or_repeated_with_blocks() {
+    let tokens = tokenize(
+        "with { align: 8 }\nwith { align: 16 }\nshape Packet { tag: u8 }\n",
+        "<test>",
+    )
+    .unwrap();
+    let error = parse(tokens).unwrap_err();
+    assert!(error.message.contains("only one with block"), "{error:?}");
+
+    let tokens = tokenize(
+        "open with { align: 8 }\nshape Packet { tag: u8 }\n",
+        "<test>",
+    )
+    .unwrap();
+    let error = parse(tokens).unwrap_err();
+    assert!(error.message.contains("before 'open'"), "{error:?}");
+
+    let tokens = tokenize("with { align: 8 }\nimport \"other.loi\"\n", "<test>").unwrap();
+    let error = parse(tokens).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("imports cannot carry with attributes"),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn parses_with_blocks_on_mark_choice_and_opaque_declarations() {
+    let program = parse_source(
+        "with { inline: false }\nmark Color { Red }\n\nwith { align: 8 }\nchoice Result { Ok: i32 }\n\nwith {}\nopaque Handle\n",
+    );
+
+    let Item::Mark(mark) = &program.items[0] else {
+        panic!("expected the attributed mark");
+    };
+    assert_eq!(
+        mark.with_attrs
+            .as_ref()
+            .expect("mark with block")
+            .bool_attr("inline"),
+        Some(false)
+    );
+
+    let Item::Choice(choice) = &program.items[1] else {
+        panic!("expected the attributed choice");
+    };
+    assert_eq!(
+        choice
+            .with_attrs
+            .as_ref()
+            .expect("choice with block")
+            .int_attr("align"),
+        Some(8)
+    );
+
+    let Item::Opaque(opaque) = &program.items[2] else {
+        panic!("expected the attributed opaque");
+    };
+    assert!(
+        opaque
+            .with_attrs
+            .as_ref()
+            .expect("opaque with block")
+            .attrs
+            .is_empty()
+    );
+}
+
+#[test]
 fn fmt_call_and_variadic_param_round_trip() {
     let source = "flow count(... xs: i32) => u64 {\n    => len(xs)\n}\n\nflow show {\n    print(fmt::(\"n={}\", count(1, 2)))\n}\n";
     let formatted = format_program(&parse_source(source));

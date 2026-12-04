@@ -26,7 +26,7 @@ compiler requires Rust 1.88 or newer, as declared by `rust-version` in
   alloc  and  as  break  choice  clone  comptime  continue  else  extern
   false  flow   for  give   guard   if      import  in   is    mark    mut
   not    opaque open or     protect quote    sealed shape   splice true
-  unquote while
+  unquote while with
   ```
 
 - Direction glyphs: `<-` (read), `->` (write), `<->` (read/write), `=>` (result).
@@ -215,6 +215,66 @@ nested  <- Vec<Vec<i32>> { data: [Vec<i32>:], len: 0 }
   already uses that name, or two instantiations mangle to the same identifier,
   the compiler reports the collision and suggests renaming the declaration or
   changing the type argument.
+
+### 3.5 Layout attributes — `with`
+
+A `with { ... }` block placed immediately before a declaration controls its
+memory layout. It is not C or Rust attribute syntax: the keys are ordinary Loi
+identifiers followed by `:`, so the block reads like a small configuration
+record. Attributes are separated by commas or newlines.
+
+```loi
+with { packed: true }
+shape Packet {
+    tag:   u8
+    value: u32
+}
+
+with { align: 16 }
+shape CacheLine {
+    id: u32
+}
+
+with { align: 32 }
+COUNTER: i32 <- 7
+
+with { inline: true }
+flow checksum
+    <- xs: [u8]
+    => u32
+{
+    => 0
+}
+```
+
+- `align: N` (shapes and globals) raises the minimum alignment to `N` bytes.
+  `N` must be a positive power of two. On a shape, the type alignment and size
+  are rounded up to `N`, exactly like C's `__attribute__((aligned(N)))`; a
+  global is placed on an `N`-byte boundary.
+- `packed: true` (shapes) removes padding between fields. `packed: false` is
+  the default. Packing a shape also forces its own alignment to 1 unless
+  `align` is also present.
+- `inline: true` (flows) is a best-effort hint to inline the flow at call
+  sites. It never changes the flow's ABI, effects or semantics; open flows keep
+  external linkage. Sealed flows are already emitted as `static inline` in C,
+  and LLVM records the hint as `inlinehint`. `inline: false` is the default.
+- An attribute block belongs to exactly one declaration and may appear only
+  before it; it is not a statement or an expression. When the declaration has
+  visibility, write the block first: `with { ... } open shape Name { ... }`.
+- Keys are validated per declaration kind and must not repeat. `align` on a
+  `flow`, `packed` on a global, or an unknown key such as `endian` is a
+  compile-time error with a suggestion listing the keys that are valid there.
+- Attributes are metadata: they never change values, ownership or evaluation
+  order. Code that does not need a specific layout can ignore the feature
+  entirely.
+- The C11 backend emits GNU `__attribute__((aligned(N)))` and
+  `__attribute__((packed))`. The LLVM backend emits packed structs, explicit
+  `align N` on globals and allocations, and zero-length aligned fields plus
+  trailing padding to reproduce the C type layout.
+- `align` and `packed` share one limitation in LLVM: a packed shape still has
+  LLVM alignment 1 even when `align` is present, so embedding that combination
+  as a field of another shape may not reproduce C's field offset. Prefer either
+  `packed` or `align` when layout must match between backends exactly.
 
 ---
 

@@ -2170,14 +2170,13 @@ fn build_llvm_source(
     );
     let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
     let source_file = input_path.display().to_string();
-    let ir =
-        match loi::generate_llvm_ir_with(&program, &provided_symbols, Some(&source_file)) {
-            Ok(ir) => ir,
-            Err(error) => {
-                eprintln!("loi: {}: {error}", input_path.display());
-                process::exit(1);
-            }
-        };
+    let ir = match loi::generate_llvm_ir_with(&program, &provided_symbols, Some(&source_file)) {
+        Ok(ir) => ir,
+        Err(error) => {
+            eprintln!("loi: {}: {error}", input_path.display());
+            process::exit(1);
+        }
+    };
 
     let output_path = options
         .output
@@ -2219,11 +2218,7 @@ fn build_llvm_source(
 
 /// Multi-file LLVM build: check the merged program once, then emit one
 /// LLVM IR module per input, compile each to an object file, and link.
-fn build_llvm_multifile(
-    options: &Options,
-    primary_path: &Path,
-    diagnostics: DiagnosticOptions,
-) {
+fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: DiagnosticOptions) {
     let reject = |message: &str| -> ! {
         eprintln!("loi: LLVM backend {message}");
         process::exit(2);
@@ -2405,7 +2400,13 @@ fn build_llvm_multifile(
         if let Some(profile) = options.profile {
             command.arg(profile.cc_flag());
         }
-        command.arg("-c").arg("-x").arg("ir").arg("-o").arg(&object_path).arg(&ir_path);
+        command
+            .arg("-c")
+            .arg("-x")
+            .arg("ir")
+            .arg("-o")
+            .arg(&object_path)
+            .arg(&ir_path);
         if !run_tool(&compiler, "LLVM compiler", &mut command) {
             process::exit(1);
         }

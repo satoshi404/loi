@@ -342,6 +342,47 @@ These ideas come from the first draft. They are **not** part of the core, and th
 
 None of these should be implemented before the core (Phases 0 to 2) is stable.
 
+### 4.7a Layout attributes (`with`)
+
+A declaration may be preceded by a `with { key: value, ... }` block. The block
+is deliberately not C/Rust attribute syntax: keys are Loi identifiers, `:` is
+the separator, and commas or newlines separate attributes.
+
+```loi
+with { packed: true }
+shape Packet { tag: u8, value: u32 }
+
+with { align: 16 }
+shape CacheLine { id: u32 }
+
+with { align: 32 }
+COUNTER: i32 <- 7
+```
+
+Only three attributes are implemented, because both backends can honor them
+consistently:
+
+- `align: N` on a shape or a global. `N` is a positive power of two. A shape's
+  size and alignment are rounded up to `N`; a global is allocated at an
+  `N`-byte boundary.
+- `packed: true|false` on a shape. `true` removes inter-field padding and
+  forces alignment 1 unless `align` raises it.
+- `inline: true|false` on a flow. This is a best-effort hint; it never changes
+  the flow's ABI, effects or ownership. Sealed flows are already `static inline`
+  in C, and LLVM records `inlinehint`.
+
+Unknown keys, duplicate keys, wrong value types and keys used on the wrong
+declaration kind are compile errors with a suggestion. `endian`, `no_panic` and
+`test` are intentionally not accepted: emitting them as no-ops would silently
+break the promise that a `with` attribute is honored.
+
+The C11 backend emits `__attribute__((aligned(N)))` / `__attribute__((packed))`.
+The LLVM backend emits packed structs (`<{ ... }>`), explicit `align N` on
+globals and allocations, and zero-length strongly-aligned fields plus trailing
+padding to match the C layout. Known LLVM limitation: a shape that is both
+packed and aligned has LLVM alignment 1, so in a nested field its offset may
+differ from C; avoid combining the two when cross-backend layout must match.
+
 ### 4.8 Literals, globals, imports and equality (provisional)
 
 These rules were added to unblock real programs and are implemented and tested. The decisions that were waiting on section 5 are now settled (5.7 and 5.9); the remaining provisional notes describe implementation limits, not open language questions.

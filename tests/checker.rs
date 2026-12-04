@@ -76,6 +76,11 @@ fn callback_signatures_example_type_checks() {
 }
 
 #[test]
+fn layout_example_type_checks() {
+    assert_clean(include_str!("../examples/layout.loi"));
+}
+
+#[test]
 fn unsuffixed_literals_coerce_to_numeric_types() {
     assert_clean(
         "flow whole\n    => f64\n{\n    => 1\n}\n\nflow add\n    <- x: u32\n    => u32\n{\n    => x + 1\n}\n\nflow div\n    => f64\n{\n    => 1.0 / 60\n}\n",
@@ -2612,6 +2617,81 @@ fn comptime_flow_rejects_assignment_to_nonexistent_field() {
     assert_message(
         "shape Point [ x: i32, y: i32 ]\ncomptime flow bad\n    => Point\n{\n    mut p <- Point[ x: 0, y: 0 ]\n    p.z = 5\n    => p\n}\n",
         "shape 'Point' has no field 'z'",
+    );
+}
+
+#[test]
+fn with_layout_attributes_are_valid() {
+    assert_clean(
+        "with {\n    align: 16\n    packed: true\n}\nshape Packet {\n    tag: u8\n    value: u32\n}\n\nwith { align: 32 }\nCOUNT: i32 <- 7\n\nwith { inline: true }\nflow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b\n}\n\nflow main\n    => i32\n{\n    => add(1, 2) + COUNT\n}\n",
+    );
+}
+
+#[test]
+fn with_align_must_be_a_power_of_two_integer() {
+    assert_message(
+        "with { align: 3 }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "'align' must be a power of two, found 3",
+    );
+    assert_message(
+        "with { align: true }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "'align' expects an integer, found true",
+    );
+}
+
+#[test]
+fn with_align_rejects_zero_and_non_integers() {
+    assert_message(
+        "with { align: 0 }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "'align' must be a power of two, found 0",
+    );
+    assert_message(
+        "with { align: \"wide\" }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "'align' expects an integer, found \"wide\"",
+    );
+}
+
+#[test]
+fn with_boolean_attributes_reject_non_booleans() {
+    assert_message(
+        "with { packed: 1 }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "'packed' expects a boolean, found 1",
+    );
+    assert_message(
+        "with { inline: \"yes\" }\nflow main { }\n",
+        "'inline' expects a boolean, found \"yes\"",
+    );
+}
+
+#[test]
+fn with_attributes_are_restricted_to_their_declaration_kind() {
+    assert_message(
+        "with { packed: true }\nflow main { }\n",
+        "'packed' is only valid on shapes, not on flow",
+    );
+    assert_message(
+        "with { inline: true }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "'inline' is only valid on flows, not on shape",
+    );
+    assert_message(
+        "with { align: 8 }\nmark Color [ Red ]\nflow main { }\n",
+        "'align' is only valid on shapes and globals, not on mark",
+    );
+}
+
+#[test]
+fn with_attributes_report_duplicates_and_unknown_keys() {
+    assert_message(
+        "with { align: 8, align: 16 }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "duplicate attribute 'align' on shape",
+    );
+    assert_message(
+        "with { bogus: 1 }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "unknown attribute 'bogus' on shape",
+    );
+    assert_help(
+        "with { bogus: 1 }\nshape Packet { tag: u8 }\nflow main { }\n",
+        "one of: align, packed",
     );
 }
 

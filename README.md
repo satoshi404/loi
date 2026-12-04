@@ -234,7 +234,9 @@ Start with [`SINTAXE.md`](SINTAXE.md) for the canonical surface and
 [`examples/flow_syntax.loi`](examples/flow_syntax.loi) for a complete tour.
 [`examples/marks.loi`](examples/marks.loi) and
 [`examples/choices.loi`](examples/choices.loi) show finite tag sets and checked
-tagged payloads. [`examples/recent_features.loi`](examples/recent_features.loi)
+tagged payloads. [`examples/layout.loi`](examples/layout.loi) demonstrates
+`with { ... }` blocks for alignment, packing and inline hints.
+[`examples/recent_features.loi`](examples/recent_features.loi)
 combines comptime `quote`/`unquote`/`splice`, brace declarations, `Option<T>`,
 deep `clone`, zero-copy `view`, structural comparison and `format` in one
 runnable program. The raylib examples include an automatic sound synth and a
@@ -248,7 +250,7 @@ their build commands.
 | `src/` | Compiler binaries (`loi` and the `loi-lsp` launcher), lexer, parser, type/ownership checker, `flow.rs` effect primitives, C backend, draft IR/assembly |
 | `tests/` | Lexer/parser/checker/codegen/CLI/bindgen integration tests, including `data_path.rs` for flow path effects |
 | `stdlib/*.loi`, `stdlib/*_shim.c` | Modular library, the `loi make` runner (`build.loi`) and POSIX shims for `os`/`net` |
-| `examples/` | Reference programs, including `flow_syntax.loi`, `marks.loi`, `choices.loi`, `recent_features.loi`, `systems.loi` and `tictactoe.loi` |
+| `examples/` | Reference programs, including `flow_syntax.loi`, `marks.loi`, `choices.loi`, `layout.loi`, `recent_features.loi`, `systems.loi` and `tictactoe.loi` |
 | `vendor/` | Generated Loi bindings for SDL2 and raylib 5.5, with shims and skip reports |
 | `tools/bindgen/` | Header-to-Loi binding generator |
 | `website/` | Static site, documentation and local playground |
