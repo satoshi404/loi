@@ -69,6 +69,7 @@ open shape BuildTarget {
     output: [u8]
     config: BuildConfig
     sources: vec::Vec<[u8]>
+    modules: vec::Vec<BuildModule>
     c_sources: vec::Vec<[u8]>
     headers: vec::Vec<[u8]>
     assets: vec::Vec<[u8]>
@@ -103,6 +104,14 @@ open shape Artifact {
     kind: [u8]
     producer: [u8]
     manifest: [u8]
+}
+
+/// One source module compiled to its own object in a multi-file target.
+open shape BuildModule {
+    id: [u8]
+    source: [u8]
+    object: [u8]
+    deps: vec::Vec<[u8]>
 }
 
 /// A typed edge. `kind` is one of `target`, `task`, `artifact` or `input`.
@@ -223,6 +232,7 @@ flow model_new_target
     target.output = ""
     target.config = clone(config)
     vec::new<[u8]>(-> target.sources)
+    vec::new<BuildModule>(-> target.modules)
     vec::new<[u8]>(-> target.c_sources)
     vec::new<[u8]>(-> target.headers)
     vec::new<[u8]>(-> target.assets)
