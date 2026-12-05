@@ -163,16 +163,18 @@ fn main() {
             build_llvm_source(&options, primary_path, &source, diagnostics);
             return;
         }
+        let mut resolved_backend = resolved_backend;
         if resolved_backend == "tcc" {
             if !command_available("tcc") {
                 eprintln!("loi: 'tcc' not found; falling back to the C backend");
-                // fall through to C pipeline with the default compiler
+                resolved_backend = "c".to_string();
             } else {
                 unsafe {
                     std::env::set_var("CC", "tcc");
                 }
             }
         }
+        let _ = resolved_backend;
     }
 
     match options.mode.as_str() {

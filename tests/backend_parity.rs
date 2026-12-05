@@ -154,3 +154,46 @@ fn backend_overflow_unchecked_wraps() {
         }
     }
 }
+
+fn run_with_args(source: &str, extra_args: &[&str]) -> Option<(i32, String)> {
+    let dir = std::env::temp_dir().join(format!(
+        "loi-parity-args-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).ok()?;
+    let input = dir.join("program.loi");
+    let output = dir.join("program");
+    std::fs::write(&input, source).ok()?;
+
+    let mut build = std::process::Command::new(loi());
+    build.arg("build").arg(&input).arg("-o").arg(&output);
+    for arg in extra_args {
+        build.arg(arg);
+    }
+    let build_status = build.output().ok()?;
+    if !build_status.status.success() {
+        let _ = std::fs::remove_dir_all(&dir);
+        return None;
+    }
+
+    let run = std::process::Command::new(&output).output().ok()?;
+    let stdout = String::from_utf8_lossy(&run.stdout).to_string();
+    let code = run.status.code().unwrap_or(-1);
+    let _ = std::fs::remove_dir_all(&dir);
+    Some((code, stdout))
+}
+
+#[test]
+fn profile_size_builds_and_runs() {
+    let (code, _) = run_with_args(parity_program(), &["--profile", "size"]).unwrap();
+    assert_eq!(code, 0);
+}
+
+#[test]
+fn auto_backend_builds_and_runs() {
+    let (code, _) = run_with_args(parity_program(), &["--backend", "auto"]).unwrap();
+    assert_eq!(code, 0);
+}
