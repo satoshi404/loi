@@ -3324,7 +3324,20 @@ impl<'a> Generator<'a> {
                                 }
                                 Some(_) => {
                                     let c_type = self.c_type(&result_ty);
-                                    format!("(({c_type})(({lhs_expr}) {operator} ({value})))")
+                                    if is_signed_integer(&result_ty) {
+                                        let unsigned_type = match &result_ty {
+                                            Ty::I8 => "uint8_t",
+                                            Ty::I16 => "uint16_t",
+                                            Ty::I32 => "uint32_t",
+                                            Ty::I64 => "uint64_t",
+                                            _ => "uint64_t",
+                                        };
+                                        format!(
+                                            "(({c_type})((({unsigned_type})({lhs_expr})) {operator} ((({unsigned_type})({value}))))"
+                                        )
+                                    } else {
+                                        format!("(({c_type})(({lhs_expr}) {operator} ({value})))")
+                                    }
                                 }
                                 None => format!("({lhs_expr} {operator} {value})"),
                             }
@@ -4064,7 +4077,20 @@ impl<'a> Generator<'a> {
                                     )
                                 } else {
                                     let c_type = self.c_type(&result_ty);
-                                    format!("(({c_type})(({left}) {operator} ({right})))")
+                                    if is_signed_integer(&result_ty) {
+                                        let unsigned_type = match &result_ty {
+                                            Ty::I8 => "uint8_t",
+                                            Ty::I16 => "uint16_t",
+                                            Ty::I32 => "uint32_t",
+                                            Ty::I64 => "uint64_t",
+                                            _ => "uint64_t",
+                                        };
+                                        format!(
+                                            "(({c_type})((({unsigned_type})({left})) {operator} ((({unsigned_type})({right}))))"
+                                        )
+                                    } else {
+                                        format!("(({c_type})(({left}) {operator} ({right})))")
+                                    }
                                 }
                             } else if *op == BinaryOp::Mul
                                 && (matches!(&left_ty, Ty::Slice(_))
