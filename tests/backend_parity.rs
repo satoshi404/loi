@@ -197,3 +197,34 @@ fn auto_backend_builds_and_runs() {
     let (code, _) = run_with_args(parity_program(), &["--backend", "auto"]).unwrap();
     assert_eq!(code, 0);
 }
+
+#[test]
+fn tcc_fallback_when_missing() {
+    let dir = std::env::temp_dir().join(format!(
+        "loi-tcc-missing-{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let input = dir.join("program.loi");
+    let output = dir.join("program");
+    std::fs::write(&input, parity_program()).unwrap();
+
+    let status = std::process::Command::new(loi())
+        .arg("build")
+        .arg(&input)
+        .arg("--backend")
+        .arg("tcc")
+        .arg("-o")
+        .arg(&output)
+        .env("PATH", "/usr/bin:/bin")
+        .status()
+        .expect("loi should run");
+    assert!(status.success(), "build should succeed via C fallback");
+
+    let run = std::process::Command::new(&output).output().expect("binary should run");
+    assert!(run.status.success());
+    let _ = std::fs::remove_dir_all(&dir);
+}
