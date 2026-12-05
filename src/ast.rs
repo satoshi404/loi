@@ -413,6 +413,9 @@ pub struct FunctionDecl {
     /// True for `comptime flow`: the body must be pure and is evaluated at
     /// compile time when called from a constant context.
     pub comptime: bool,
+    /// True for `pure flow`: the body is side-effect-free (no alloc, io,
+    /// or mutable global state) and may be reordered/cached by backends.
+    pub pure: bool,
     pub params: Vec<Param>,
     pub return_type: Option<Type>,
     pub body: Block,

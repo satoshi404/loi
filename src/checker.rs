@@ -406,6 +406,7 @@ struct Checker {
     diagnostics: Vec<Diagnostic>,
     current_return: Ty,
     current_function: String,
+    pure_function: bool,
     /// Whether control can reach the current point in the current block.
     reachable: bool,
     /// Nesting depth of loops (`while`, `for`, `for in`, `for inout`). Used to
@@ -470,6 +471,7 @@ impl Checker {
             diagnostics: Vec::new(),
             current_return: Ty::Void,
             current_function: String::new(),
+            pure_function: false,
             reachable: true,
             loop_depth: 0,
             loop_exit_states: Vec::new(),
@@ -2192,6 +2194,7 @@ impl Checker {
 
         self.current_return = signature.return_type.clone();
         self.current_function = decl.name.clone();
+        self.pure_function = decl.pure;
         self.scopes.push(HashMap::new());
         let body_region = self.begin_region(RegionKind::Block, Some(decl.span));
 
@@ -2232,6 +2235,7 @@ impl Checker {
         self.reachable = true;
         self.current_return = Ty::Void;
         self.current_function.clear();
+        self.pure_function = false;
         self.guards.clear();
     }
 
@@ -4595,6 +4599,9 @@ impl Checker {
     }
 
     fn check_alloc(&mut self, target: &Expr, element_type: &Type, count: &Expr, span: Span) -> Ty {
+        if self.pure_function {
+            self.error(span, "pure flow cannot allocate");
+        }
         let info = self.lvalue_info(target);
         self.check_write(&info, true, target.span);
         let element = self.resolve_type(element_type);

@@ -210,6 +210,14 @@ impl Parser {
             let mut decl = self.parse_function(visibility, span, with_attrs)?;
             decl.comptime = true;
             Ok(Item::Function(decl))
+        } else if self.at(TokenKind::Pure) {
+            self.advance();
+            if !self.at(TokenKind::Flow) {
+                return Err(self.error_current("expected 'flow' after 'pure'"));
+            }
+            let mut decl = self.parse_function(visibility, span, with_attrs)?;
+            decl.pure = true;
+            Ok(Item::Function(decl))
         } else if self.at(TokenKind::Shape) {
             Ok(Item::Interface(
                 self.parse_interface(visibility, span, with_attrs)?,
@@ -598,6 +606,7 @@ impl Parser {
             name,
             type_params,
             comptime: false,
+            pure: false,
             params,
             return_type,
             body,
@@ -639,6 +648,7 @@ impl Parser {
             name,
             type_params,
             comptime: false,
+            pure: false,
             params,
             return_type,
             body: Block {
