@@ -11,6 +11,20 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **FASE B — resolução única na completion (`2026-12-05`):**
+  `loi complete` deixou de ser apenas lexical: carrega o buffer pelo mesmo
+  `load_module` tolerante, `ModuleRegistry` e `build_resolution_context` usados
+  por `check`, `gen`, `build` e `semantic-info`, e a completion não qualificada
+  segue o `ModuleView` do módulo (declarações próprias, itens importados com
+  `import pkg::item` e exportações transitivas de `open import`). `alias::`
+  lista só as exportações visíveis desse módulo; um `import` simples não
+  contribui nomes nus. Candidatos lexicais (keywords, intrínsecos e locais)
+  continuam a ser fundidos como fallback para buffers incompletos, e o JSON
+  compacto `label/kind/detail` do CLI mantém-se. `--stdlib-dir` passa a ser
+  aceito por `complete`. Testes failing-first: quatro casos novos em
+  `tests/completion.rs` (membros após alias, sem vazamento sem `open`, `open
+  import`, item import). Docs: `SINTAXE.md` §14, `website/docs.html`,
+  `development/DECISIONS.md`.
 - **Nomes curtos sem duplicatas prefixadas (`2026-12-05`):**
   as 228 funções que ainda tinham simultaneamente um nome prefixado e um alias
   curto foram consolidadas na forma curta: o wrapper foi apagado e a

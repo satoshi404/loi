@@ -23,6 +23,8 @@ fn check(source: &str, line: usize, column: usize) -> Output {
         .arg(line.to_string())
         .arg("--column")
         .arg(column.to_string())
+        .arg("--lib-dir")
+        .arg(repo_lib())
         .output()
         .expect("loi complete should run")
 }
@@ -193,4 +195,73 @@ fn completion_offers_every_canonical_keyword() {
             "missing canonical keyword {label}: {items:?}"
         );
     }
+}
+
+fn repo_lib() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib")
+}
+
+/// Split a source with a `|` cursor marker into text plus a 1-based position.
+fn with_cursor(source: &str) -> (String, usize, usize) {
+    let index = source.find('|').expect("cursor marker");
+    let before = &source[..index];
+    let line = before.matches('\n').count() + 1;
+    let column = before.rsplit('\n').next().unwrap_or("").chars().count() + 1;
+    (source.replace('|', ""), line, column)
+}
+
+fn labels_at(source: &str) -> Vec<String> {
+    let (text, line, column) = with_cursor(source);
+    labels(&check(&text, line, column))
+}
+
+#[test]
+fn completion_lists_only_the_aliased_modules_exports() {
+    let items = labels_at("import os\n\nflow main => i32 {\n    => os::en|\n}\n");
+    assert!(
+        items.iter().any(|item| item == "env"),
+        "expected os::env: {items:?}"
+    );
+    assert!(
+        !items.iter().any(|item| item == "trim"),
+        "another module leaked into os:: completion: {items:?}"
+    );
+    assert!(
+        !items.iter().any(|item| item == "main"),
+        "own declarations leaked into os:: completion: {items:?}"
+    );
+}
+
+#[test]
+fn completion_does_not_leak_namespace_members_without_open() {
+    let items = labels_at("import os\n\nflow main => i32 {\n    => en|\n}\n");
+    assert!(
+        !items.iter().any(|item| item == "env"),
+        "namespace member leaked without open import: {items:?}"
+    );
+}
+
+#[test]
+fn completion_respects_open_imports() {
+    let items = labels_at("open import os\n\nflow main => i32 {\n    => en|\n}\n");
+    assert!(
+        items.iter().any(|item| item == "env"),
+        "open import did not expose os::env: {items:?}"
+    );
+}
+
+#[test]
+fn completion_respects_an_item_import() {
+    // `pid` lives in `os::env` and has no `os/pid.loi` file, so this can only
+    // be the item import, not a nested module import.
+    let items = labels_at("import os::pid\n\nflow main => i32 {\n    => pi|\n}\n");
+    assert!(
+        items.iter().any(|item| item == "pid"),
+        "item import did not expose pid: {items:?}"
+    );
+    let items = labels_at("import os::pid\n\nflow main => i32 {\n    => has|\n}\n");
+    assert!(
+        !items.iter().any(|item| item == "has_env"),
+        "item import exposed a sibling name: {items:?}"
+    );
 }

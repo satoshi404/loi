@@ -1448,12 +1448,20 @@ virtual-terminal processing on Windows.
 
 ### Editor completion
 
-`loi complete FILE --line N --column N` prints a compact JSON array of
-`{"label":"name","kind":5,"detail":"variable"}` objects on standard output.
-`--line` and `--column` are 1-based, matching compiler diagnostics; LSP clients
-send 0-based positions and add one. The output order is deterministic: by
-`kind`, then by `label`. Both flags are required and must be positive; misuse
-exits 2 with a message on stderr.
+`loi complete FILE --line N --column N [--stdlib-dir DIR]...` prints a compact
+JSON array of `{"label":"name","kind":5,"detail":"variable"}` objects on
+standard output. `--line` and `--column` are 1-based, matching compiler
+diagnostics; LSP clients send 0-based positions and add one. The output order
+is deterministic: by `kind`, then by `label`. Both flags are required and must
+be positive; misuse exits 2 with a message on stderr.
+
+Candidates come from the same module loader, `ModuleView` scope and export
+index as `check` and `semantic-info`. `alias::` lists only that module's
+visible exports; a plain `import` contributes no unqualified names; and an
+unqualified name draws on the document's own declarations, its explicit
+`import pkg::item` bindings and the transitive exports of `open import`.
+Lexical candidates (keywords, intrinsics and locals) are merged in so an
+incomplete buffer still completes.
 
 `stdlib/lsp.loi` adds `read_document(path)` and
 `send_completion(id, completion_json)`. The first reads a buffer previously
@@ -1879,8 +1887,9 @@ loi build game.loi -o game \
   process cwd, and explicit `--c-source` files keep their order and are linked
   once. The flag is opt-in and is rejected with `--emit obj` and `--backend llvm`.
 - `--stdlib-dir DIR` adds a library root for logical imports (§13); repeatable, and
-  shared by `check`, `gen`, `build` and `semantic-info`. Use it to add a project
-  or vendored library: `loi build main.loi -o main --stdlib-dir vendor/stdlib`.
+  shared by `check`, `gen`, `build`, `complete` and `semantic-info`. Use it to add
+  a project or vendored library:
+  `loi build main.loi -o main --stdlib-dir vendor/stdlib`.
   Project-local `stdlib/` directories are still checked first, and the compiler
   installation's own `stdlib/` remains the final fallback.
 - `--obj-dir DIR` writes `<stem>.o` and `<stem>.h` into `DIR` (created if needed)

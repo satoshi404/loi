@@ -170,6 +170,7 @@ fn main() {
             options
                 .column
                 .expect("'--column' is required for 'complete'"),
+            &options.lib_dirs,
         ),
         "lsp-info" => lsp_info_source(
             &source,
@@ -863,10 +864,13 @@ impl Options {
             process::exit(2);
         }
         if !lib_dirs.is_empty()
-            && !matches!(mode.as_str(), "check" | "gen" | "build" | "semantic-info")
+            && !matches!(
+                mode.as_str(),
+                "check" | "gen" | "build" | "complete" | "semantic-info"
+            )
         {
             eprintln!(
-                "loi: '--lib-dir' is only supported by 'check', 'gen', 'build' and 'semantic-info'"
+                "loi: '--lib-dir' is only supported by 'check', 'gen', 'build', 'complete' and 'semantic-info'"
             );
             process::exit(2);
         }
@@ -1287,10 +1291,55 @@ fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_d
 
 /// Print completion candidates for a 1-based cursor position as compact JSON.
 /// Completion runs on the raw source, so an unfinished buffer still yields
-/// candidates and never emits compiler diagnostics into the editor's log.
-fn complete_source(source: &str, path: &Path, line: usize, column: usize) {
-    let items = loi::completions(source, &path.display().to_string(), line, column);
-    println!("{}", loi::completions_to_json(&items));
+/// candidates and never emits compiler diagnostics into the editor's log. The
+/// semantic pass uses the same loader, `ModuleView` scope and export index as
+/// `check`, `build` and `semantic-info`; lexical candidates (keywords,
+/// intrinsics and locals) are merged in as a fallback for incomplete code.
+fn complete_source(source: &str, path: &Path, line: usize, column: usize, lib_dirs: &[PathBuf]) {
+    let lexical = loi::completions(source, &path.display().to_string(), line, column);
+    let semantic = load_semantic_module(source, path, lib_dirs);
+    let prefix_line = prefix_to_column(source_line(source, line), column);
+    let module_items = semantic_completions(
+        &semantic.registry,
+        semantic.primary,
+        &semantic.views,
+        &semantic.context,
+        &prefix_line,
+        path,
+        &semantic.roots,
+    );
+    let mut seen = HashSet::new();
+    let mut items = Vec::new();
+    for item in module_items {
+        if seen.insert(item.label.clone()) {
+            items.push(item);
+        }
+    }
+    for item in lexical {
+        if !seen.insert(item.label.clone()) {
+            continue;
+        }
+        items.push(SemanticCompletion {
+            label: item.label.clone(),
+            kind: item.kind,
+            detail: item.detail.to_string(),
+            documentation: String::new(),
+            insert_text: item.label,
+            source: path.display().to_string(),
+            signature: String::new(),
+        });
+    }
+    items.sort_by(|left, right| (left.kind, &left.label).cmp(&(right.kind, &right.label)));
+    items.truncate(50);
+    // The document path is not part of the answer, and leaving it in would make
+    // identical buffers in different directories produce different JSON.
+    let document = path.display().to_string();
+    for item in &mut items {
+        if item.source == document {
+            item.source.clear();
+        }
+    }
+    println!("{}", completion_summary_json(&items));
 }
 
 /// Print a ready-to-use LSP result for editor queries.
@@ -1623,6 +1672,26 @@ fn lookup_export(
     candidates.into_iter().next()
 }
 
+/// Compact `loi complete` contract: full semantic items carry extra fields that
+/// `semantic-info` needs, but the editor fallback only reads these three.
+fn completion_summary_json(items: &[SemanticCompletion]) -> String {
+    let mut out = String::from("[");
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 {
+            out.push(',');
+        }
+        out.push_str("{\"label\":");
+        out.push_str(&json_string(&item.label));
+        out.push_str(",\"kind\":");
+        out.push_str(&item.kind.to_string());
+        out.push_str(",\"detail\":");
+        out.push_str(&json_string(&item.detail));
+        out.push('}');
+    }
+    out.push(']');
+    out
+}
+
 fn completion_json(items: &[SemanticCompletion]) -> String {
     let mut out = String::from("[");
     for (index, item) in items.iter().enumerate() {
@@ -1654,6 +1723,44 @@ fn completion_json(items: &[SemanticCompletion]) -> String {
 /// still using the resolver's ordinary root precedence.
 fn semantic_lib_dirs(lib_dirs: &[PathBuf]) -> Vec<PathBuf> {
     with_toolchain_lib_dirs(lib_dirs)
+}
+
+/// One tolerant load of an editor buffer through the compiler's own module
+/// loader and resolver. Completion and `semantic-info` share this, so both see
+/// exactly the scope, aliases, reexports and item bindings the checker sees.
+struct SemanticModule {
+    registry: ModuleRegistry,
+    views: Vec<ModuleView>,
+    context: ResolutionContext,
+    primary: usize,
+    roots: Vec<PathBuf>,
+}
+
+fn load_semantic_module(source: &str, path: &Path, lib_dirs: &[PathBuf]) -> SemanticModule {
+    let roots = semantic_lib_dirs(lib_dirs);
+    let patched = patch_incomplete_imports(source, path);
+    let diagnostics = DiagnosticOptions {
+        format: ErrorFormat::Human,
+        color: ColorChoice::Never,
+    };
+    let mut registry = ModuleRegistry::default();
+    let primary = load_module(
+        &patched,
+        path,
+        diagnostics,
+        &roots,
+        &mut registry,
+        &mut Vec::new(),
+        true,
+    );
+    let (views, context) = build_resolution_context(&registry);
+    SemanticModule {
+        registry,
+        views,
+        context,
+        primary,
+        roots,
+    }
 }
 
 fn package_completions(
@@ -1774,17 +1881,101 @@ fn export_completions(
         }) else {
             continue;
         };
-        let source = &registry.modules[export.owner].source;
-        let (detail, signature, _) = item_detail(item);
-        items.push(SemanticCompletion {
-            label: name.clone(),
-            kind: item_kind(item),
-            detail,
-            documentation: doc_comments(source, item.span().line),
-            insert_text: name,
-            source: registry.modules[export.owner].path.display().to_string(),
-            signature,
-        });
+        items.push(semantic_completion(registry, export.owner, &name, item));
+    }
+    items
+}
+
+/// Build one editor item from a declaration the resolver found.
+fn semantic_completion(
+    registry: &ModuleRegistry,
+    owner: usize,
+    label: &str,
+    item: &loi::Item,
+) -> SemanticCompletion {
+    let module = &registry.modules[owner];
+    let (detail, signature, _) = item_detail(item);
+    SemanticCompletion {
+        label: label.to_string(),
+        kind: item_kind(item),
+        detail,
+        documentation: doc_comments(&module.source, item.span().line),
+        insert_text: label.to_string(),
+        source: module.path.display().to_string(),
+        signature,
+    }
+}
+
+/// Complete an unqualified name from the module's own scope: its declarations,
+/// the items it imported explicitly, and the visible exports of the modules it
+/// `open`ed. A plain `import module` never contributes unqualified names.
+fn scope_completions(
+    registry: &ModuleRegistry,
+    views: &[ModuleView],
+    context: &ResolutionContext,
+    primary: usize,
+    prefix: &str,
+) -> Vec<SemanticCompletion> {
+    let Some(view) = views.get(primary) else {
+        return Vec::new();
+    };
+    let mut wanted: Vec<(String, usize, String)> = Vec::new();
+    let mut seen = HashSet::new();
+    for (local, name, parent, _) in &registry.modules[primary].imported_items {
+        if !seen.insert(local.clone()) {
+            continue;
+        }
+        let owner = context
+            .exports
+            .get(name)
+            .into_iter()
+            .flatten()
+            .find(|entry| entry.module == *parent && entry.visibility == loi::Visibility::Visible)
+            .map(|entry| entry.owner);
+        if let Some(owner) = owner {
+            wanted.push((local.clone(), owner, name.clone()));
+        }
+    }
+    for item in &registry.modules[primary].items {
+        if let Some(name) = item.declared_name()
+            && seen.insert(name.to_string())
+        {
+            wanted.push((name.to_string(), primary, name.to_string()));
+        }
+    }
+    let mut open = view
+        .open
+        .iter()
+        .copied()
+        .filter(|owner| *owner != primary)
+        .collect::<Vec<_>>();
+    open.sort_unstable();
+    for owner in open {
+        for item in &registry.modules[owner].items {
+            if item.visibility() != loi::Visibility::Visible {
+                continue;
+            }
+            if let Some(name) = item.declared_name()
+                && seen.insert(name.to_string())
+            {
+                wanted.push((name.to_string(), owner, name.to_string()));
+            }
+        }
+    }
+    let mut items = Vec::new();
+    for (label, owner, name) in wanted {
+        if !label.starts_with(prefix) {
+            continue;
+        }
+        let Some(item) = registry.modules.get(owner).and_then(|module| {
+            module
+                .items
+                .iter()
+                .find(|item| item.declared_name() == Some(name.as_str()))
+        }) else {
+            continue;
+        };
+        items.push(semantic_completion(registry, owner, &label, item));
     }
     items
 }
@@ -1806,7 +1997,8 @@ fn semantic_completions(
         return module_completions(path, &segments, &name, lib_dirs);
     }
     let Some((alias, name_prefix)) = qualified_before(prefix_line) else {
-        return Vec::new();
+        let prefix = word_before(prefix_line);
+        return scope_completions(registry, views, context, primary, &prefix);
     };
     let Some(target) = views.get(primary).and_then(|view| view.aliases.get(&alias)) else {
         return Vec::new();
@@ -1880,34 +2072,18 @@ fn semantic_info_source(
         return;
     }
 
-    let roots = semantic_lib_dirs(lib_dirs);
-    let patched = patch_incomplete_imports(&source, path);
-    let diagnostics = DiagnosticOptions {
-        format: ErrorFormat::Human,
-        color: ColorChoice::Never,
-    };
-    let mut registry = ModuleRegistry::default();
-    let primary = load_module(
-        &patched,
-        path,
-        diagnostics,
-        &roots,
-        &mut registry,
-        &mut Vec::new(),
-        true,
-    );
-    let (views, context) = build_resolution_context(&registry);
+    let semantic = load_semantic_module(&source, path, lib_dirs);
     let prefix_line = prefix_to_column(source_line(&source, line), column);
 
     if kind == "completion" {
         let items = semantic_completions(
-            &registry,
-            primary,
-            &views,
-            &context,
+            &semantic.registry,
+            semantic.primary,
+            &semantic.views,
+            &semantic.context,
             &prefix_line,
             path,
-            &roots,
+            &semantic.roots,
         );
         println!("{}", completion_json(&items));
         return;
@@ -1922,14 +2098,20 @@ fn semantic_info_source(
         .or_else(|| qualified_at(&prefix_line, column))
         .or_else(|| qualified_before(&prefix_line))
         .or_else(|| call_prefix.as_deref().and_then(qualified_before));
-    let export = qualified
-        .as_ref()
-        .and_then(|(alias, name)| lookup_export(primary, &views, &context, alias, name));
+    let export = qualified.as_ref().and_then(|(alias, name)| {
+        lookup_export(
+            semantic.primary,
+            &semantic.views,
+            &semantic.context,
+            alias,
+            name,
+        )
+    });
     let Some(export) = export else {
         lsp_info_source(&source, path, line, column, uri, info_kind, new_name);
         return;
     };
-    let owner = &registry.modules[export.owner];
+    let owner = &semantic.registry.modules[export.owner];
     let Some(item) = owner
         .items
         .iter()

@@ -293,7 +293,7 @@ fn lib_dir_rejects_modes_that_do_not_resolve_imports() {
     );
     assert_error(
         &output,
-        "'--lib-dir' is only supported by 'check', 'gen', 'build' and 'semantic-info'",
+        "'--lib-dir' is only supported by 'check', 'gen', 'build', 'complete' and 'semantic-info'",
     );
     let _ = fs::remove_dir_all(&dir);
 }

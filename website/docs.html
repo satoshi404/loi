@@ -781,6 +781,12 @@ open flow main
             Files listed together on the command line are one compilation unit
             and see each other without imports.
           </p>
+          <p>
+            Completion follows the same resolution: <code>alias::</code> lists only
+            that module's visible exports, a plain <code>import</code> adds no
+            unqualified names, and unqualified candidates come from the file's own
+            declarations, its item imports and its <code>open import</code>s.
+          </p>
 
           <div class="doc-code">
             <div class="doc-code-bar"><span>main.loi</span><button type="button" data-copy>copy</button></div>
@@ -1261,7 +1267,7 @@ flow main
               <tr><td><code>loi parse FILE</code></td><td>Print AST</td></tr>
               <tr><td><code>loi fmt FILE</code></td><td>Format source (idempotent, preserves comments)</td></tr>
               <tr><td><code>loi check FILE</code></td><td>Type-check and ownership-check</td></tr>
-              <tr><td><code>loi complete FILE --line N --column N</code></td><td>Completion items</td></tr>
+              <tr><td><code>loi complete FILE --line N --column N [--stdlib-dir DIR]</code></td><td>Completion items</td></tr>
               <tr><td><code>loi lsp-info FILE --kind hover|definition|signature --line N --column N</code></td><td>LSP queries</td></tr>
               <tr><td><code>loi semantic-info FILE --kind completion|hover|definition|signature ...</code></td><td>Semantic queries for editors</td></tr>
               <tr><td><code>loi gen FILE [-o out.c] [--emit-h] [--emit-llvm-ir]</code></td><td>Generate C or LLVM IR</td></tr>
