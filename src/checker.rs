@@ -2779,13 +2779,16 @@ impl Checker {
             (Some(value), _) => {
                 let actual = self.check_expr(value);
                 if !self.assignable_expr(&expected, &actual, value) {
-                    self.error(
-                        value.span,
+                    let diagnostic = Diagnostic::from_error(
                         format!(
                             "function '{}' returns {}, expected {}",
                             self.current_function, actual, expected
                         ),
-                    );
+                        value.span,
+                    )
+                    .with_label("returned value")
+                    .with_help(format!("expected {}", expected));
+                    self.diagnostics.push(diagnostic);
                 }
                 self.check_literal_range(value, &expected);
                 if self.type_contains_slice(&actual) {
