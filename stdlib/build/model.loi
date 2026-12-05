@@ -523,6 +523,27 @@ open flow add_source
     vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
+open flow add_module
+    <-> p: Project
+    <- index: u64
+    <- id: [u8]
+    <- source: [u8]
+    <- object: [u8]
+{
+    model_check_index(index, p.targets.len)
+    model_require_id(id, "module")
+    model_require_path(source, "source")
+    model_require_path(object, "object")
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    mut module: BuildModule
+    module.id = clone(id)
+    module.source = clone(source)
+    module.object = clone(object)
+    vec::new<[u8]>(-> module.deps)
+    vec::push<BuildModule>(<-> target.modules, module)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
+}
+
 open flow add_c_source
     <-> p: Project
     <- index: u64
