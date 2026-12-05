@@ -138,50 +138,61 @@ static inline void loi_panic(const void* message, size_t length, size_t line, si
  * undefined behaviour of the corresponding C expression. Unsigned +, - and *
  * wrap, which C already guarantees; the backend casts their result back to the
  * Loi type so integer promotion does not leak into the language semantics. */
-#define LOI_SIGNED_OPS(suffix, type, min_value) \
+#define LOI_SIGNED_OPS(suffix, type, min_value, max_value) \
     static inline type loi_add_##suffix(type a, type b, size_t line, size_t column) { \
-        type r; \
-        if (__builtin_add_overflow(a, b, &r)) \
+        if (b > 0 && a > (max_value) - b) \
             loi_runtime_fail("integer overflow", line, column); \
-        return r; \
+        if (b < 0 && a < (min_value) - b) \
+            loi_runtime_fail("integer overflow", line, column); \
+        return a + b; \
     } \
     static inline type loi_sub_##suffix(type a, type b, size_t line, size_t column) { \
-        type r; \
-        if (__builtin_sub_overflow(a, b, &r)) \
+        if (b < 0 && a > (max_value) + b) \
             loi_runtime_fail("integer overflow", line, column); \
-        return r; \
+        if (b > 0 && a < (min_value) + b) \
+            loi_runtime_fail("integer overflow", line, column); \
+        return a - b; \
     } \
     static inline type loi_mul_##suffix(type a, type b, size_t line, size_t column) { \
-        type r; \
-        if (__builtin_mul_overflow(a, b, &r)) \
-            loi_runtime_fail("integer overflow", line, column); \
-        return r; \
+        if (a == 0 || b == 0) \
+            return (type)0; \
+        if (a > 0) { \
+            if (b > 0 && a > (max_value) / b) \
+                loi_runtime_fail("integer overflow", line, column); \
+            if (b < 0 && b < (min_value) / a) \
+                loi_runtime_fail("integer overflow", line, column); \
+        } else { \
+            if (b > 0 && a < (min_value) / b) \
+                loi_runtime_fail("integer overflow", line, column); \
+            if (b < 0 && a < (max_value) / b) \
+                loi_runtime_fail("integer overflow", line, column); \
+        } \
+        return a * b; \
     } \
     static inline type loi_neg_##suffix(type a, size_t line, size_t column) { \
-        type r; \
-        if (__builtin_sub_overflow((type)0, a, &r)) \
+        if (a == (min_value)) \
             loi_runtime_fail("integer overflow", line, column); \
-        return r; \
+        return -a; \
     } \
     static inline type loi_div_##suffix(type a, type b, size_t line, size_t column) { \
         if (b == 0) \
             loi_runtime_fail("division by zero", line, column); \
-        if (a == (min_value) && b == (type)-1) \
+        if (a == (min_value) && b == -1) \
             loi_runtime_fail("integer overflow", line, column); \
         return a / b; \
     } \
     static inline type loi_rem_##suffix(type a, type b, size_t line, size_t column) { \
         if (b == 0) \
             loi_runtime_fail("remainder by zero", line, column); \
-        if (a == (min_value) && b == (type)-1) \
+        if (a == (min_value) && b == -1) \
             return 0; \
         return a % b; \
-    }
+    } \
 
-LOI_SIGNED_OPS(i8, int8_t, INT8_MIN)
-LOI_SIGNED_OPS(i16, int16_t, INT16_MIN)
-LOI_SIGNED_OPS(i32, int32_t, INT32_MIN)
-LOI_SIGNED_OPS(i64, int64_t, INT64_MIN)
+LOI_SIGNED_OPS(i8, int8_t, INT8_MIN, INT8_MAX)
+LOI_SIGNED_OPS(i16, int16_t, INT16_MIN, INT16_MAX)
+LOI_SIGNED_OPS(i32, int32_t, INT32_MIN, INT32_MAX)
+LOI_SIGNED_OPS(i64, int64_t, INT64_MIN, INT64_MAX)
 
 #define LOI_UNSIGNED_OPS(suffix, type) \
     static inline type loi_div_##suffix(type a, type b, size_t line, size_t column) { \
