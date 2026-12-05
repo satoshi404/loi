@@ -11,6 +11,21 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **`loi make` declarativo (`2026-12-05`):**
+  `loi init` passou a gerar um `build.loi` com `build::model` +
+  `build::runner`: o projeto declara um alvo `executable`, a fonte e o
+  `default_target`, e `runner::make` aplica o contexto e o ambiente, valida,
+  ordena e executa através de `build::exec`. A seleção aceita um id de alvo ou
+  os aliases legados `exe`/`obj`/`lib` (aplicados ao alvo default quando o
+  projeto não declara esse tipo), `LOI_BUILD_REBUILD=1` invalida os manifestos
+  selecionados via `cache::invalidate`/`invalidate_task`, e cada alvo mantém o
+  seu manifesto em `output/.loi-build/`. O `BuildPlan` de `stdlib/build.loi`
+  continua importável e os scripts antigos continuam a compilar. Testes
+  failing-first em `tests/build_make.rs` (5 casos: scaffold declarativo, build e
+  cache, alias `lib`, rebuild forçado e seleção por id); `tests/cli.rs` e
+  `tests/build_phase8.rs` foram atualizados para o novo scaffold. Docs:
+  `SINTAXE.md` §19, `README.md`, `stdlib/README.md`, `website/docs.html`,
+  `development/DECISIONS.md`.
 - **FASE B — resolução única na completion (`2026-12-05`):**
   `loi complete` deixou de ser apenas lexical: carrega o buffer pelo mesmo
   `load_module` tolerante, `ModuleRegistry` e `build_resolution_context` usados

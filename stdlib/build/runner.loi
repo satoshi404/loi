@@ -1,0 +1,345 @@
+//! `loi make` driver for the declarative build model.
+//!
+//! A `build.loi` scaffolded by `loi init` declares a `model::Project` and hands
+//! it to `make`, which adapts the explicit model to the environment contract of
+//! the Rust driver: `LOI_SELF`, `LOI_TOOLCHAIN_STDLIB` (with
+//! `LOI_TOOLCHAIN_LIB` as an alias), `LOI_BUILD_TARGET`, `LOI_BUILD_REBUILD`
+//! and the `LOI_BUILD_*` configuration overrides in `build::config`.
+//!
+//! Target selection is explicit. An empty `LOI_BUILD_TARGET` builds the declared
+//! default target (or every node when no default is declared); a target id
+//! selects that target with its dependencies and referenced tasks; and the
+//! legacy `exe` / `obj` / `lib` aliases select targets of that kind, or apply
+//! that kind to the default target when the project declares none of them. That
+//! keeps `loi make` compatible with one-target projects while the model stays
+//! the source of truth for outputs, tasks and caching.
+import "model.loi" as model
+
+import "config.loi" as config
+
+import "cache.loi" as cache
+
+import "exec.loi" as exec
+
+import "graph.loi" as graph
+
+import "order.loi" as order
+
+import "../std/vec.loi" as vec
+
+import "../std/str.loi" as str
+
+import "../os/env.loi" as env
+
+import std
+
+import os
+
+import build::model
+
+import build::config
+
+import build::cache
+
+import build::exec
+
+import build::graph
+
+import build::order
+
+flow runner_find_target
+    <- p: model::Project
+    <- id: [u8]
+    => u64
+{
+    mut at: u64 <- 0
+    while at < p.targets.len {
+        target <- vec::get<model::BuildTarget>(p.targets, at)
+        if str::eq(target.id, id) {
+            => at
+        }
+        at += 1
+    }
+    => p.targets.len
+}
+
+flow runner_find_task
+    <- p: model::Project
+    <- id: [u8]
+    => u64
+{
+    mut at: u64 <- 0
+    while at < p.tasks.len {
+        task <- vec::get<model::BuildTask>(p.tasks, at)
+        if str::eq(task.id, id) {
+            => at
+        }
+        at += 1
+    }
+    => p.tasks.len
+}
+
+/// Legacy kind names map to the declared target kinds. An unknown name is a
+/// target id, not a kind.
+flow runner_kind_for_alias
+    <- alias: [u8]
+    => [u8]
+{
+    if str::eq(alias, "exe") {
+        => "executable"
+    }
+    if str::eq(alias, "obj") {
+        => "object"
+    }
+    if str::eq(alias, "lib") {
+        => "static_library"
+    }
+    => ""
+}
+
+/// The short name printed by `[make] building NAME (KIND, PROFILE)`.
+flow runner_label_for_kind
+    <- kind: [u8]
+    => [u8]
+{
+    if str::eq(kind, "executable") {
+        => "exe"
+    }
+    if str::eq(kind, "object") {
+        => "obj"
+    }
+    if str::eq(kind, "static_library") {
+        => "lib"
+    }
+    if str::eq(kind, "shared_library") {
+        => "so"
+    }
+    => kind
+}
+
+/// Output path for an explicit kind override, matching the legacy runner:
+/// `output/NAME`, `output/NAME.o`, `output/libNAME.a`.
+flow runner_output_for
+    <- name: [u8]
+    <- kind: [u8]
+    => [u8]
+{
+    if str::eq(kind, "object") {
+        => str::concat(str::concat("output/", name), ".o")
+    }
+    if str::eq(kind, "static_library") {
+        => str::concat(str::concat("output/lib", name), ".a")
+    }
+    => str::concat("output/", name)
+}
+
+/// Apply a legacy kind alias to one declared target. The model stays the source
+/// of truth; only the target kind and its artifact path change.
+flow runner_override_kind
+    <-> p: model::Project
+    <- index: u64
+    <- alias: [u8]
+{
+    kind <- runner_kind_for_alias(alias)
+    if kind.len == 0 {
+        panic(fmt::("loi make: invalid target '{}' (expected exe, obj, lib or a target id)\n", alias))
+    }
+    target <- vec::get<model::BuildTarget>(p.targets, index)
+    name <- clone(target.id)
+    model::set_kind(<-> p, index, kind)
+    model::set_output(<-> p, index, runner_output_for(name, kind))
+}
+
+/// Count the targets whose declared kind matches `kind`.
+flow runner_count_kind
+    <- p: model::Project
+    <- kind: [u8]
+    => u64
+{
+    mut count: u64 <- 0
+    mut at: u64 <- 0
+    while at < p.targets.len {
+        target <- vec::get<model::BuildTarget>(p.targets, at)
+        if str::eq(target.kind, kind) {
+            count += 1
+        }
+        at += 1
+    }
+    => count
+}
+
+/// Add a node and every node it depends on to the selection, through the
+/// explicit graph edges. Input edges name files and never participate.
+flow runner_collect
+    <- g: graph::BuildGraph
+    <- id: [u8]
+    <-> selected: vec::Vec<[u8]>
+{
+    if vec::find<[u8]>(selected, id) < 0 {
+        vec::push<[u8]>(<-> selected, id)
+        mut at: u64 <- 0
+        while at < graph::edge_count(g) {
+            edge <- vec::get<model::BuildDependency>(g.edges, at)
+            if str::eq(edge.from, id) and not str::eq(edge.kind, "input") {
+                runner_collect(g, edge.to, <-> selected)
+            }
+            at += 1
+        }
+    }
+}
+
+flow runner_invalidate
+    <- p: model::Project
+    <- ids: vec::Vec<[u8]>
+{
+    mut at: u64 <- 0
+    while at < ids.len {
+        id <- vec::get<[u8]>(ids, at)
+        if runner_find_target(p, id) < p.targets.len {
+            cache::invalidate(p, id)
+        } else if runner_find_task(p, id) < p.tasks.len {
+            cache::invalidate_task(p, id)
+        }
+        at += 1
+    }
+}
+
+/// Run one selected target, or report that its artifact is fresh.
+flow runner_target
+    <- p: model::Project
+    <- id: [u8]
+    <- program: [u8]
+    => i32
+{
+    if not cache::needs_build(p, id, program) {
+        print(fmt::("[make] up to date {}\n", id))
+        => 0
+    }
+    index <- runner_find_target(p, id)
+    target <- vec::get<model::BuildTarget>(p.targets, index)
+    label <- runner_label_for_kind(target.kind)
+    print(fmt::("[make] building {} ({}, {})\n", target.id, label, target.config.profile))
+    => exec::run_target(p, id, program)
+}
+
+/// Visit the deterministic order and dispatch only selected nodes. The first
+/// failure stops the build, so later targets never see partial dependencies.
+flow runner_dispatch
+    <- p: model::Project
+    <- ordered: vec::Vec<[u8]>
+    <- selected: vec::Vec<[u8]>
+    <- program: [u8]
+    => i32
+{
+    mut at: u64 <- 0
+    while at < ordered.len {
+        id <- vec::get<[u8]>(ordered, at)
+        if vec::find<[u8]>(selected, id) >= 0 {
+            if runner_find_target(p, id) < p.targets.len {
+                status <- runner_target(p, id, program)
+                if status != 0 {
+                    => status
+                }
+            } else if runner_find_task(p, id) < p.tasks.len {
+                status <- exec::run_task_program(p, id, program)
+                if status != 0 {
+                    => status
+                }
+            }
+        }
+        at += 1
+    }
+    => 0
+}
+
+/// Entry point used by `loi make` scripts: apply environment overrides, select
+/// the requested targets, and execute them in deterministic order.
+open flow make
+    <-> p: model::Project
+    => i32
+{
+    if p.context.toolchain.len == 0 {
+        toolchain <- env::env("LOI_TOOLCHAIN_STDLIB")
+        if toolchain.len == 0 {
+            toolchain <- env::env("LOI_TOOLCHAIN_LIB")
+        }
+        if toolchain.len > 0 {
+            p.context.toolchain = clone(toolchain)
+        }
+    }
+    mut changes: vec::Vec<[u8]>
+    config::apply_env(<-> p, -> changes)
+    program <- env::env("LOI_SELF")
+    if program.len == 0 {
+        eprint("loi make: LOI_SELF was not set by the driver\n")
+        => 1
+    }
+    requested <- str::trim(env::env("LOI_BUILD_TARGET"))
+    rebuild <- str::eq(str::trim(env::env("LOI_BUILD_REBUILD")), "1")
+    kind <- runner_kind_for_alias(requested)
+    // A legacy kind alias with no declared target of that kind applies to the
+    // default target (or the only target), preserving the one-target contract.
+    mut override_index: i64 <- -1
+    if kind.len > 0 and runner_count_kind(p, kind) == 0 {
+        if p.default_target.len > 0 {
+            index <- runner_find_target(p, p.default_target)
+            if index >= p.targets.len {
+                panic(fmt::("loi make: unknown default target '{}'\n", p.default_target))
+            }
+            override_index = index as i64
+        } else if p.targets.len == 1 {
+            override_index = 0
+        } else {
+            panic(fmt::("loi make: no {} target declared\n", requested))
+        }
+        runner_override_kind(<-> p, override_index as u64, requested)
+    }
+    mut g: graph::BuildGraph
+    graph::build_graph(p, -> g)
+    mut selected: vec::Vec<[u8]>
+    vec::new<[u8]>(-> selected)
+    mut all: bool <- false
+    if requested.len == 0 {
+        if p.default_target.len > 0 {
+            runner_collect(g, p.default_target, <-> selected)
+        } else {
+            all = true
+            mut at: u64 <- 0
+            while at < g.nodes.len {
+                vec::push<[u8]>(<-> selected, vec::get<[u8]>(g.nodes, at))
+                at += 1
+            }
+        }
+    } else if kind.len > 0 {
+        mut at: u64 <- 0
+        while at < p.targets.len {
+            target <- vec::get<model::BuildTarget>(p.targets, at)
+            if str::eq(target.kind, kind) {
+                runner_collect(g, target.id, <-> selected)
+            }
+            at += 1
+        }
+        if override_index >= 0 {
+            if p.default_target.len > 0 {
+                runner_collect(g, p.default_target, <-> selected)
+            } else {
+                first <- vec::get<model::BuildTarget>(p.targets, 0)
+                runner_collect(g, first.id, <-> selected)
+            }
+        }
+    } else {
+        if runner_find_target(p, requested) >= p.targets.len {
+            panic(fmt::("loi make: unknown target '{}'\n", requested))
+        }
+        runner_collect(g, requested, <-> selected)
+    }
+    if rebuild {
+        runner_invalidate(p, clone(selected))
+    }
+    if all {
+        => exec::run_project(p, program)
+    }
+    mut ordered: vec::Vec<[u8]>
+    order::order_project(p, -> ordered)
+    => runner_dispatch(p, ordered, selected, program)
+}

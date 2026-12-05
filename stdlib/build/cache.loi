@@ -537,6 +537,31 @@ open flow write_manifest
     }
 }
 
+/// Invalidate a target artifact without deleting it: the stale manifest makes
+/// `needs_build` true on the next invocation. Used by `LOI_BUILD_REBUILD=1`.
+open flow invalidate
+    <- p: model::Project
+    <- id: [u8]
+{
+    manifest <- cache_full_path(p, manifest_path(p, id))
+    cache_ensure_parent(manifest)
+    if loi_build_write_atomic(manifest, "loi-cache-v1 0") != 0 {
+        panic(fmt::("could not invalidate cache manifest '{}'\n", manifest))
+    }
+}
+
+/// Invalidate a task manifest without running or deleting the task.
+open flow invalidate_task
+    <- p: model::Project
+    <- id: [u8]
+{
+    manifest <- cache_full_path(p, task_manifest_path(p, id))
+    cache_ensure_parent(manifest)
+    if loi_build_write_atomic(manifest, "loi-task-v1 0") != 0 {
+        panic(fmt::("could not invalidate task manifest '{}'\n", manifest))
+    }
+}
+
 /// Deterministic key for one task action and its declared inputs.
 open flow task_key
     <- p: model::Project

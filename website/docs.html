@@ -153,7 +153,8 @@ open flow main
             <tbody>
               <tr><td><code>src/</code></td><td>Lexer, parser, AST, checker, ownership analysis, C backend, IR/ASM drafts and CLI.</td></tr>
               <tr><td><code>stdlib/std.loi</code></td><td>The explicit standard library, written in Loi.</td></tr>
-              <tr><td><code>stdlib/build.loi</code></td><td>The default build runner compiled by <code>loi make</code>.</td></tr>
+              <tr><td><code>stdlib/build.loi</code></td><td>The legacy <code>BuildPlan</code> runner, still supported by <code>loi make</code>.</td></tr>
+              <tr><td><code>stdlib/build/</code></td><td>The declarative build model (<code>model</code>, <code>graph</code>, <code>order</code>, <code>cache</code>, <code>exec</code>, <code>config</code>, <code>validate</code>) and the <code>loi make</code> runner.</td></tr>
               <tr><td><code>examples/</code></td><td>Reference programs, including the particle simulation and tic-tac-toe.</td></tr>
               <tr><td><code>tests/</code></td><td>Integration tests for the lexer, parser, checker, formatter, CLI and code generator.</td></tr>
               <tr><td><code>website/</code></td><td>This site, its shared assets, example mirrors and the playground server.</td></tr>
@@ -1274,7 +1275,7 @@ flow main
               <tr><td><code>loi build FILE... [-o out] [--backend c|llvm] [--emit exe|obj|lib] [--obj-dir DIR] [--c-source FILE]...</code></td><td>Compile and link</td></tr>
               <tr><td><code>loi clean FILE [-o out]</code></td><td>Remove build artifacts</td></tr>
               <tr><td><code>loi init NAME</code></td><td>Scaffold a project</td></tr>
-              <tr><td><code>loi make</code></td><td>Build through <code>build.loi</code></td></tr>
+              <tr><td><code>loi make</code></td><td>Build the declarative model in <code>build.loi</code> (legacy <code>BuildPlan</code> scripts still run)</td></tr>
             </tbody>
           </table>
 

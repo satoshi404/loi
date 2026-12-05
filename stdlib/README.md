@@ -26,15 +26,22 @@ discovers shims from these roots too.
 `build.loi` is a toolchain runner, not another stdlib package. `loi make`
 compiles it from this directory and executes it with `LOI_SELF` and
 `LOI_TOOLCHAIN_STDLIB` (`LOI_TOOLCHAIN_LIB` remains a compatibility alias).
-A project script creates a `loi_build::BuildPlan` with
-`new`, adds `source`, `lib` and `cc_flag` entries, selects `mode` / `optimize`
-/ `target` / `profile`, then calls `run`. The runner honors
-`LOI_BUILD_TARGET` / `LOI_BUILD_PROFILE` / `LOI_BUILD_REBUILD` over the plan and
-caches a fingerprint of the script, the plan and every source byte in
-`output/.loi-build-cache`. A scaffolded project imports it as
-`import build as loi_build`; putting `stdlib/build.loi` in the project overrides it
-because logical imports prefer the nearest library root. The runner needs
-`process_shim.c` (linked explicitly) and the shims found by `--auto-c-source`.
+The scaffold now uses the declarative model: `loi init` writes a `build.loi`
+that declares a `model::Project`, adds sources, selects `default_target` and
+calls `runner::make`. `build::runner` fills the context, applies
+`LOI_BUILD_TARGET` / `LOI_BUILD_PROFILE` / `LOI_BUILD_REBUILD` and the other
+`LOI_BUILD_*` overrides, then executes the selected nodes through
+`build::exec` with one manifest per target under `output/.loi-build/`. A target
+id selects a declared target; the legacy `exe` / `obj` / `lib` aliases select a
+kind or apply it to the default target. A project `stdlib/` still wins over the
+toolchain copy because logical imports prefer the nearest library root. The
+runner needs `process_shim.c` and the shims found by `--auto-c-source`.
+
+The original `loi_build::BuildPlan` remains supported for projects that import
+`build` directly. It keeps `new`, `source`, `lib`, `cc_flag`, `mode`,
+`optimize`, `target`, `profile` and `run`, and caches its own fingerprint in
+`output/.loi-build-cache`. Putting `stdlib/build.loi` in the project overrides
+the toolchain copy.
 
 `build/model.loi` and `build/validate.loi` are the opt-in FASE 2 model of the
 same toolchain. A script imports them as `import build::model` and
@@ -134,15 +141,15 @@ environment; a caller that must beat the environment applies `apply_env` before
 its final explicit mutation. The effective compiler path also participates in
 the artifact key, so changing it rebuilds the target.
 
-FASE 8 closes the migration contract without changing the active CLI path.
-`loi init` and `loi make` still scaffold and run the legacy `BuildPlan` in
-`stdlib/build.loi`; the graph model (`build::model`, `build::graph`, `build::order`,
-`build::cache`, `build::exec`, `build::config`, `build::validate`) remains an
-explicit opt-in surface for scripts that import it. No legacy API was removed or
-silently rewritten as a wrapper, and no parallel scheduling, implicit source
-discovery, shared library on non-native targets, cross toolchain download or
-JSON build description was introduced. See `SINTAXE.md` §19.2 for the public
-summary and `development/PROGRESS.md` for the phase evidence and limitations.
+FASE 8 closed the migration contract and the next step connected it to the CLI.
+`loi init` scaffolds a `build.loi` that uses `build::model` and `build::runner`,
+and `loi make` runs that model through the graph, cache and executor. The legacy
+`BuildPlan` in `stdlib/build.loi` remains importable and unchanged, so older
+scripts still build. No legacy API was removed or silently rewritten as a
+wrapper, and no parallel scheduling, implicit source discovery, shared library
+on non-native targets, cross toolchain download or JSON build description was
+introduced. See `SINTAXE.md` §19 for the public summary and
+`development/PROGRESS.md` for the phase evidence and limitations.
 
 | Package | Root | Internal files | Shim status |
 |---|---|---|---|
@@ -150,7 +157,7 @@ summary and `development/PROGRESS.md` for the phase evidence and limitations.
 | Everyday utilities | `std.loi` | `std/num.loi`, `std/convert.loi`, `std/str.loi`, `std/vec.loi`, `std/slice.loi`, `std/map.loi`, `std/hash.loi`, `std/crc32.loi`, `std/random.loi`, `std/ctype.loi`, `std/fmt.loi`, `std/debug.loi`, `std/iter.loi` | none |
 | Runtime concepts | `runtime.loi` | `runtime/arena.loi`, `runtime/panic.loi`, `runtime/hooks.loi` | none today |
 | Pure math | `math.loi` | `math/const.loi`, `math/generic.loi`, `math/float.loi`, `math/integer.loi` | none |
-| Build toolchain | `build.loi` | `build/cache.loi`, `build/config.loi`, `build/exec.loi`, `build/graph.loi`, `build/model.loi`, `build/order.loi`, `build/validate.loi` | C11 only: `os_shim.c` for env/file/cache and `process_shim.c` |
+| Build toolchain | `build.loi`, `build/runner.loi` | `build/cache.loi`, `build/config.loi`, `build/exec.loi`, `build/graph.loi`, `build/model.loi`, `build/order.loi`, `build/validate.loi` | C11 only: `os_shim.c` for env/file/cache and `process_shim.c` |
 | Operating system | `os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | C11: `os_shim.c` for env/file/cache; LLVM defines env/file; time uses intrinsics |
 | Networking | `net.loi` | `net/address.loi`, `net/socket.loi`, `net/tcp.loi`, `net/udp.loi` | C11: `net_shim.c`; LLVM defines TCP |
 | Encodings | `encoding.loi` | `encoding/base64.loi`, `encoding/json.loi`, `encoding/jsonrpc.loi` | C11: `stdio_shim.c` for JSON-RPC I/O; LLVM defines stdio; base64 is pure |

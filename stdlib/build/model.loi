@@ -641,6 +641,20 @@ open flow add_task_ref
     vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
+/// Replace the declared kind of a target. Used by the `loi make` runner when a
+/// legacy `exe` / `obj` / `lib` environment override selects an output kind.
+open flow set_kind
+    <-> p: Project
+    <- index: u64
+    <- value: [u8]
+{
+    model_check_index(index, p.targets.len)
+    model_require_id(value, "target kind")
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    target.kind = clone(value)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
+}
+
 open flow set_output
     <-> p: Project
     <- index: u64

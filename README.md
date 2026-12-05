@@ -110,37 +110,41 @@ loi make
 `.gitignore` (ignoring `output/`) and `output/` with `config.txt` and `objects/`.
 `config.txt` is an informational snapshot; the plan in `build.loi` is
 authoritative. From that directory, `loi make` compiles and runs `build.loi`;
-it builds the declared sources into `output/` and writes a fingerprint to
-`output/.loi-build-cache` so an unchanged project reports `[make] up to date`.
-`make` only builds: run `./output/NAME` yourself.
+it builds the declared targets into `output/` and records one cache manifest per
+target under `output/.loi-build/`, so an unchanged project reports
+`[make] up to date`. `make` only builds: run `./output/NAME` yourself.
 
-The generated build is a small declarative plan:
+The generated plan uses the declarative build model:
 
 ```loi
-import build as loi_build
+open import build::model
+import build::runner
 
 open flow main
     => i32
 {
     protect {
-        mut plan: loi_build::BuildPlan
-        loi_build::new("demo", -> plan)
-        loi_build::source(<-> plan, "src/main.loi")
-        loi_build::mode(<-> plan, "native")
-        loi_build::optimize(<-> plan, "none")
-        => loi_build::run(plan)
+        mut project: model::Project
+        model::project("demo", -> project)
+        mut app: u64
+        model::executable(<-> project, "demo", -> app)
+        model::add_source(<-> project, app, "src/main.loi")
+        model::default_target(<-> project, "demo")
+        => runner::make(<-> project)
     }
 }
 ```
 
-Add sources with `source`, system libraries with `lib("m")` (forwards `-lm`),
-raw flags with `cc_flag`, and select `target("exe"|"obj"|"lib")`,
-`profile("debug"|"release")`, `mode("native"|"release"|"size"|"test"|"web")` or
-`optimize("none"|"debug"|"speed"|"size")`; invalid values fail immediately.
-The runner lives in the toolchain's `stdlib/build.loi`, not in each project; add a
-project-local `stdlib/build.loi` to override it. `LOI_BUILD_TARGET=exe|obj|lib`,
-`LOI_BUILD_PROFILE=debug|release` and `LOI_BUILD_REBUILD=1` override the plan
-without editing `build.loi`. `--obj-dir DIR` on `loi build` writes one object
+`runner::make` applies the `LOI_BUILD_*` overrides, selects the default target
+and executes the ordered graph through `build::exec`. Add sources with
+`add_source`, dependencies with `add_dep`, system libraries with `add_lib("m")`
+(forwards `-lm`), raw flags with `add_cc_flag`, and tasks with
+`task`/`asset`/`embed_file`/`test`/`install`/`clean`; select named profiles with
+`config::apply_profile`. `LOI_BUILD_TARGET` accepts a declared target id or the
+legacy `exe|obj|lib` kinds, `LOI_BUILD_PROFILE=debug|release` and
+`LOI_BUILD_REBUILD=1` override the plan without editing `build.loi`. The older
+`BuildPlan` API in `stdlib/build.loi` remains supported, and a project-local
+`stdlib/build.loi` still overrides the toolchain copy. `--obj-dir DIR` on `loi build` writes one object
 and header per source into `DIR` instead of beside the sources; it forces the
 multi-object pipeline even for a single input and therefore requires `-o`.
 

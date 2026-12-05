@@ -2169,25 +2169,66 @@ must start with an ASCII letter or `_` and contain only ASCII letters, digits,
 ```text
 NAME/
   src/main.loi          # prints "hello, NAME"
-  build.loi             # declares the plan and calls the toolchain runner
+  build.loi             # declares the project model and calls build::runner
   .gitignore            # /output/
   output/config.txt     # informational snapshot of the initial plan
   output/objects/.gitkeep
 ```
 
 From the project root, `loi make` compiles and runs `build.loi`; it takes no
-file argument. The generated script imports `build` from the toolchain library
-(`stdlib/build.loi`), so build semantics stay in Loi and the Rust driver only
-locates files, sets environment variables and relays the exit code. A project
-`stdlib/build.loi` wins over the toolchain copy because logical imports prefer the
+file argument. The generated script imports `build::runner` from the toolchain
+library (`stdlib/build/runner.loi`), so build semantics stay in Loi and the Rust
+driver only locates files, sets environment variables and relays the exit code. A
+project `stdlib/` wins over the toolchain copy because logical imports prefer the
 nearest library root (§13). `make` builds only; run `./output/NAME` separately.
 `output/config.txt` is generated for humans and tools; the plan in `build.loi`
 is authoritative and editing the snapshot does not change the build.
 
-### 19.1 Declarative build plans
+### 19.1 Declarative build model
 
-A build is a `loi_build::BuildPlan` passed through configuration flows before
-`run`. The scaffolded plan is:
+A build declares a `model::Project`, hands it to `build::runner`, and lets the
+model, graph, cache and executor decide what to build. The scaffolded plan is:
+
+```loi
+open import build::model
+import build::runner
+
+open flow main
+    => i32
+{
+    protect {
+        mut project: model::Project
+        model::project("demo", -> project)
+        mut app: u64
+        model::executable(<-> project, "demo", -> app)
+        model::add_source(<-> project, app, "src/main.loi")
+        model::default_target(<-> project, "demo")
+        => runner::make(<-> project)
+    }
+}
+```
+
+`runner::make` fills the context toolchain from `LOI_TOOLCHAIN_STDLIB` (or the
+`LOI_TOOLCHAIN_LIB` alias), applies the configuration overrides below, validates
+the project and executes the selected nodes in the deterministic order of
+`build::order`. An empty `LOI_BUILD_TARGET` builds `default_target` (or every node
+when no default is declared); a target id selects that target with its
+dependencies and referenced tasks; `exe`, `obj` and `lib` select targets of that
+kind or, when the project declares none of them, apply that kind to the default
+target. Artifacts go to the paths declared on each target, defaulting to
+`output/NAME`, `output/NAME.o` and `output/libNAME.a`, with objects under
+`output/objects/` via `--obj-dir`. Each target and task has a content manifest
+under `output/.loi-build/`; a fresh manifest plus an existing artifact prints
+`[make] up to date`, and `LOI_BUILD_REBUILD=1` invalidates the selected
+manifests first. Model projects import `build::exec`, so `loi make` links
+`stdlib/process_shim.c` and the shims discovered by `--auto-c-source`.
+
+### 19.2 Legacy BuildPlan compatibility
+
+`stdlib/build.loi` still exposes the original `BuildPlan`. Projects that import
+it keep working: `loi make` compiles and runs `build.loi` unchanged, and the
+plan's own fingerprint lives in `output/.loi-build-cache`. A plan is created
+with `new` and passed through configuration flows before `run`:
 
 ```loi
 import build as loi_build
@@ -2226,31 +2267,16 @@ that produce or consume the whole plan:
 `-sEXIT_RUNTIME=1`, so it requires `CC=emcc`. `optimize` also sets the matching
 profile: `speed` and `size` use `release`, the others use `debug`. Invalid
 names, modes, levels, library names and flags fail immediately with a message
-that names the flow and the accepted values.
+that names the flow and the accepted values. The legacy runner needs
+`stdlib/process_shim.c` plus the shims discovered by `--auto-c-source`.
 
-`LOI_BUILD_TARGET` (`exe`, `obj`, `lib`), `LOI_BUILD_PROFILE` (`debug`,
-`release`) and `LOI_BUILD_REBUILD=1` still override the plan without editing
-`build.loi`. The runner writes executables to `output/NAME`, objects to
-`output/NAME.o` and archives to `output/libNAME.a`; for `exe` and `lib` builds,
-intermediate objects go to `output/objects/` via `--obj-dir`. It hashes the
-build script, project name, target, profile, mode, optimization level, declared
-libraries, compiler flags and each source path **and byte content**, then
-stores the key in `output/.loi-build-cache`. A hit requires both that marker and
-the artifact to exist and prints `[make] up to date`; the compiler's own stamp
-still decides whether a matched artifact is stale. `--rebuild` is forwarded when
-`LOI_BUILD_REBUILD=1`. The runner uses `path_exists` (§14) for the existence
-checks and needs `stdlib/process_shim.c` plus the shims discovered by
-`--auto-c-source`.
+### 19.3 Direct BuildGraph API
 
-### 19.2 Optional BuildGraph API
-
-The compiler also ships an opt-in `BuildGraph` model under `stdlib/build/`. It does
-not replace the `BuildPlan` above: `loi init` still scaffolds the legacy script
-and `loi make` still runs it. A script opts in with `import build::model` (plus
-`build::graph`, `build::order`, `build::cache`, `build::exec`, `build::config`
-and/or `build::validate` as needed) and passes every `Project` explicitly through
-the canonical `<-` / `->` / `<->` directions. No new keyword, global state or
-parallel scheduling is added.
+Scripts can also use the model modules directly (`build::model`, `build::graph`,
+`build::order`, `build::cache`, `build::exec`, `build::config` and
+`build::validate`) and pass every `Project` explicitly through the canonical
+`<-` / `->` / `<->` directions. No new keyword, global state or parallel
+scheduling is added.
 
 ```loi
 import build::model

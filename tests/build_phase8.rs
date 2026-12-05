@@ -118,7 +118,7 @@ fn optional_graph_api_compiles_without_breaking_legacy_build() {
 }
 
 #[test]
-fn generated_scaffold_still_uses_legacy_build_plan() {
+fn generated_scaffold_uses_the_graph_model() {
     let dir = test_dir("scaffold-compat");
     let init = Command::new(loi())
         .arg("init")
@@ -133,34 +133,30 @@ fn generated_scaffold_still_uses_legacy_build_plan() {
     );
     let build = fs::read_to_string(dir.join("demo/build.loi")).expect("build.loi should exist");
     assert!(
-        build.contains("import build as loi_build"),
-        "scaffold does not import the legacy build module: {build}"
+        build.contains("build::model") && build.contains("build::runner"),
+        "scaffold does not use the declarative model with the make runner: {build}"
     );
     assert!(
-        build.contains("loi_build::BuildPlan"),
-        "scaffold does not use the legacy BuildPlan: {build}"
-    );
-    assert!(
-        !build.contains("build::model"),
-        "scaffold unexpectedly uses the optional graph model: {build}"
+        !build.contains("BuildPlan"),
+        "scaffold still emits the legacy BuildPlan: {build}"
     );
     let _ = fs::remove_dir_all(&dir);
 }
 
 #[test]
-fn documentation_describes_the_optional_graph_and_legacy_compatibility() {
+fn documentation_describes_the_graph_model_and_legacy_compatibility() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let readme = fs::read_to_string(root.join("stdlib/README.md")).expect("lib README");
     let syntax = fs::read_to_string(root.join("SINTAXE.md")).expect("SINTAXE");
     let decisions = fs::read_to_string(root.join("development/DECISIONS.md")).expect("DECISIONS");
     let progress = fs::read_to_string(root.join("development/PROGRESS.md")).expect("PROGRESS");
     assert!(
-        readme.contains("build::model") && readme.contains("build::exec"),
-        "stdlib/README.md does not describe the optional graph API"
+        readme.contains("build::model") && readme.contains("build::runner"),
+        "stdlib/README.md does not describe the declarative graph API and runner"
     );
     assert!(
-        readme.contains("loi make") && readme.contains("legacy"),
-        "stdlib/README.md does not state that loi make remains legacy"
+        readme.contains("loi make") && readme.contains("BuildPlan"),
+        "stdlib/README.md does not document how loi make runs the model and keeps BuildPlan compatibility"
     );
     assert!(
         syntax.contains("build::model") && syntax.contains("BuildGraph"),
