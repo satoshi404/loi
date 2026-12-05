@@ -1335,7 +1335,7 @@ impl<'a> Emitter<'a> {
             ""
         };
         out.push_str(&format!(
-            "define {} @{name}({}){inline_hint} {{\n",
+            "define {} @{name}({}){inline_hint} nounwind {{\n",
             llvm_ret,
             parameters.join(", ")
         ));
