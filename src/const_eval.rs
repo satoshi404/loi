@@ -105,11 +105,19 @@ impl ConstValue {
 
 /// Turn a compile-time value into the literal expression that reconstructs it
 /// inside a quoted block.
-fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> {
+pub fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstError> {
     let kind = match value {
         ConstValue::Int(value) => ExprKind::Int(value.to_string()),
         ConstValue::UInt(value) => ExprKind::Int(value.to_string()),
-        ConstValue::Float(value) => ExprKind::Float(value.to_string()),
+        ConstValue::Float(value) => {
+            let text = value.to_string();
+            let text = if text.contains('.') || text.contains('e') || text.contains('E') {
+                text
+            } else {
+                format!("{text}.0")
+            };
+            ExprKind::Float(text)
+        }
         ConstValue::Bool(value) => ExprKind::Bool(value),
         ConstValue::Char(value) => ExprKind::Char(value),
         ConstValue::String(value) | ConstValue::CStr(value) => ExprKind::String(value),
@@ -297,6 +305,14 @@ impl<'a> ConstEvaluator<'a> {
             },
         );
         Ok(value)
+    }
+
+    pub fn global_type(&self, name: &str) -> Option<Ty> {
+        self.globals.get(name).and_then(|binding| binding.ty.clone())
+    }
+
+    pub fn function(&self, name: &str) -> Option<&'a FunctionDecl> {
+        self.functions.get(name).copied()
     }
 
     pub fn set_global(&mut self, name: impl Into<String>, value: ConstValue) {

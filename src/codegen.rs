@@ -89,14 +89,14 @@ pub fn generate_c_with_source(
     source_file: Option<&str>,
 ) -> Result<String, CodegenError> {
     let expanded = expand_for_codegen(program)?;
-    let (program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
+    let (mut program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
     if let Some(error) = mono_errors.first() {
         return Err(CodegenError::new(format!(
             "{}:{}: {}",
             error.span.line, error.span.column, error.message
         )));
     }
-    validate_c_symbols(&program)?;
+    crate::optimize::optimize_program(&mut program);
     Generator::new(&program, source_map_path, None)
         .with_source_file(source_file)
         .generate()
@@ -112,13 +112,14 @@ pub fn generate_c_subset(
     defined: &std::collections::HashSet<String>,
 ) -> Result<String, CodegenError> {
     let expanded = expand_for_codegen(program)?;
-    let (program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
+    let (mut program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
     if let Some(error) = mono_errors.first() {
         return Err(CodegenError::new(format!(
             "{}:{}: {}",
             error.span.line, error.span.column, error.message
         )));
     }
+    crate::optimize::optimize_program(&mut program);
     validate_c_symbols(&program)?;
     Generator::new(&program, source_map_path, Some(defined.clone())).generate()
 }
@@ -140,13 +141,14 @@ pub fn generate_header_named(
     header_path: Option<&Path>,
 ) -> Result<String, CodegenError> {
     let expanded = expand_for_codegen(program)?;
-    let (program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
+    let (mut program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
     if let Some(error) = mono_errors.first() {
         return Err(CodegenError::new(format!(
             "{}:{}: {}",
             error.span.line, error.span.column, error.message
         )));
     }
+    crate::optimize::optimize_program(&mut program);
     validate_c_symbols(&program)?;
     let guard = header_path.map(header_guard);
     Generator::new(&program, source_map_path, None).generate_header(guard.as_deref())

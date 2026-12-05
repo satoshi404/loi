@@ -2723,3 +2723,43 @@ fn dead_code_after_break_is_not_generated() {
         "unreachable code after break should be eliminated:\n{c}"
     );
 }
+
+#[test]
+fn constant_folding_type_aware_folds_integer_expr() {
+    let source = r#"open flow main
+    => i32
+{
+    print_int(1 + 2)
+    => 0
+}
+"#;
+    let c = generated(source);
+    assert!(
+        c.contains("loi_print_int((int64_t)(3))"),
+        "constant integer expression should be folded:\n{c}"
+    );
+}
+
+#[test]
+fn dead_branch_elimination_removes_unreachable_arm() {
+    let source = r#"open flow main
+    => i32
+{
+    if true {
+        print_int(1)
+    } else {
+        print_int(2)
+    }
+    => 0
+}
+"#;
+    let c = generated(source);
+    assert!(
+        c.contains("loi_print_int((int64_t)(1))"),
+        "reachable arm should remain:\n{c}"
+    );
+    assert!(
+        !c.contains("loi_print_int((int64_t)(2))"),
+        "dead arm should be eliminated:\n{c}"
+    );
+}

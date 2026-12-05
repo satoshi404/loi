@@ -48,13 +48,14 @@ pub fn generate_llvm_ir_with_source(
     expanded.items.retain(|item| {
         !matches!(item, ast::Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))
     });
-    let (owned, errors) = crate::monomorphize::monomorphize(&expanded);
+    let (mut owned, errors) = crate::monomorphize::monomorphize(&expanded);
     if let Some(error) = errors.first() {
         return Err(format!(
             "{}:{}: {}",
             error.span.line, error.span.column, error.message
         ));
     }
+    crate::optimize::optimize_program(&mut owned);
     let mut emitter = Emitter::new(&owned, provided_symbols)?;
     // Single-file mode: always emit helpers.
     emitter.emit_helpers = true;
@@ -95,13 +96,14 @@ pub fn generate_llvm_ir_with_subset(
     expanded.items.retain(|item| {
         !matches!(item, ast::Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))
     });
-    let (owned, errors) = crate::monomorphize::monomorphize(&expanded);
+    let (mut owned, errors) = crate::monomorphize::monomorphize(&expanded);
     if let Some(error) = errors.first() {
         return Err(format!(
             "{}:{}: {}",
             error.span.line, error.span.column, error.message
         ));
     }
+    crate::optimize::optimize_program(&mut owned);
     let mut emitter = Emitter::new(&owned, provided_symbols)?;
     if let Some(def) = defined {
         emitter.defined = def.clone();

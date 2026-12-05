@@ -18,6 +18,7 @@ pub mod llvm;
 pub mod lsp_info;
 pub mod modules;
 pub mod monomorphize;
+pub mod optimize;
 pub mod parser;
 pub mod pretty;
 pub mod token;
