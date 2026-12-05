@@ -1210,39 +1210,66 @@ fn make_project() {
         }
     }
 
-    let runner_dir = env::temp_dir().join(format!("loi-make-{}", process::id()));
-    let _ = fs::remove_dir_all(&runner_dir);
-    if let Err(error) = fs::create_dir_all(&runner_dir) {
-        eprintln!("loi: {}: {error}", runner_dir.display());
-        process::exit(1);
-    }
-    let runner = runner_dir.join("build-runner");
+    // Cache the compiled build runner so `loi make` does not recompile
+    // build.loi on every invocation when nothing relevant changed.
+    let cache_dir = Path::new(".loi");
+    let _ = fs::create_dir_all(cache_dir);
+    let runner = cache_dir.join("make-runner");
+    let key_file = cache_dir.join("make-runner.key");
 
-    let compile_status = Command::new(&self_path)
-        .arg("build")
-        .arg(script)
-        .arg("-o")
-        .arg(&runner)
-        .arg("--debug")
-        .arg("--auto-c-source")
-        .arg("--c-source")
-        .arg(&process_shim)
-        .arg("--lib-dir")
-        .arg(&lib_dir)
-        .status();
-    let compiled = match compile_status {
-        Ok(status) if status.success() => true,
-        Ok(status) => {
-            let _ = fs::remove_dir_all(&runner_dir);
-            process::exit(status.code().unwrap_or(1));
+    fn metadata_key(path: &Path) -> String {
+        match fs::metadata(path) {
+            Ok(m) => format!(
+                "{}:{}:{}",
+                m.len(),
+                m.modified()
+                    .map(|t| t
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_secs())
+                        .unwrap_or(0))
+                    .unwrap_or(0),
+                path.display()
+            ),
+            Err(_) => String::new(),
         }
-        Err(error) => {
-            eprintln!("loi: failed to run '{}': {error}", self_path.display());
-            let _ = fs::remove_dir_all(&runner_dir);
-            process::exit(1);
-        }
+    }
+    let key = format!(
+        "{}|{}|{}",
+        metadata_key(script),
+        metadata_key(&self_path),
+        metadata_key(&process_shim)
+    );
+
+    let needs_compile = match fs::read_to_string(&key_file) {
+        Ok(old) if old.trim() == key && runner.is_file() => false,
+        _ => true,
     };
-    assert!(compiled);
+
+    if needs_compile {
+        let compile_status = Command::new(&self_path)
+            .arg("build")
+            .arg(script)
+            .arg("-o")
+            .arg(&runner)
+            .arg("--debug")
+            .arg("--auto-c-source")
+            .arg("--c-source")
+            .arg(&process_shim)
+            .arg("--lib-dir")
+            .arg(&lib_dir)
+            .status();
+        match compile_status {
+            Ok(status) if status.success() => {}
+            Ok(status) => {
+                process::exit(status.code().unwrap_or(1));
+            }
+            Err(error) => {
+                eprintln!("loi: failed to run '{}': {error}", self_path.display());
+                process::exit(1);
+            }
+        }
+        let _ = fs::write(&key_file, &key);
+    }
 
     let run_status = Command::new(&runner)
         .env("LOI_SELF", &self_path)
@@ -1257,7 +1284,6 @@ fn make_project() {
             1
         }
     };
-    let _ = fs::remove_dir_all(&runner_dir);
     process::exit(code);
 }
 
