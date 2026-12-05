@@ -267,3 +267,36 @@ fn bindgen_generates_buildable_bindings() {
 
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn bindgen_callback_parameters() {
+    if !bindgen_tools_available() {
+        return;
+    }
+    let dir = test_dir("callback-parameters");
+    let header = dir.join("callback.h");
+    fs::write(
+        &header,
+        "void run(void (*init)(void), int (*compute)(int, int));\n",
+    )
+    .expect("header should be writable");
+    let script = repo_root().join("tools/bindgen/bindgen.py");
+    let output = Command::new("python3")
+        .arg(&script)
+        .arg("--header")
+        .arg(&header)
+        .arg("--output")
+        .arg(dir.join("callback.loi"))
+        .current_dir(&dir)
+        .output()
+        .expect("bindgen should run");
+    assert!(
+        output.status.success(),
+        "bindgen failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let generated = fs::read_to_string(dir.join("callback.loi")).expect("generated file should exist");
+    assert!(generated.contains("callback() => void"), "missing void callback signature");
+    assert!(generated.contains("callback(i32, i32) => i32"), "missing compute callback signature");
+    let _ = fs::remove_dir_all(&dir);
+}

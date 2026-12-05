@@ -7,4 +7,4 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../sokol_args.h"
+#include "sokol_args.h"

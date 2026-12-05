@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../sokol_gfx.h"
+#include "sokol_gfx.h"
 
 typedef struct loi_t_sg_buffer loi_t_sg_buffer;
 struct loi_t_sg_buffer {

@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../sokol_audio.h"
+#include "sokol_audio.h"
 
 #ifndef LOI_SLICE_DEFINED
 #define LOI_SLICE_DEFINED

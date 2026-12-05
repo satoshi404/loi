@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../sokol_time.h"
+#include "sokol_time.h"
 
 uint64_t loi_bind_sokol_time_stm_laptime(uint64_t * last_time) {
     uint64_t c_last_time = 0;

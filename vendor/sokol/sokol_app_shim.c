@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../sokol_app.h"
+#include "sokol_app.h"
 
 typedef struct loi_t_sapp_metal_swapchain loi_t_sapp_metal_swapchain;
 struct loi_t_sapp_metal_swapchain {

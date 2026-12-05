@@ -7,4 +7,4 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../sokol_log.h"
+#include "sokol_log.h"

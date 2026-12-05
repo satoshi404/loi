@@ -7,7 +7,7 @@
 #include <stdbool.h>
 #include <string.h>
 
-#include "../sokol_fetch.h"
+#include "sokol_fetch.h"
 
 typedef struct loi_t_sfetch_handle_t loi_t_sfetch_handle_t;
 struct loi_t_sfetch_handle_t {
