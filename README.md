@@ -80,7 +80,7 @@ cd demo
   path. It emits portable C11 and links with `cc` (or `$CC`).
 - **LLVM** is the preferred backend for new programs and is selected with
   `--backend llvm`. It emits real LLVM IR and reuses the same checker and
-  ownership model.
+  ownership model. Requires `clang`/`llc` on `PATH` (or `$CC`).
 - **TCC** is available with `--backend tcc` when `tcc` is installed. It uses
   the same C11 output and is useful for fast edit/compile cycles.
 - **Auto** (`--backend auto`) benchmarks the available backends on the current
