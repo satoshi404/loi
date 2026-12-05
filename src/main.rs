@@ -1276,7 +1276,8 @@ fn make_project() {
     };
 
     if needs_compile {
-        let compile_status = Command::new(&self_path)
+        let mut compile_cmd = Command::new(&self_path);
+        compile_cmd
             .arg("build")
             .arg(script)
             .arg("-o")
@@ -1286,8 +1287,11 @@ fn make_project() {
             .arg("--c-source")
             .arg(&process_shim)
             .arg("--lib-dir")
-            .arg(&lib_dir)
-            .status();
+            .arg(&lib_dir);
+        if command_available("tcc") {
+            compile_cmd.arg("--backend").arg("tcc");
+        }
+        let compile_status = compile_cmd.status();
         match compile_status {
             Ok(status) if status.success() => {}
             Ok(status) => {
