@@ -112,6 +112,8 @@ fn collect_statement_bindings(statement: &Stmt, out: &mut Vec<Binding>) {
             collect_bindings(body, out);
         }
         StmtKind::Protect(block) => collect_bindings(block, out),
+        StmtKind::Region(block) => collect_bindings(block, out),
+        StmtKind::Unsafe(block) => collect_bindings(block, out),
         StmtKind::Guard {
             name, value, body, ..
         } => {
@@ -184,6 +186,8 @@ fn collect_statement_uses(statement: &Stmt, out: &mut HashSet<String>) {
             collect_uses(body, out);
         }
         StmtKind::Protect(block) => collect_uses(block, out),
+        StmtKind::Region(block) => collect_uses(block, out),
+        StmtKind::Unsafe(block) => collect_uses(block, out),
         StmtKind::Guard { value, body, .. } => {
             collect_expr_uses(value, out);
             collect_uses(body, out);

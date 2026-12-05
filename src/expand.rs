@@ -54,6 +54,8 @@ fn stmt_contains_quote(statement: &Stmt) -> bool {
             expr_contains_quote(iterable) || block_contains_quote(body)
         }
         StmtKind::Protect(body) => block_contains_quote(body),
+        StmtKind::Region(body) => block_contains_quote(body),
+        StmtKind::Unsafe(body) => block_contains_quote(body),
         StmtKind::Guard { value, body, .. } => {
             expr_contains_quote(value) || block_contains_quote(body)
         }
@@ -199,6 +201,8 @@ fn validate_block(block: &Block, in_comptime: bool, in_quote: bool, errors: &mut
                 validate_block(body, in_comptime, in_quote, errors);
             }
             StmtKind::Protect(body) => validate_block(body, in_comptime, in_quote, errors),
+            StmtKind::Region(body) => validate_block(body, in_comptime, in_quote, errors),
+            StmtKind::Unsafe(body) => validate_block(body, in_comptime, in_quote, errors),
             StmtKind::Guard { value, body, .. } => {
                 validate_expr(value, in_comptime, in_quote, errors);
                 validate_block(body, in_comptime, in_quote, errors);
@@ -371,6 +375,8 @@ fn expand_stmt(
             *body = expand_block(evaluator, body, errors);
         }
         StmtKind::Protect(body) => *body = expand_block(evaluator, body, errors),
+        StmtKind::Region(body) => *body = expand_block(evaluator, body, errors),
+        StmtKind::Unsafe(body) => *body = expand_block(evaluator, body, errors),
         StmtKind::Guard { value, body, .. } => {
             expand_expr(evaluator, value, errors);
             *body = expand_block(evaluator, body, errors);

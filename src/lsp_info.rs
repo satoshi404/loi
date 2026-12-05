@@ -645,6 +645,8 @@ fn semantic_token_type(kind: TokenKind, tokens: &[Token], index: usize) -> Optio
         | TokenKind::Import
         | TokenKind::As
         | TokenKind::Protect
+        | TokenKind::Region
+        | TokenKind::Unsafe
         | TokenKind::Give
         | TokenKind::Clone
         | TokenKind::Alloc

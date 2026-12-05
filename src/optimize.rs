@@ -127,6 +127,12 @@ fn optimize_stmt(evaluator: &mut ConstEvaluator<'_>, stmt: &mut Stmt, return_ty:
         StmtKind::Protect(body) => {
             optimize_block(evaluator, body, return_ty);
         }
+        StmtKind::Region(body) => {
+            optimize_block(evaluator, body, return_ty);
+        }
+        StmtKind::Unsafe(body) => {
+            optimize_block(evaluator, body, return_ty);
+        }
         StmtKind::Guard {
             ty, value, body, ..
         } => {

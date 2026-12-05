@@ -622,6 +622,20 @@ impl PrettyPrinter {
                 self.indent -= 1;
                 self.line_at(body.close_line, "}");
             }
+            StmtKind::Region(body) => {
+                self.line_at(source_line, "region {");
+                self.indent += 1;
+                self.statements(body);
+                self.indent -= 1;
+                self.line_at(body.close_line, "}");
+            }
+            StmtKind::Unsafe(body) => {
+                self.line_at(source_line, "unsafe {");
+                self.indent += 1;
+                self.statements(body);
+                self.indent -= 1;
+                self.line_at(body.close_line, "}");
+            }
             StmtKind::Guard {
                 name,
                 ty,

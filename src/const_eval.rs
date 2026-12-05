@@ -387,6 +387,12 @@ impl<'a> ConstEvaluator<'a> {
             StmtKind::Protect(body) => {
                 self.instantiate_block(body, env)?;
             }
+            StmtKind::Region(body) => {
+                self.instantiate_block(body, env)?;
+            }
+            StmtKind::Unsafe(body) => {
+                self.instantiate_block(body, env)?;
+            }
             StmtKind::Guard { value, body, .. } => {
                 self.instantiate_expr(value, env)?;
                 self.instantiate_block(body, env)?;
@@ -1307,6 +1313,14 @@ impl<'a> ConstEvaluator<'a> {
             StmtKind::Protect(_) => Err(ConstError::new(
                 statement.span,
                 "'protect' is not allowed in a comptime flow",
+            )),
+            StmtKind::Region(_) => Err(ConstError::new(
+                statement.span,
+                "'region' is not allowed in a comptime flow",
+            )),
+            StmtKind::Unsafe(_) => Err(ConstError::new(
+                statement.span,
+                "'unsafe' is not allowed in a comptime flow",
             )),
             StmtKind::Guard { .. } => Err(ConstError::new(
                 statement.span,
@@ -2341,6 +2355,14 @@ fn validate_statement(
             statement.span,
             "'protect' is not allowed in a comptime flow",
         )),
+        StmtKind::Region(_) => errors.push(ConstError::new(
+            statement.span,
+            "'region' is not allowed in a comptime flow",
+        )),
+        StmtKind::Unsafe(_) => errors.push(ConstError::new(
+            statement.span,
+            "'unsafe' is not allowed in a comptime flow",
+        )),
         StmtKind::Guard { .. } => errors.push(ConstError::new(
             statement.span,
             "'guard' is not allowed in a comptime flow",
@@ -2583,6 +2605,8 @@ fn check_block_comptime(
                 check_block_comptime(body, evaluator, errors);
             }
             StmtKind::Protect(block) => check_block_comptime(block, evaluator, errors),
+            StmtKind::Region(block) => check_block_comptime(block, evaluator, errors),
+            StmtKind::Unsafe(block) => check_block_comptime(block, evaluator, errors),
             StmtKind::Guard { value, body, .. } => {
                 check_expr_comptime(value, evaluator, errors);
                 check_block_comptime(body, evaluator, errors);

@@ -487,6 +487,8 @@ impl Resolver<'_> {
                 self.scopes.pop();
             }
             StmtKind::Protect(block) => self.block(block),
+            StmtKind::Region(block) => self.block(block),
+            StmtKind::Unsafe(block) => self.block(block),
             StmtKind::Guard {
                 name,
                 ty,

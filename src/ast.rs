@@ -560,6 +560,11 @@ pub enum StmtKind {
         body: Block,
     },
     Protect(Block),
+    /// A named memory region with the same cleanup semantics as `protect`.
+    Region(Block),
+    /// An explicit unsafe block: low-level operations that bypass ordinary
+    /// safety checks are only allowed here (and inside `protect`).
+    Unsafe(Block),
     /// A linear resource binding with a compiler-inserted release on every
     /// exit path: `guard f <- file_open() { ... }`.
     Guard {

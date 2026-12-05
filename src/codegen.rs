@@ -3599,6 +3599,26 @@ impl<'a> Generator<'a> {
                 self.emit_close();
                 self.scopes.pop();
             }
+            StmtKind::Region(block) => {
+                // Region-based memory: allocations are not restored at the
+                // closing brace; they live until the enclosing function returns.
+                self.scopes.push(HashMap::new());
+                self.emit_open("");
+                for statement in &block.statements {
+                    self.gen_stmt(statement);
+                }
+                self.emit_close();
+                self.scopes.pop();
+            }
+            StmtKind::Unsafe(block) => {
+                self.scopes.push(HashMap::new());
+                self.emit_open("");
+                for statement in &block.statements {
+                    self.gen_stmt(statement);
+                }
+                self.emit_close();
+                self.scopes.pop();
+            }
             StmtKind::Return(value) => {
                 let expected = self.function_return_ty(&self.current_function);
                 let value_ty = value.as_ref().map(|value| {
@@ -4826,6 +4846,8 @@ fn collect_callback_stmt<'a>(
             collect_callback_block(body, types, flows);
         }
         StmtKind::Protect(block) => collect_callback_block(block, types, flows),
+        StmtKind::Region(block) => collect_callback_block(block, types, flows),
+        StmtKind::Unsafe(block) => collect_callback_block(block, types, flows),
         StmtKind::Return(value) => {
             if let Some(value) = value {
                 collect_callback_expr(value, types, flows);
@@ -4995,6 +5017,8 @@ fn collect_stmt_strings(
             collect_block_strings(body, indices, order);
         }
         StmtKind::Protect(block) => collect_block_strings(block, indices, order),
+        StmtKind::Region(block) => collect_block_strings(block, indices, order),
+        StmtKind::Unsafe(block) => collect_block_strings(block, indices, order),
         StmtKind::Guard { value, body, .. } => {
             collect_expr_strings(value, indices, order);
             collect_block_strings(body, indices, order);
@@ -5404,6 +5428,12 @@ fn gen_stmt(builder: &mut IrBuilder, stmt: &Stmt) -> Result<(), CodegenError> {
         StmtKind::Protect(block) => {
             gen_block(builder, block)?;
         }
+        StmtKind::Region(block) => {
+            gen_block(builder, block)?;
+        }
+        StmtKind::Unsafe(block) => {
+            gen_block(builder, block)?;
+        }
         StmtKind::Guard { body, .. } => {
             // The draft IR has no resource release instruction yet.
             gen_block(builder, body)?;
@@ -5648,6 +5678,8 @@ fn stmt_pure(statement: &Stmt, pure: &HashSet<String>) -> bool {
         | StmtKind::ForRange { .. }
         | StmtKind::ForEach { .. } => false,
         StmtKind::Protect(block) => block_pure(block, pure),
+        StmtKind::Region(block) => block_pure(block, pure),
+        StmtKind::Unsafe(block) => block_pure(block, pure),
         StmtKind::Guard { value, body, .. } => {
             expr_pure(value, pure) && block_pure(body, pure)
         }

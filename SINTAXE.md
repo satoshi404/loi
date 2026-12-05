@@ -25,8 +25,8 @@ compiler requires Rust 1.88 or newer, as declared by `rust-version` in
   ```text
   alloc  and  as  break  choice  clone  comptime  continue  else  extern
   false  flow   for  give   guard   if      import  in   is    mark    mut
-  not    opaque open or     protect quote    sealed shape   splice true
-  unquote while with
+  not    opaque open or     protect quote    region sealed shape   splice true
+  unquote unsafe while with
   ```
 
 - Direction glyphs: `<-` (read), `->` (write), `<->` (read/write), `=>` (result).
@@ -922,6 +922,9 @@ protect {
   stay valid. Leaving the block restores the arena offset.
 - `protect` is memory-only. There is no `defer`, no `free`, no destructor;
   non-memory resources use `guard` (§11).
+- `unsafe { ... }` opens an explicit unsafe context. Memory-affecting operations
+  require `unsafe` or `protect`; an `unsafe` block containing memory operations
+  must itself be inside `protect`.
 - `len(xs)` and `xs.len` both return `u64`. `xs.len` is also writable through a
   mutable place (including a `->` or `<->` parameter), so a caller-owned buffer
   can be resized by a callee. The new length is used by runtime bounds checks,

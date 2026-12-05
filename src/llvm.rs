@@ -724,6 +724,8 @@ impl<'a> Emitter<'a> {
                 self.validate_block(body)?;
             }
             StmtKind::Protect(block) => self.validate_block(block)?,
+            StmtKind::Region(block) => self.validate_block(block)?,
+            StmtKind::Unsafe(block) => self.validate_block(block)?,
             StmtKind::Guard {
                 ty, value, body, ..
             } => {
@@ -1586,6 +1588,12 @@ impl<'a> Emitter<'a> {
                 let base = self.loop_guard_bases.last().copied().unwrap_or(0);
                 self.emit_guard_releases(base)?;
                 self.current.terminate(format!("br label %{end}"));
+            }
+            StmtKind::Unsafe(block) => {
+                self.emit_block(block)?;
+            }
+            StmtKind::Region(block) => {
+                self.emit_block(block)?;
             }
             StmtKind::Protect(block) => {
                 let save = self.fresh("%arena.save");

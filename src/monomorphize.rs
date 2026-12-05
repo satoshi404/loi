@@ -313,6 +313,8 @@ impl<'a> Monomorphizer<'a> {
                 self.rewrite_block(body, mapping);
             }
             StmtKind::Protect(block) => self.rewrite_block(block, mapping),
+            StmtKind::Region(block) => self.rewrite_block(block, mapping),
+            StmtKind::Unsafe(block) => self.rewrite_block(block, mapping),
             StmtKind::Guard {
                 ty, value, body, ..
             } => {

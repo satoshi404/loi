@@ -1121,6 +1121,16 @@ impl Parser {
                 self.skip_newlines();
                 Ok(Stmt::new(StmtKind::Protect(self.parse_block()?), span))
             }
+            TokenKind::Region => {
+                self.advance();
+                self.skip_newlines();
+                Ok(Stmt::new(StmtKind::Region(self.parse_block()?), span))
+            }
+            TokenKind::Unsafe => {
+                self.advance();
+                self.skip_newlines();
+                Ok(Stmt::new(StmtKind::Unsafe(self.parse_block()?), span))
+            }
             TokenKind::Guard => self.parse_guard(span),
             TokenKind::Splice => {
                 self.advance();

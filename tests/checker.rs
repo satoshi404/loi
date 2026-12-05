@@ -1395,13 +1395,15 @@ flow identity<T: Copy>
 flow main
     => i32
 {
-    green <- Color.Green
-    handle <- make_handle()
-    if identity<i32>(7) != 7 { => 1 }
-    if identity<Color>(green) != green { => 2 }
-    taken <- identity<Handle>(handle)
-    if title(identity<cstr>("hello")) == 0 { => 3 }
-    => 0
+    protect {
+        green <- Color.Green
+        handle <- make_handle()
+        if identity<i32>(7) != 7 { => 1 }
+        if identity<Color>(green) != green { => 2 }
+        taken <- identity<Handle>(handle)
+        if title(identity<cstr>("hello")) == 0 { => 3 }
+        => 0
+    }
 }
 "#,
     );
@@ -1768,10 +1770,12 @@ fn accepts_opaque_handles_extern_flows_and_cstr_literals() {
          flow use\n\
              => i32\n\
          {\n\
-             mut h: Handle\n\
-             h = make(1)\n\
-             take(h)\n\
-             => title(\"hello\")\n\
+             protect {\n\
+                 mut h: Handle\n\
+                 h = make(1)\n\
+                 take(h)\n\
+                 => title(\"hello\")\n\
+             }\n\
          }\n",
     );
 }
@@ -2418,7 +2422,7 @@ open flow pick
 #[test]
 fn callbacks_accept_only_exact_loi_flow_signatures() {
     assert_clean(&format!(
-        "{CALLBACK_SOURCE}\nflow main\n    => i32\n{{\n    cb <- callback(add)\n    if apply_cb(2, 3, cb) != 5 {{ => 1 }}\n    h <- Handler[ cb: cb ]\n    if apply_cb(4, 5, h.cb) != 9 {{ => 2 }}\n    p <- pick()\n    if apply_cb(6, 7, p) != 13 {{ => 3 }}\n    cbs: [callback] <- [callback: cb, callback(add)]\n    if apply_cb(1, 1, cbs[0]) != 2 {{ => 4 }}\n    => 0\n}}\n"
+        "{CALLBACK_SOURCE}\nflow main\n    => i32\n{{\n    protect {{\n        cb <- callback(add)\n        if apply_cb(2, 3, cb) != 5 {{ => 1 }}\n        h <- Handler[ cb: cb ]\n        if apply_cb(4, 5, h.cb) != 9 {{ => 2 }}\n        p <- pick()\n        if apply_cb(6, 7, p) != 13 {{ => 3 }}\n        cbs: [callback] <- [callback: cb, callback(add)]\n        if apply_cb(1, 1, cbs[0]) != 2 {{ => 4 }}\n        => 0\n    }}\n}}\n"
     ));
 
     assert_message(
@@ -2709,5 +2713,32 @@ fn comptime_flow_rejects_assignment_to_global_shape_copy() {
     assert_message(
         "shape Point [ x: i32, y: i32 ]\nG: Point <- Point[ x: 1, y: 2 ]\ncomptime flow bad\n    => Point\n{\n    mut p <- G\n    p.x = 5\n    => p\n}\n",
         "cannot copy Point implicitly; use give(...) or clone(...)",
+    );
+}
+
+// ---------------------------------------------------------------------
+// Unsafe blocks
+// ---------------------------------------------------------------------
+
+#[test]
+fn unsafe_block_with_alloc_inside_protect_is_clean() {
+    assert_clean(
+        "flow main\n    => i32\n{\n    protect {\n        mut xs: [i32]\n        unsafe {\n            alloc(-> xs, i32, 2)\n        }\n        xs[0] = 1\n    }\n    => 0\n}\n",
+    );
+}
+
+#[test]
+fn alloc_outside_unsafe_and_protect_is_rejected() {
+    assert_message(
+        "flow main\n    => i32\n{\n    mut xs: [i32]\n    alloc(-> xs, i32, 2)\n    => 0\n}\n",
+        "function 'main' can allocate outside a 'protect' block",
+    );
+}
+
+#[test]
+fn unsafe_block_outside_protect_with_memory_is_rejected() {
+    assert_message(
+        "flow main\n    => i32\n{\n    mut xs: [i32]\n    unsafe {\n        alloc(-> xs, i32, 2)\n    }\n    => 0\n}\n",
+        "memory operation in 'unsafe' requires an enclosing 'protect' block",
     );
 }

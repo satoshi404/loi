@@ -313,6 +313,9 @@ struct ViewScanState {
 enum RegionKind {
     Block,
     Protect,
+    /// A region whose allocations may escape the block; the arena is not
+    /// restored at the closing brace (cleanup happens at function return).
+    Region,
 }
 
 /// Effects collected from one function body before body checking.
@@ -410,6 +413,13 @@ struct Checker {
     current_return: Ty,
     current_function: String,
     pure_function: bool,
+    /// Nesting depth of `unsafe` blocks (and `protect` blocks, which imply an
+    /// unsafe context). Memory-affecting operations require this to be > 0.
+    unsafe_depth: usize,
+    /// Number of active `unsafe` blocks that were opened outside any `protect`
+    /// region. Memory-affecting operations are rejected while this is > 0 and
+    /// there is no enclosing `protect`.
+    unsafe_without_protect: usize,
     /// Whether control can reach the current point in the current block.
     reachable: bool,
     /// Nesting depth of loops (`while`, `for`, `for in`, `for inout`). Used to
@@ -475,6 +485,8 @@ impl Checker {
             current_return: Ty::Void,
             current_function: String::new(),
             pure_function: false,
+            unsafe_depth: 0,
+            unsafe_without_protect: 0,
             reachable: true,
             loop_depth: 0,
             loop_exit_states: Vec::new(),
@@ -2218,6 +2230,19 @@ impl Checker {
         if decl.pure && (decl.io || decl.allocates) {
             self.error(decl.span, "pure flow cannot be declared io or alloc");
         }
+        let prev_unsafe_depth = self.unsafe_depth;
+        // An allocating flow runs in its caller's arena, so its body is an
+        // implicit unsafe (memory-affecting) context. This includes both flows
+        // declared with `alloc flow` and flows that allocate directly.
+        let function_allocates = signature.allocates
+            || self
+                .flow_summaries
+                .get(&decl.name)
+                .map(|summary| summary.allocations || summary.unguarded_allocations)
+                .unwrap_or(false);
+        if function_allocates {
+            self.unsafe_depth += 1;
+        }
         self.scopes.push(HashMap::new());
         let body_region = self.begin_region(RegionKind::Block, Some(decl.span));
 
@@ -2256,6 +2281,7 @@ impl Checker {
         self.end_region(body_region);
         self.scopes.pop();
         self.reachable = true;
+        self.unsafe_depth = prev_unsafe_depth;
         self.current_return = Ty::Void;
         self.current_function.clear();
         self.pure_function = false;
@@ -2593,8 +2619,36 @@ impl Checker {
             StmtKind::Protect(block) => {
                 let entry_reachable = self.reachable;
                 let region = self.enter_protect(statement.span);
+                let prev_unsafe = self.unsafe_depth;
+                self.unsafe_depth += 1;
                 let block_reachable = self.check_block(block);
+                self.unsafe_depth = prev_unsafe;
                 self.leave_protect(region);
+                self.reachable = entry_reachable && block_reachable;
+            }
+            StmtKind::Region(block) => {
+                let entry_reachable = self.reachable;
+                let region = self.begin_region(RegionKind::Region, Some(statement.span));
+                let prev_unsafe = self.unsafe_depth;
+                self.unsafe_depth += 1;
+                let block_reachable = self.check_block(block);
+                self.unsafe_depth = prev_unsafe;
+                self.end_region(region);
+                self.reachable = entry_reachable && block_reachable;
+            }
+            StmtKind::Unsafe(block) => {
+                let entry_reachable = self.reachable;
+                let prev_unsafe = self.unsafe_depth;
+                self.unsafe_depth += 1;
+                let without_protect = self.current_protect_region().is_none();
+                if without_protect {
+                    self.unsafe_without_protect += 1;
+                }
+                let block_reachable = self.check_block(block);
+                if without_protect {
+                    self.unsafe_without_protect -= 1;
+                }
+                self.unsafe_depth = prev_unsafe;
                 self.reachable = entry_reachable && block_reachable;
             }
             StmtKind::Guard {
@@ -3832,6 +3886,16 @@ impl Checker {
             return Ty::Error;
         };
 
+        // Calling a foreign function is a memory-affecting operation: it may
+        // read/write arbitrary memory and is only legal in an `unsafe` or
+        // `protect` context.
+        if signature.external && self.unsafe_depth == 0 {
+            self.error(
+                span,
+                format!("extern flow '{name}' requires an 'unsafe' or 'protect' block"),
+            );
+        }
+
         if self.pure_function && (signature.io || signature.allocates) {
             self.error(
                 span,
@@ -4655,6 +4719,20 @@ impl Checker {
         if self.pure_function {
             self.error(span, "pure flow cannot allocate");
         }
+        if self.unsafe_depth == 0 {
+            self.error(
+                span,
+                "alloc requires an 'unsafe' or 'protect' block",
+            );
+        }
+        if self.current_protect_region().is_none()
+            && self.unsafe_without_protect > 0
+        {
+            self.error(
+                span,
+                "memory operation in 'unsafe' requires an enclosing 'protect' block",
+            );
+        }
         let info = self.lvalue_info(target);
         self.check_write(&info, true, target.span);
         let element = self.resolve_type(element_type);
@@ -4755,7 +4833,16 @@ impl Checker {
     /// and the unguarded-allocation effect are handled by `collect_value_regions`
     /// and the effect prepass respectively.
     fn check_copy(&mut self, value: &Expr) -> Ty {
-        self.check_expr(value)
+        let value_ty = self.check_expr(value);
+        // Deep-cloning a value that contains a slice allocates in the current
+        // arena, so it requires the same `unsafe`/`protect` context as `alloc`.
+        if self.type_contains_slice(&value_ty) && self.unsafe_depth == 0 {
+            self.error(
+                value.span,
+                "clone of a slice-containing value requires an 'unsafe' or 'protect' block",
+            );
+        }
+        value_ty
     }
 
     // ------------------------------------------------------------------
@@ -5186,7 +5273,12 @@ impl Checker {
             .iter()
             .rev()
             .copied()
-            .find(|region| self.region_kinds.get(*region) == Some(&RegionKind::Protect))
+            .find(|region| {
+                matches!(
+                    self.region_kinds.get(*region),
+                    Some(RegionKind::Protect) | Some(RegionKind::Region)
+                )
+            })
     }
 
     fn begin_region(&mut self, kind: RegionKind, origin: Option<Span>) -> usize {
@@ -5237,6 +5329,11 @@ impl Checker {
     fn check_region_escape(&mut self, destination: Option<usize>, regions: &[usize], span: Span) {
         for region in regions {
             if !self.region_within(destination, *region) {
+                // `region` blocks are region-based: allocations are allowed to
+                // escape the block and live until the enclosing function returns.
+                if self.region_kinds.get(*region) == Some(&RegionKind::Region) {
+                    continue;
+                }
                 let (message, label) = match self.region_kinds.get(*region) {
                     Some(RegionKind::Protect) => (
                         "value allocated inside 'protect' escapes the block".to_string(),
@@ -6224,6 +6321,12 @@ fn scan_statement_effects(
             scan_block_effects(checker, ctx, body, depth, scan, locals)
         }
         StmtKind::Protect(block) => {
+            scan_block_effects(checker, ctx, block, depth + 1, scan, locals)
+        }
+        StmtKind::Region(block) => {
+            scan_block_effects(checker, ctx, block, depth + 1, scan, locals)
+        }
+        StmtKind::Unsafe(block) => {
             scan_block_effects(checker, ctx, block, depth + 1, scan, locals)
         }
         StmtKind::Guard {
