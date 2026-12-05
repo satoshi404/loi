@@ -80,9 +80,11 @@ fn stderr(output: &Output) -> String {
 
 fn script(body: &str) -> String {
     format!(
-        "import build::model\n\
-         import build::cache\n\
-         import os\n\
+        "open import build::model\n\
+         open import build::cache\n\
+         open import os\n\
+         open import std::vec\n\
+         open import std::str\n\
          \n\
          open flow main\n\
              => i32\n\
@@ -128,7 +130,7 @@ fn cache_key_is_stable_for_identical_projects() {
                          model::add_source(<-> other, other_app, \"src/app.loi\")\n\
                          left <- cache::artifact_key(project, \"app\", \"cc\")\n\
                          right <- cache::artifact_key(other, \"app\", \"cc\")\n\
-                         if not str_eq(left, right) {\n\
+                         if not eq(left, right) {\n\
                              panic(\"unstable cache key\\n\")\n\
                          }\n\
                          print(left)\n\
@@ -173,7 +175,7 @@ fn cache_source_change_forces_rebuild() {
     write(&dir, "output/app", "binary\n");
     let runner = compile_body(
         &dir,
-        "                if not os_path_exists(\"output/.loi-build/app.cache\") {\n\
+        "                if not path_exists(\"output/.loi-build/app.cache\") {\n\
                              cache::write_manifest(project, \"app\", \"cc\")\n\
                          }\n\
                          stale <- cache::needs_build(project, \"app\", \"cc\")\n\
@@ -235,14 +237,14 @@ fn cache_key_tracks_flags_and_compiler() {
         "                before <- cache::artifact_key(project, \"app\", \"cc\")\n\
                          model::add_cc_flag(<-> project, app, \"-O2\")\n\
                          after_flag <- cache::artifact_key(project, \"app\", \"cc\")\n\
-                         mut target <- vec_get<model::BuildTarget>(project.targets, app)\n\
+                         mut target <- get<model::BuildTarget>(project.targets, app)\n\
                          target.config.compiler = \"clang\"\n\
-                         vec_set<model::BuildTarget>(<-> project.targets, app, target)\n\
+                         set<model::BuildTarget>(<-> project.targets, app, target)\n\
                          after_compiler <- cache::artifact_key(project, \"app\", \"cc\")\n\
-                         if str_eq(before, after_flag) {\n\
+                         if eq(before, after_flag) {\n\
                              panic(\"cc flag did not invalidate the key\\n\")\n\
                          }\n\
-                         if str_eq(after_flag, after_compiler) {\n\
+                         if eq(after_flag, after_compiler) {\n\
                              panic(\"compiler did not invalidate the key\\n\")\n\
                          }\n\
                          print(after_compiler)\n\
@@ -270,10 +272,10 @@ fn cache_key_tracks_defines_and_libs() {
                          after_define <- cache::artifact_key(project, \"app\", \"cc\")\n\
                          model::add_lib(<-> project, app, \"m\")\n\
                          after_lib <- cache::artifact_key(project, \"app\", \"cc\")\n\
-                         if str_eq(before, after_define) {\n\
+                         if eq(before, after_define) {\n\
                              panic(\"define did not invalidate the key\\n\")\n\
                          }\n\
-                         if str_eq(after_define, after_lib) {\n\
+                         if eq(after_define, after_lib) {\n\
                              panic(\"lib did not invalidate the key\\n\")\n\
                          }\n\
                          print(after_lib)\n\
@@ -430,18 +432,18 @@ fn cache_key_tracks_config_and_dependencies() {
     let runner = compile_body(
         &dir,
         "                before <- cache::artifact_key(project, \"app\", \"cc\")\n\
-                         mut target <- vec_get<model::BuildTarget>(project.targets, app)\n\
+                         mut target <- get<model::BuildTarget>(project.targets, app)\n\
                          target.config.optimize = \"speed\"\n\
-                         vec_set<model::BuildTarget>(<-> project.targets, app, target)\n\
+                         set<model::BuildTarget>(<-> project.targets, app, target)\n\
                          after_config <- cache::artifact_key(project, \"app\", \"cc\")\n\
                          mut helper: u64\n\
                          model::object(<-> project, \"helper\", -> helper)\n\
                          model::add_dep(<-> project, app, \"helper\")\n\
                          after_dep <- cache::artifact_key(project, \"app\", \"cc\")\n\
-                         if str_eq(before, after_config) {\n\
+                         if eq(before, after_config) {\n\
                              panic(\"config did not invalidate the key\\n\")\n\
                          }\n\
-                         if str_eq(after_config, after_dep) {\n\
+                         if eq(after_config, after_dep) {\n\
                              panic(\"dependency did not invalidate the key\\n\")\n\
                          }\n\
                          print(after_dep)\n\
@@ -471,7 +473,7 @@ fn cache_keys_are_per_target() {
                          model::add_source(<-> project, helper, \"src/helper.loi\")\n\
                          left <- cache::artifact_key(project, \"app\", \"cc\")\n\
                          right <- cache::artifact_key(project, \"helper\", \"cc\")\n\
-                         if str_eq(left, right) {\n\
+                         if eq(left, right) {\n\
                              panic(\"targets shared a cache key\\n\")\n\
                          }\n\
                          print(right)\n\

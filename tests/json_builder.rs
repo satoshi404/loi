@@ -37,7 +37,7 @@ fn source(imports: &[&str], body: &str) -> String {
     let mut text = String::new();
     for name in imports {
         text.push_str(&format!(
-            "import \"{}\"\n",
+            "open import \"{}\"\n",
             repo_root().join("stdlib").join(name).display()
         ));
     }
@@ -110,26 +110,26 @@ open flow main
 {
     protect {
         mut doc: JsonDoc
-        json_new(-> doc)
-        root <- json_new_object(<-> doc)
-        items <- json_new_array(<-> doc)
-        minus_seven <- json_new_i64(<-> doc, -7)
-        big <- json_new_u64(<-> doc, 18446744073709551615)
-        text <- json_new_string(<-> doc, "hi\n\"")
-        json_array_push(<-> doc, items, minus_seven)
-        json_array_push(<-> doc, items, big)
-        json_array_push(<-> doc, items, text)
-        name <- json_new_string(<-> doc, "loi")
-        count <- json_new_i64(<-> doc, 3)
-        yes <- json_new_bool(<-> doc, true)
-        nothing <- json_new_null(<-> doc)
-        json_object_set(<-> doc, root, "name", name)
-        json_object_set(<-> doc, root, "count", count)
-        json_object_set(<-> doc, root, "items", items)
-        json_object_set(<-> doc, root, "ok", yes)
-        json_object_set(<-> doc, root, "nothing", nothing)
-        json_set_root(<-> doc, root)
-        print(json_stringify(<- doc))
+        new(-> doc)
+        root <- new_object(<-> doc)
+        items <- new_array(<-> doc)
+        minus_seven <- new_i64(<-> doc, -7)
+        big <- new_u64(<-> doc, 18446744073709551615)
+        text <- new_string(<-> doc, "hi\n\"")
+        array_push(<-> doc, items, minus_seven)
+        array_push(<-> doc, items, big)
+        array_push(<-> doc, items, text)
+        name <- new_string(<-> doc, "loi")
+        count <- new_i64(<-> doc, 3)
+        yes <- new_bool(<-> doc, true)
+        nothing <- new_null(<-> doc)
+        object_set(<-> doc, root, "name", name)
+        object_set(<-> doc, root, "count", count)
+        object_set(<-> doc, root, "items", items)
+        object_set(<-> doc, root, "ok", yes)
+        object_set(<-> doc, root, "nothing", nothing)
+        set_root(<-> doc, root)
+        print(stringify(<- doc))
         print("\n")
     }
     => 0
@@ -151,8 +151,8 @@ open flow main
 {
     protect {
         mut doc: JsonDoc
-        json_new(-> doc)
-        root <- json_new_object(<-> doc)
+        new(-> doc)
+        root <- new_object(<-> doc)
         mut key: [u8]
         alloc(-> key, u8, 3)
         key[0] = 97
@@ -164,10 +164,10 @@ open flow main
         value[1] = 9
         value[2] = 1
         value[3] = 92
-        escaped <- json_new_string(<-> doc, value)
-        json_object_set(<-> doc, root, key, escaped)
-        json_set_root(<-> doc, root)
-        print(json_stringify(<- doc))
+        escaped <- new_string(<-> doc, value)
+        object_set(<-> doc, root, key, escaped)
+        set_root(<-> doc, root)
+        print(stringify(<- doc))
         print("\n")
     }
     => 0
@@ -223,20 +223,20 @@ open flow main
 {
     protect {
         mut doc: JsonDoc
-        json_new(-> doc)
-        root <- json_new_array(<-> doc)
-        negative <- json_new_i64(<-> doc, -42)
-        scientific <- json_new_number(<-> doc, "1.25e2")
-        json_array_push(<-> doc, root, negative)
-        json_array_push(<-> doc, root, scientific)
-        json_set_root(<-> doc, root)
-        first <- json_array_get(<- doc, root, 0)
-        second <- json_array_get(<- doc, root, 1)
-        print_int(json_number_i64(<- doc, first))
+        new(-> doc)
+        root <- new_array(<-> doc)
+        negative <- new_i64(<-> doc, -42)
+        scientific <- new_number(<-> doc, "1.25e2")
+        array_push(<-> doc, root, negative)
+        array_push(<-> doc, root, scientific)
+        set_root(<-> doc, root)
+        first <- array_get(<- doc, root, 0)
+        second <- array_get(<- doc, root, 1)
+        print_int(number_i64(<- doc, first))
         print("|")
-        print(json_number_text(<- doc, second))
+        print(number_text(<- doc, second))
         print("|")
-        print(json_stringify(<- doc))
+        print(stringify(<- doc))
         print("\n")
     }
     => 0
@@ -256,8 +256,8 @@ open flow main
     => i32
 {
     mut doc: JsonDoc
-    json_new(-> doc)
-    value <- json_new_i64(<-> doc, 7)
+    new(-> doc)
+    value <- new_i64(<-> doc, 7)
     print_int(value)
     => 0
 }

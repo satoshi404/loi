@@ -42,12 +42,14 @@ fn has_c_compiler() -> bool {
 
 fn compile(dir: &Path, body: &str) -> PathBuf {
     let script = format!(
-        "import std\n\
-         import build::model\n\
-         import build::exec\n\
-         import build::config\n\
-         import build::validate\n\
-         import build::cache\n\
+        "open import std\n\
+         open import build::model\n\
+         open import build::exec\n\
+         open import build::config\n\
+         open import build::validate\n\
+         open import build::cache\n\
+         open import std::vec\n\
+         open import std::str\n\
          \n\
          open flow main\n\
              => i32\n\
@@ -129,8 +131,8 @@ fn toolchain_defaults_are_explicit() {
     let dir = test_dir("toolchain-defaults");
     let body = "                mut tools: model::BuildToolchain\n\
                           model::toolchain(-> tools)\n\
-                          if str_eq(tools.host_os, \"native\") and str_eq(tools.host_arch, \"native\") and str_eq(tools.host_abi, \"native\") {\n\
-                              if str_eq(tools.c_compiler, \"cc\") and str_eq(tools.linker, \"cc\") and str_eq(tools.archiver, \"ar\") {\n\
+                          if eq(tools.host_os, \"native\") and eq(tools.host_arch, \"native\") and eq(tools.host_abi, \"native\") {\n\
+                              if eq(tools.c_compiler, \"cc\") and eq(tools.linker, \"cc\") and eq(tools.archiver, \"ar\") {\n\
                                   => 0\n\
                               }\n\
                           }\n\
@@ -151,8 +153,8 @@ fn project_profile_is_inherited_by_later_targets() {
     let body = "                config::apply_profile(<-> project, \"release\")\n\
                           mut app: u64\n\
                           model::executable(<-> project, \"app\", -> app)\n\
-                          target <- vec_get<model::BuildTarget>(project.targets, app)\n\
-                          if str_eq(target.config.profile, \"release\") {\n\
+                          target <- get<model::BuildTarget>(project.targets, app)\n\
+                          if eq(target.config.profile, \"release\") {\n\
                               => 0\n\
                           }\n\
                           => 1\n";
@@ -174,8 +176,8 @@ fn explicit_target_config_beats_environment() {
                           mut app: u64\n\
                           model::executable(<-> project, \"app\", -> app)\n\
                           model::set_profile(<-> project, app, \"debug\")\n\
-                          target <- vec_get<model::BuildTarget>(project.targets, app)\n\
-                          if str_eq(target.config.profile, \"debug\") {\n\
+                          target <- get<model::BuildTarget>(project.targets, app)\n\
+                          if eq(target.config.profile, \"debug\") {\n\
                               => 0\n\
                           }\n\
                           => 1\n";

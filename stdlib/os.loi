@@ -4,7 +4,7 @@
 //! import "stdlib/os.loi"            // broad package import
 //! import "stdlib/os/time.loi"       // fine-grained import
 //!
-//! now <- os::os_unix_time()
+//! now <- os::unix_time()
 //! ```
 //!
 //! The C shim stays at this boundary for env, files and build-cache helpers;

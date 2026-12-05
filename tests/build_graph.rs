@@ -80,9 +80,13 @@ fn stderr(output: &Output) -> String {
 
 fn script(body: &str) -> String {
     format!(
-        "import build::model\n\
-         import build::graph\n\
-         import build::order\n\
+        "open import build::model\n\
+         open import build::graph\n\
+         open import build::order\n\
+         open import std::vec\n\
+         open import std::str\n\
+         open import std::convert\n\
+         open import std::hash\n\
          \n\
          open flow main\n\
              => i32\n\
@@ -107,7 +111,7 @@ fn print_order(body: &str) -> String {
                  mut ids: Vec<[u8]>\n\
                  order::order_project(project, -> ids)\n\
                  for i in 0..ids.len {{\n\
-                     print(vec_get<[u8]>(ids, i))\n\
+                     print(get<[u8]>(ids, i))\n\
                      print(\"\\n\")\n\
                  }}\n"
     ))
@@ -345,7 +349,7 @@ fn graph_orders_tasks_before_dependent_targets() {
                              mut ids: Vec<[u8]>\n\
                              order::order_project(project, -> ids)\n\
                              for i in 0..ids.len {\n\
-                                 print(vec_get<[u8]>(ids, i))\n\
+                                 print(get<[u8]>(ids, i))\n\
                                  print(\"\\n\")\n\
                              }\n",
         ),
@@ -379,7 +383,7 @@ fn graph_ignores_input_edges_when_ordering() {
                              mut ids: Vec<[u8]>\n\
                              order::order_project(project, -> ids)\n\
                              for i in 0..ids.len {\n\
-                                 print(vec_get<[u8]>(ids, i))\n\
+                                 print(get<[u8]>(ids, i))\n\
                                  print(\"\\n\")\n\
                              }\n",
         ),
@@ -419,12 +423,12 @@ fn graph_order_is_stable_across_repeated_calls() {
                              mut left: [u8] <- \"\"\n\
                              mut right: [u8] <- \"\"\n\
                              for i in 0..first.len {\n\
-                                 left = str_concat(left, vec_get<[u8]>(first, i))\n\
+                                 left = concat(left, get<[u8]>(first, i))\n\
                              }\n\
                              for i in 0..second.len {\n\
-                                 right = str_concat(right, vec_get<[u8]>(second, i))\n\
+                                 right = concat(right, get<[u8]>(second, i))\n\
                              }\n\
-                             if not str_eq(left, right) {\n\
+                             if not eq(left, right) {\n\
                                  panic(\"unstable order\\n\")\n\
                              }\n\
                              print(left)\n\

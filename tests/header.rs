@@ -39,9 +39,9 @@ fn has_tool(tool: &str) -> bool {
 
 fn library_program(extra: &str) -> String {
     format!(
-        r#"import "{}"
-import "{}"
-import "{}"
+        r#"open import "{}"
+open import "{}"
+open import "{}"
 
 open mark Sig [ Red, Green ]
 open choice R [ Ok: i32, Err: i32 ]
@@ -53,10 +53,10 @@ open flow all_parts
     <-> r: Rng
     => i32
 {{
-    mut total: i32 <- map_int_get_or<i32>(m, 7, -1)
-    total += map_str_get_or<i32>(s, "ab", -1)
-    total += vec_len<i32>(v) as i32
-    total += rng_next_u64(<-> r) as i32
+    mut total: i32 <- int_get_or<i32>(m, 7, -1)
+    total += str_get_or<i32>(s, "ab", -1)
+    total += size<i32>(v) as i32
+    total += next_u64(<-> r) as i32
     => total
 }}
 {extra}"#,
@@ -91,10 +91,10 @@ open flow main
         key_cap: 2
     ]
     mut rng <- rng_new(1)
-    draw <- rng_next_u64(<-> rng)
-    len <- vec_len<i32>(v)
-    int_value <- map_int_get_or<i32>(m, 7, -1)
-    str_value <- map_str_get_or<i32>(s, "ab", -1)
+    draw <- next_u64(<-> rng)
+    len <- size<i32>(v)
+    int_value <- int_get_or<i32>(m, 7, -1)
+    str_value <- str_get_or<i32>(s, "ab", -1)
     printf("%llu %d %d %llu\n", len, int_value, str_value, draw)
     mut rng2 <- rng_new(1)
     total <- all_parts(v, m, s, <-> rng2)
@@ -185,8 +185,8 @@ fn header_compiles_alone_in_strict_c11_and_cpp17() {
     let c_text = fs::read_to_string(&c).expect("generated C should be readable");
     for definition in [
         "int32_t loi_fn_all_parts(",
-        "uint64_t loi_fn_vec_len__i32(",
-        "int32_t loi_fn_map_int_get_or__i32(",
+        "uint64_t loi_fn_size__i32(",
+        "int32_t loi_fn_int_get_or__i32(",
     ] {
         assert!(
             c_text.contains(definition),
@@ -261,10 +261,10 @@ int main(void) {
     loi_t_Rng rng = { 1 };
     loi_t_Rng rng2 = { 1 };
 
-    uint64_t len = loi_fn_vec_len__i32(v);
-    int32_t int_value = loi_fn_map_int_get_or__i32(m, 7, -1);
-    int32_t str_value = loi_fn_map_str_get_or__i32(s, key, -1);
-    uint64_t draw = loi_fn_rng_next_u64(&rng);
+    uint64_t len = loi_fn_size__i32(v);
+    int32_t int_value = loi_fn_int_get_or__i32(m, 7, -1);
+    int32_t str_value = loi_fn_str_get_or__i32(s, key, -1);
+    uint64_t draw = loi_fn_next_u64(&rng);
     int32_t total = loi_fn_all_parts(v, m, s, &rng2);
     printf("%llu %d %d %llu\n", (unsigned long long)len, int_value, str_value, (unsigned long long)draw);
     printf("%d\n", total);
@@ -277,7 +277,7 @@ int main(void) {
     assert!(
         fs::read_to_string(&header)
             .expect("header should be readable")
-            .contains("loi_fn_map_str_get_or__i32"),
+            .contains("loi_fn_str_get_or__i32"),
         "header should declare the StrMap lookup"
     );
 

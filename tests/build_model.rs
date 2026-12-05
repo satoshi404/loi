@@ -76,8 +76,8 @@ fn stderr(output: &Output) -> String {
 
 fn model_script(body: &str) -> String {
     format!(
-        "import build::model\n\
-         import build::validate\n\
+        "open import build::model\n\
+         open import build::validate\n\
          \n\
          open flow main\n\
              => i32\n\

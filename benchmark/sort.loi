@@ -1,4 +1,4 @@
-import "../stdlib/vec.loi"
+open import "../stdlib/vec.loi"
 
 // Sixteen heapsorts of a freshly generated 65,536-element i32 vector.
 open flow main
@@ -11,7 +11,7 @@ open flow main
             seed_values[i] = 0
         }
         mut values: Vec<i32>
-        vec_from_slice<i32>(seed_values, -> values)
+        from_slice<i32>(seed_values, -> values)
         mut state: u64 <- 0x1234_5678_9abc_def0
         mut round: u64 <- 0
         while round < 16 {
@@ -22,7 +22,7 @@ open flow main
                 state ^= state << 17
                 values.data[i] = (state % 1000003) as i32
             }
-            vec_sort<i32>(<-> values)
+            sort<i32>(<-> values)
             round += 1
         }
         mut checksum: u64 <- 0

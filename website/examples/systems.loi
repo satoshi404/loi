@@ -24,7 +24,7 @@ open flow unpack_rgb
 }
 
 // FNV-1a over bytes. Unsigned multiply wraps at u32 width by definition.
-open flow hash_bytes
+open flow bytes
     <- data: [u8]
     => u32
 {
@@ -94,7 +94,7 @@ open flow main
         if copy != data {
             => 6
         }
-        print_int(hash_bytes(copy))
+        print_int(bytes(copy))
         print(" ")
     }
     print_int(packed as i64)

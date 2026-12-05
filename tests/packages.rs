@@ -95,22 +95,22 @@ fn package_roots_reexport_public_items_without_changing_owners() {
     let root = repo_root().join("stdlib");
     let program = dir.join("main.loi");
     let source = format!(
-        "import \"{}\"\nimport \"{}\"\nimport \"{}\"\nimport \"{}\"\nimport \"{}\"\nimport \"{}\"\n\
+        "open import \"{}\"\nopen import \"{}\"\nopen import \"{}\"\nopen import \"{}\"\nopen import \"{}\"\nopen import \"{}\"\n\
          open flow main\n    => i32\n{{\n\
              mut maybe: Option<i32>\n\
-             core::option_some<i32>(7, -> maybe)\n\
+             core::some<i32>(7, -> maybe)\n\
              bounded <- std::clamp_i32(20, 0, 10)\n\
-             value <- math::math_lerp(0.0, 1.0, 0.5)\n\
-             port <- net::net_port_is_valid(80)\n\
-             absolute <- os::path_is_absolute(\"/tmp/a\")\n\
-             if core::option_get_or<i32>(maybe, 0) != 7 {{ => 1 }}\n\
+             value <- math::lerp(0.0, 1.0, 0.5)\n\
+             port <- net::port_is_valid(80)\n\
+             absolute <- os::is_absolute(\"/tmp/a\")\n\
+             if core::get_or<i32>(maybe, 0) != 7 {{ => 1 }}\n\
              if bounded != 10 {{ => 2 }}\n\
              if not (value > 0.4 and value < 0.6) {{ => 3 }}\n\
              if not port {{ => 4 }}\n\
              if not absolute {{ => 5 }}\n\
              mut hooks: RuntimeHooks\n\
-             runtime::hooks_none(-> hooks)\n\
-             if runtime::hooks_wants_setup(hooks) {{ => 6 }}\n\
+             runtime::none(-> hooks)\n\
+             if runtime::wants_setup(hooks) {{ => 6 }}\n\
              => 0\n\
          }}\n",
         root.join("core.loi").display(),

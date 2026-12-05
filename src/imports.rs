@@ -16,11 +16,21 @@ use std::path::{Path, PathBuf};
 use crate::ast::{ImportDecl, ImportGroupItem, ImportKind, ImportName, Span};
 use crate::diagnostic::Diagnostic;
 
+/// What an import declaration binds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ImportTarget {
+    /// The whole file becomes a module namespace under `alias`.
+    Module,
+    /// Only `item` from the file at `path` is bound, under `alias`.
+    Item(String),
+}
+
 /// One source file to load for an import declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedImport {
     pub path: PathBuf,
-    /// Local module name bound by this import.
+    /// Local name bound by this import: a module alias, or the local name of an
+    /// explicitly imported item.
     pub alias: String,
     /// Span of the alias lexeme, or of the name it replaces.
     pub alias_span: Span,
@@ -28,6 +38,8 @@ pub struct ResolvedImport {
     pub declaration_span: Span,
     /// `open import` re-exports the imported module's public items.
     pub public: bool,
+    /// Whether this binds a namespace or a single item.
+    pub target: ImportTarget,
 }
 
 /// Failure to map an import declaration to a source file.
@@ -81,6 +93,12 @@ impl ResolveError {
 /// (`import std` → `stdlib/std.loi`) or one narrow module file; a grouped import
 /// loads one file per item. Aliases are explicit overrides of the last path
 /// segment.
+///
+/// A logical import whose module file does not exist falls back to importing a
+/// single public item of its parent module: `import std::str::trim` with no
+/// `stdlib/std/str/trim.loi` binds `trim`, not a namespace. The file form always
+/// wins, so adding a module file never silently retargets an existing import of
+/// an item with the same spelling.
 pub fn resolve_import(
     import: &ImportDecl,
     from: &Path,
@@ -105,59 +123,124 @@ pub fn resolve_import_with(
                 Some(name) => (name.name.clone(), name.span),
                 None => (module_name(&file), *span),
             };
-            Ok(vec![resolved(import, file, alias, alias_span)])
+            Ok(vec![resolved(
+                import,
+                file,
+                alias,
+                alias_span,
+                ImportTarget::Module,
+            )])
         }
         ImportKind::Logical { segments, alias } => {
             let root = find_library_root(from, &segments[0], extra_roots)?;
-            let (file, path, span) = if segments.len() == 1 {
+            if segments.len() == 1 {
                 let package = &segments[0];
-                (
-                    root.join(format!("{}.loi", package.name)),
-                    package.name.clone(),
-                    package.span,
-                )
-            } else {
-                let file = logical_file(&root, segments);
-                (file, qualified(segments), segments.last().unwrap().span)
-            };
-            require_file(&file, path, span)?;
+                let file = root.join(format!("{}.loi", package.name));
+                require_file(&file, package.name.clone(), package.span)?;
+                let (alias, alias_span) = match alias {
+                    Some(name) => (name.name.clone(), name.span),
+                    None => (package.name.clone(), package.span),
+                };
+                return Ok(vec![resolved(
+                    import,
+                    file,
+                    alias,
+                    alias_span,
+                    ImportTarget::Module,
+                )]);
+            }
+            let last = segments.last().expect("logical import has segments");
+            let file = logical_file(&root, segments);
+            if file.is_file() {
+                let (alias, alias_span) = match alias {
+                    Some(name) => (name.name.clone(), name.span),
+                    None => (last.name.clone(), last.span),
+                };
+                return Ok(vec![resolved(
+                    import,
+                    file,
+                    alias,
+                    alias_span,
+                    ImportTarget::Module,
+                )]);
+            }
+            // No module file: import one public item of the parent module.
+            // The parent must exist, otherwise this is a plain unknown path.
+            let parent = logical_file(&root, &segments[..segments.len() - 1]);
+            if !parent.is_file() {
+                return Err(ResolveError::UnknownModule {
+                    path: qualified(segments),
+                    span: last.span,
+                    file,
+                });
+            }
+            let item = last.name.clone();
             let (alias, alias_span) = match alias {
                 Some(name) => (name.name.clone(), name.span),
-                None if segments.len() == 1 => {
-                    let package = &segments[0];
-                    (package.name.clone(), package.span)
-                }
-                None => {
-                    let last = segments.last().unwrap();
-                    (last.name.clone(), last.span)
-                }
+                None => (item.clone(), last.span),
             };
-            Ok(vec![resolved(import, file, alias, alias_span)])
+            Ok(vec![resolved(
+                import,
+                parent,
+                alias,
+                alias_span,
+                ImportTarget::Item(item),
+            )])
         }
         ImportKind::Group { base, items } => {
             let root = find_library_root(from, &base[0], extra_roots)?;
             let mut resolved_imports = Vec::with_capacity(items.len());
             for item in items {
                 let file = group_item_file(&root, base, item);
-                require_file(&file, group_item_path(base, item), item.name.span)?;
                 let (alias, alias_span) = match &item.alias {
                     Some(name) => (name.name.clone(), name.span),
                     None => (item.name.name.clone(), item.name.span),
                 };
-                resolved_imports.push(resolved(import, file, alias, alias_span));
+                if file.is_file() {
+                    resolved_imports.push(resolved(
+                        import,
+                        file,
+                        alias,
+                        alias_span,
+                        ImportTarget::Module,
+                    ));
+                    continue;
+                }
+                let parent = logical_file(&root, base);
+                if !parent.is_file() {
+                    return Err(ResolveError::UnknownModule {
+                        path: group_item_path(base, item),
+                        span: item.name.span,
+                        file,
+                    });
+                }
+                resolved_imports.push(resolved(
+                    import,
+                    parent,
+                    alias,
+                    alias_span,
+                    ImportTarget::Item(item.name.name.clone()),
+                ));
             }
             Ok(resolved_imports)
         }
     }
 }
 
-fn resolved(import: &ImportDecl, path: PathBuf, alias: String, alias_span: Span) -> ResolvedImport {
+fn resolved(
+    import: &ImportDecl,
+    path: PathBuf,
+    alias: String,
+    alias_span: Span,
+    target: ImportTarget,
+) -> ResolvedImport {
     ResolvedImport {
         path,
         alias,
         alias_span,
         declaration_span: import.span,
         public: import.public,
+        target,
     }
 }
 
@@ -406,6 +489,11 @@ fn has_package(root: &Path, package: &str) -> bool {
 }
 
 fn logical_file(root: &Path, segments: &[ImportName]) -> PathBuf {
+    // A single segment is the package root file (`stdlib/<pkg>.loi`). The
+    // parent of a two-segment import is therefore a one-segment path.
+    if segments.len() == 1 {
+        return root.join(format!("{}.loi", segments[0].name));
+    }
     let mut file = root.join(&segments[0].name);
     let last = segments.len() - 1;
     for segment in &segments[1..last] {

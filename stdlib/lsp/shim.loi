@@ -28,7 +28,7 @@ extern flow loi_lsp_read_document
 /// Write the current text of a document to `path`, so the compiler checks the
 /// client's buffer instead of whatever happens to be on disk. Returns false
 /// when the file cannot be created or written.
-open flow lsp_write_document
+open flow write_document
     <- path: [u8]
     <- text: [u8]
     => bool
@@ -36,18 +36,18 @@ open flow lsp_write_document
     => loi_lsp_write_document(path, text) >= 0
 }
 
-/// Delete a shadow written by `lsp_write_document`. Returns false when the
+/// Delete a shadow written by `write_document`. Returns false when the
 /// file does not exist or cannot be removed.
-open flow lsp_remove_document
+open flow remove_document
     <- path: [u8]
     => bool
 {
     => loi_lsp_remove_document(path) == 0
 }
 
-/// Read a document cache written by `lsp_write_document`. The caller's active
+/// Read a document cache written by `write_document`. The caller's active
 /// `protect` region owns the returned buffer; a missing file returns `""`.
-open flow lsp_read_document
+open flow read_document
     <- path: [u8]
     => [u8]
 {
@@ -62,32 +62,4 @@ open flow lsp_read_document
         => ""
     }
     => data
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `lsp_write_document`.
-open flow write_document
-<- path: [u8]
-<- text: [u8]
-=> bool
-{
-    => lsp_write_document(path, text)
-}
-
-/// Short alias of `lsp_remove_document`.
-open flow remove_document
-<- path: [u8]
-=> bool
-{
-    => lsp_remove_document(path)
-}
-
-/// Short alias of `lsp_read_document`.
-open flow read_document
-<- path: [u8]
-=> [u8]
-{
-    => lsp_read_document(path)
 }

@@ -21,7 +21,7 @@ fn write_program(dir: &Path, imports: &[&str], body: &str) -> PathBuf {
     let mut source = String::new();
     for name in imports {
         source.push_str(&format!(
-            "import \"{}\"\n",
+            "open import \"{}\"\n",
             repo_root().join("stdlib").join(name).display()
         ));
     }
@@ -81,7 +81,7 @@ fn file_handle_guard_writes_and_closes_the_file() {
     let dir = test_dir("file-write");
     let path = dir.join("data.txt");
     let body = format!(
-        "open flow main\n    => i32\n{{\n    guard out <- file_open_write(\"{}\") {{\n        written <- file_write(<- out, \"hello guard\\n\")\n        if written != 12 {{ => 1 }}\n    }}\n    => 0\n}}\n",
+        "open flow main\n    => i32\n{{\n    guard out <- open_write(\"{}\") {{\n        written <- write(<- out, \"hello guard\\n\")\n        if written != 12 {{ => 1 }}\n    }}\n    => 0\n}}\n",
         path.display()
     );
     let program = write_program(&dir, &["os.loi"], &body);
@@ -115,7 +115,7 @@ fn file_handle_guard_reads_back_a_file_inside_protect() {
     let path = dir.join("data.txt");
     fs::write(&path, "from disk").expect("fixture should be writable");
     let body = format!(
-        "open flow main\n    => i32\n{{\n    protect {{\n        mut data: [u8]\n        alloc(-> data, u8, 32)\n        guard input <- file_open_read(\"{}\") {{\n            n <- file_read(<- input, <-> data)\n            if n != 9 {{ => 1 }}\n            if not (data[0] == 102 and data[8] == 107) {{ => 2 }}\n        }}\n    }}\n    => 0\n}}\n",
+        "open flow main\n    => i32\n{{\n    protect {{\n        mut data: [u8]\n        alloc(-> data, u8, 32)\n        guard input <- open_read(\"{}\") {{\n            n <- read(<- input, <-> data)\n            if n != 9 {{ => 1 }}\n            if not (data[0] == 102 and data[8] == 107) {{ => 2 }}\n        }}\n    }}\n    => 0\n}}\n",
         path.display()
     );
     let program = write_program(&dir, &["os.loi"], &body);
@@ -137,7 +137,7 @@ fn file_handle_guard_reads_back_a_file_inside_protect() {
 #[test]
 fn tcp_stream_handle_guard_is_released_on_return() {
     let dir = test_dir("tcp-stream");
-    let body = "open flow main\n    => i32\n{\n    guard stream <- tcp_stream_connect(\"127.0.0.1\", 0) {\n        if stream.fd < 0 {\n            => 0\n        }\n        if not tcp_stream_send(<- stream, \"ping\") {\n            => 1\n        }\n    }\n    => 2\n}\n";
+    let body = "open flow main\n    => i32\n{\n    guard stream <- stream_connect(\"127.0.0.1\", 0) {\n        if stream.fd < 0 {\n            => 0\n        }\n        if not stream_send(<- stream, \"ping\") {\n            => 1\n        }\n    }\n    => 2\n}\n";
     let program = write_program(&dir, &["net.loi"], body);
     let checked = check(&program);
     assert!(
@@ -162,7 +162,7 @@ fn tcp_stream_handle_guard_is_released_on_return() {
 #[test]
 fn a_raw_descriptor_is_not_a_guard_resource() {
     let dir = test_dir("raw-descriptor");
-    let body = "open flow main\n    => i32\n{\n    guard fd <- net_tcp_connect(\"127.0.0.1\", 0) {\n    }\n    => 0\n}\n";
+    let body = "open flow main\n    => i32\n{\n    guard fd <- tcp_connect(\"127.0.0.1\", 0) {\n    }\n    => 0\n}\n";
     let program = write_program(&dir, &["net.loi"], body);
     let checked = check(&program);
     assert!(!checked.status.success(), "raw i32 must not be guardable");
@@ -179,7 +179,7 @@ fn a_guarded_file_handle_cannot_be_released_explicitly() {
     let dir = test_dir("double-release");
     let unused = std::env::temp_dir().join("loi-handles-unused.txt");
     let body = format!(
-        "open flow main\n    => i32\n{{\n    guard out <- file_open_write(\"{}\") {{\n        file_release(<-> out)\n    }}\n    => 0\n}}\n",
+        "open flow main\n    => i32\n{{\n    guard out <- open_write(\"{}\") {{\n        file_release(<-> out)\n    }}\n    => 0\n}}\n",
         unused.display()
     );
     let program = write_program(&dir, &["os.loi"], &body);

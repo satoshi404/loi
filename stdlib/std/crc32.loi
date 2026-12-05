@@ -8,7 +8,7 @@
 //!
 //! The 16 reflected table entries are computed by `comptime` flows and packed
 //! two per `u64` into a static slice, so no arena allocation or `protect`
-//! block is needed. `crc32_update` folds raw chunk state, `crc32_extend`
+//! block is needed. `update` folds raw chunk state, `extend`
 //! continues a finished CRC the way zlib's `crc32(crc, buf)` does, and
 //! `crc32_bytes` is the one-shot form with the standard initial and final
 //! XOR values.
@@ -61,7 +61,7 @@ flow crc32_nibble
 
 /// Fold one chunk into a running CRC state. Pass `CRC32_INIT` for the first
 /// chunk and the returned value to the next call.
-open flow crc32_update
+open flow update
     <- state: u32
     <- data: [u8]
     => u32
@@ -78,38 +78,17 @@ open flow crc32_update
 /// Continue an already finalized CRC over another chunk. This matches zlib's
 /// `crc32(crc, buf)`: pass the previously returned CRC and get another final
 /// CRC back, so callers do not need to keep a raw internal state.
-open flow crc32_extend
+open flow extend
     <- crc: u32
     <- data: [u8]
     => u32
 {
-    => crc32_update(crc ^ CRC32_XOROUT, data) ^ CRC32_XOROUT
+    => update(crc ^ CRC32_XOROUT, data) ^ CRC32_XOROUT
 }
 
 open flow crc32_bytes
     <- data: [u8]
     => u32
 {
-    => crc32_update(CRC32_INIT, data) ^ CRC32_XOROUT
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `crc32_update`.
-open flow update
-<- state: u32
-<- data: [u8]
-=> u32
-{
-    => crc32_update(state, data)
-}
-
-/// Short alias of `crc32_extend`.
-open flow extend
-<- crc: u32
-<- data: [u8]
-=> u32
-{
-    => crc32_extend(crc, data)
+    => update(CRC32_INIT, data) ^ CRC32_XOROUT
 }

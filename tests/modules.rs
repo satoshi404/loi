@@ -230,12 +230,12 @@ fn diamond_imports_still_deduplicate() {
     write(
         &dir,
         "left.loi",
-        "import \"leaf.loi\"\nopen flow left\n    => i32\n{\n    => leaf()\n}\n",
+        "open import \"leaf.loi\"\nopen flow left\n    => i32\n{\n    => leaf()\n}\n",
     );
     write(
         &dir,
         "right.loi",
-        "import \"leaf.loi\"\nopen flow right\n    => i32\n{\n    => leaf()\n}\n",
+        "open import \"leaf.loi\"\nopen flow right\n    => i32\n{\n    => leaf()\n}\n",
     );
     let main = write(
         &dir,

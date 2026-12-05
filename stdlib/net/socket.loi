@@ -3,7 +3,7 @@
 //! Import through the package root or directly:
 //!
 //! ```loi
-//! import "stdlib/net.loi"          // net::net_tcp_connect
+//! import "stdlib/net.loi"          // net::tcp_connect
 //! import "stdlib/net/socket.loi"   // fine-grained import
 //! ```
 //!
@@ -34,18 +34,18 @@ open extern flow loi_net_recv
     => i64
 
 /// Connect to a numeric IPv4 host. Returns -1 on failure.
-open flow net_tcp_connect
+open flow tcp_connect
     <- host: cstr
     <- port: u32
     => i32
 {
-    if not net_port_is_valid(port) {
+    if not address::port_is_valid(port) {
         => -1
     }
     => loi_net_tcp_connect(host, port)
 }
 
-open flow net_close
+open flow close
     <- fd: i32
 {
     if fd >= 0 {
@@ -54,7 +54,7 @@ open flow net_close
 }
 
 /// Send every byte of `data`; returns false on a short write or error.
-open flow net_send
+open flow send
     <- fd: i32
     <- data: [u8]
     => bool
@@ -68,7 +68,7 @@ open flow net_send
 
 /// Read up to `data.len` bytes into the caller's buffer; a negative descriptor
 /// yields 0 without calling C.
-open flow net_recv
+open flow recv
     <- fd: i32
     <-> data: [u8]
     => i64
@@ -77,41 +77,4 @@ open flow net_recv
         => 0
     }
     => loi_net_recv(fd, <-> data)
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `net_tcp_connect`.
-open flow tcp_connect
-<- host: cstr
-<- port: u32
-=> i32
-{
-    => net_tcp_connect(host, port)
-}
-
-/// Short alias of `net_close`.
-open flow close
-<- fd: i32
-{
-    net_close(fd)
-}
-
-/// Short alias of `net_send`.
-open flow send
-<- fd: i32
-<- data: [u8]
-=> bool
-{
-    => net_send(fd, data)
-}
-
-/// Short alias of `net_recv`.
-open flow recv
-<- fd: i32
-<-> data: [u8]
-=> i64
-{
-    => net_recv(fd, <-> data)
 }

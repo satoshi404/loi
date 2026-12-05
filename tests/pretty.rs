@@ -23,11 +23,11 @@ fn reference_program_round_trips() {
 
 #[test]
 fn formats_import_aliases_and_qualified_names_stably() {
-    let source = "import \"stdlib/math.loi\" as m\nflow main\n    <- p: m::Point\n    => i32\n{\n    v <- m::math_sum<i32>([i32: 1, 2])\n    => v\n}\n";
+    let source = "import \"stdlib/math.loi\" as m\nflow main\n    <- p: m::Point\n    => i32\n{\n    v <- m::sum<i32>([i32: 1, 2])\n    => v\n}\n";
     let formatted = assert_format_stable(source);
     assert!(formatted.contains("import \"stdlib/math.loi\" as m"));
     assert!(formatted.contains("m::Point"));
-    assert!(formatted.contains("m::math_sum<i32>"));
+    assert!(formatted.contains("m::sum<i32>"));
 }
 
 #[test]

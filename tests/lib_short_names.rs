@@ -23,11 +23,11 @@ fn test_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// Aliases introduced after the logical-import work. Prefixed names are not
-/// listed: they are the compatibility surface and are covered by existing
-/// tests. A `view` alias is deliberately absent (it would shadow the built-in
-/// call inside `std/vec.loi`).
-fn planned_aliases() -> Vec<(&'static str, &'static [&'static str])> {
+/// The public short names of each narrow module. Prefixed exceptions are not
+/// listed because they are not redundant: `len`, `view` and `clone` are
+/// intrinsic or reserved, and `*_release` follows the checker's cleanup
+/// convention. `view` is deliberately absent from this inventory.
+fn short_names() -> Vec<(&'static str, &'static [&'static str])> {
     vec![
         ("std/fmt.loi", &["label", "line", "parens"]),
         (
@@ -171,10 +171,10 @@ fn planned_aliases() -> Vec<(&'static str, &'static [&'static str])> {
             "os/env.loi",
             &["pid", "has_env", "env_i32", "env", "errno", "exit"],
         ),
-        (
-            "os/file.loi",
-            &["release", "open_read", "open_write", "read", "write"],
-        ),
+        // `file_release`, `process_release` and `tcp_stream_release` keep
+        // their prefix: the checker derives `guard` cleanup names as
+        // `<shape>_release`, so shortening them would break release flows.
+        ("os/file.loi", &["open_read", "open_write", "read", "write"]),
         (
             "os/path.loi",
             &["is_absolute", "file_name", "parent", "extension"],
@@ -183,7 +183,6 @@ fn planned_aliases() -> Vec<(&'static str, &'static [&'static str])> {
         (
             "os/process.loi",
             &[
-                "release",
                 "spawn_args",
                 "spawn",
                 "ok",
@@ -204,12 +203,7 @@ fn planned_aliases() -> Vec<(&'static str, &'static [&'static str])> {
         ("net/socket.loi", &["tcp_connect", "close", "send", "recv"]),
         (
             "net/tcp.loi",
-            &[
-                "stream_release",
-                "stream_connect",
-                "stream_send",
-                "stream_recv",
-            ],
+            &["stream_connect", "stream_send", "stream_recv"],
         ),
         (
             "net/udp.loi",
@@ -291,8 +285,8 @@ fn planned_aliases() -> Vec<(&'static str, &'static [&'static str])> {
     ]
 }
 
-fn is_declared(source: &str, alias: &str) -> bool {
-    let needle = format!("open flow {alias}");
+fn is_declared(source: &str, name: &str) -> bool {
+    let needle = format!("open flow {name}");
     source.lines().any(|line| {
         let line = line.trim_start();
         line == needle
@@ -302,22 +296,18 @@ fn is_declared(source: &str, alias: &str) -> bool {
 }
 
 #[test]
-fn planned_short_aliases_are_declared() {
+fn short_names_are_declared() {
     let mut missing = Vec::new();
-    for (file, aliases) in planned_aliases() {
+    for (file, names) in short_names() {
         let path = repo_lib().join(file);
         let source = fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path:?}: {error}"));
-        for alias in aliases {
-            if !is_declared(&source, alias) {
-                missing.push(format!("{}::{}", file.trim_end_matches(".loi"), alias));
+        for name in names {
+            if !is_declared(&source, name) {
+                missing.push(format!("{}::{}", file.trim_end_matches(".loi"), name));
             }
         }
     }
-    assert!(
-        missing.is_empty(),
-        "missing aliases: {}",
-        missing.join(", ")
-    );
+    assert!(missing.is_empty(), "missing names: {}", missing.join(", "));
 }
 
 #[test]
@@ -335,7 +325,7 @@ fn broad_package_roots_still_load() {
     ];
     for root in roots {
         let source = format!(
-            "import \"{}\"\nopen flow main\n    => i32\n{{\n    => 0\n}}\n",
+            "open import \"{}\"\nopen flow main\n    => i32\n{{\n    => 0\n}}\n",
             repo_lib().join(root).display()
         );
         fs::write(dir.join("main.loi"), source).expect("source should be writable");
@@ -354,13 +344,13 @@ fn broad_package_roots_still_load() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-const NARROW_SOURCE: &str = "import std::{vec, str, slice, iter, map, hash, ctype, crc32, random, fmt}\n\
-                             import core::{option, result, cmp, mem, ops}\n\
-                             import math::{generic, integer}\n\
-                             import runtime::{arena, hooks}\n\
-                             import encoding::json\n\
-                             import os::{path, env, time}\n\
-                             import net::address\n\
+const NARROW_SOURCE: &str = "open import std::{vec, str, slice, iter, map, hash, ctype, crc32, random, fmt}\n\
+                             open import core::{option, result, cmp, mem, ops}\n\
+                             open import math::{generic, integer}\n\
+                             open import runtime::{arena, hooks}\n\
+                             open import encoding::json\n\
+                             open import os::{path, env, time}\n\
+                             open import net::address\n\
                              open flow main\n\
                              {\n\
                                  protect {\n\
@@ -402,7 +392,7 @@ const NARROW_SOURCE: &str = "import std::{vec, str, slice, iter, map, hash, ctyp
                              }\n";
 
 #[test]
-fn representative_aliases_resolve_in_narrow_imports() {
+fn representative_short_names_resolve_in_narrow_imports() {
     let dir = test_dir("narrow");
     fs::write(dir.join("main.loi"), NARROW_SOURCE).expect("source should be writable");
     let output = Command::new(loi())
@@ -424,12 +414,12 @@ fn representative_aliases_resolve_in_narrow_imports() {
 }
 
 #[test]
-fn aliases_build_and_run_across_packages() {
+fn short_names_build_and_run_across_packages() {
     let dir = test_dir("build");
-    let source = "import std::convert\n\
-                  import std::fmt\n\
-                  import std::str\n\
-                  import math::generic\n\
+    let source = "open import std::convert\n\
+                  open import std::fmt\n\
+                  open import std::str\n\
+                  open import math::generic\n\
                   open flow main\n\
                   {\n\
                       protect {\n\
@@ -461,5 +451,88 @@ fn aliases_build_and_run_across_packages() {
         .output()
         .expect("built program should run");
     assert_eq!(String::from_utf8_lossy(&run.stdout), "sum=6\n");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn mixed_packages_require_qualification_for_shared_short_names() {
+    let dir = test_dir("mixed-new");
+    let source = format!(
+        "open import \"{}\"\n\
+         open import \"{}\"\n\
+         \n\
+         open flow main\n\
+             => i32\n\
+         {{\n\
+             protect {{\n\
+                 mut v: Vec<i32>\n\
+                 new<i32>(-> v)\n\
+             }}\n\
+             => 0\n\
+         }}\n",
+        repo_lib().join("std.loi").display(),
+        repo_lib().join("json.loi").display()
+    );
+    fs::write(dir.join("main.loi"), source).expect("source should be writable");
+    let output = Command::new(loi())
+        .args([
+            "check",
+            "main.loi",
+            "--lib-dir",
+            repo_lib().to_str().unwrap(),
+        ])
+        .current_dir(&dir)
+        .output()
+        .expect("loi should run");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "unqualified `new` must be ambiguous: {text}"
+    );
+    assert!(
+        text.contains("ambiguous name 'new'")
+            && text.contains("vec::new")
+            && text.contains("json::new"),
+        "unexpected diagnostics: {text}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn shared_assert_name_requires_qualification() {
+    let dir = test_dir("mixed-assert");
+    let source = format!(
+        "open import \"{}\"\n\
+         open import \"{}\"\n\
+         \n\
+         open flow main\n\
+             => i32\n\
+         {{\n\
+             assert(true, \"ok\")\n\
+             => 0\n\
+         }}\n",
+        repo_lib().join("std.loi").display(),
+        repo_lib().join("runtime.loi").display()
+    );
+    fs::write(dir.join("main.loi"), source).expect("source should be writable");
+    let output = Command::new(loi())
+        .args([
+            "check",
+            "main.loi",
+            "--lib-dir",
+            repo_lib().to_str().unwrap(),
+        ])
+        .current_dir(&dir)
+        .output()
+        .expect("loi should run");
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !output.status.success(),
+        "unqualified `assert` must be ambiguous: {text}"
+    );
+    assert!(
+        text.contains("ambiguous name 'assert'"),
+        "unexpected diagnostics: {text}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

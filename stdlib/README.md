@@ -77,7 +77,7 @@ FASE 5 adds `build/exec.loi`, also opt-in. `exec::run_project(project, program)`
 validates the project, obtains the deterministic order from `order::order_project`
 and visits one node at a time. For a target it checks `cache::needs_build`,
 creates only the declared output/objects directories, calls the compiler through
-`process_spawn_args` with an explicit argument vector, forwards stdout/stderr and
+`spawn_args` with an explicit argument vector, forwards stdout/stderr and
 writes the manifest only after a zero exit status. Artifacts are descriptors and
 are skipped. Tasks use a closed vocabulary: `operation` stays `noop` or
 `generate`, while `set_task_action` selects `noop`, `write`, `copy` or `concat`,
@@ -104,7 +104,7 @@ turns one declared file into a public Loi byte array named `_loi_embed_<id>`
 (`open <symbol>: [u8] <- [u8: ...]`); the generated output must be declared as a
 target input so a change invalidates the target. `model::test` declares a Loi
 program compiled to `output/tests/<id>`; `exec::run_tests(project, program,
-filter)` compiles through `process_spawn_args`, always executes the binary even
+filter)` compiles through `spawn_args`, always executes the binary even
 when compilation is cached, forwards output and commits the task manifest only
 after a zero exit. An empty filter runs every test in declaration order; a
 non-empty filter names exactly one. `model::install` copies one declared input
@@ -157,24 +157,31 @@ summary and `development/PROGRESS.md` for the phase evidence and limitations.
 | Processes | `process.loi` | none | C11 only: `process_shim.c` |
 | LSP helpers | `lsp.loi` | `lsp/protocol.loi`, `lsp/shim.loi` | C11 only: `lsp_shim.c`, plus stdio via JSON-RPC |
 
-`std/fmt.loi` exposes short aliases `label`, `line` and `parens` next to the
-original `fmt_*` flows, so `import std::fmt` reads `fmt::line(...)` instead of
-`fmt::fmt_line(...)`. The convention now covers narrow modules across the
-packages: `std::vec` has `new`, `size`, `push`, `get` and `sort`, `core::option`
-has `some`/`unwrap`, `math::generic` has `min`/`sum`, and so on. Each alias is a
-thin wrapper; prefixed flows, generated symbols and broad package imports are
-unchanged. A few names are intentionally absent: `len` is an intrinsic (so
-`vec::size`), `view`/`clone` are reserved, and `bytes`, `copy`, `root`, `state`,
-`crc32::bytes` and `map::str_len`/`str_contains` collide in a broad root or
-with locals in another module. Imported aliases are program-wide declarations,
+Across the narrow modules the public API uses the short name, because the module
+already supplies the namespace: `import std::fmt` gives `fmt::label`,
+`fmt::line` and `fmt::parens`, `std::vec` gives `vec::new`, `vec::size`,
+`vec::push`, `vec::get` and `vec::sort`, `core::option` gives
+`option::some`/`option::unwrap`, `math::generic` gives `min`/`sum`, and so on.
+The prefixed duplicates (`fmt_line`, `vec_new`, ...) were removed. Broad package
+roots re-export the same short names, so `std::line(...)` still works after
+importing `stdlib/std.loi`. A few prefixed names stay because they are not
+redundant: `len` is an intrinsic (hence `vec::size`), `view` and `clone` are
+reserved, `file_release`, `process_release` and `tcp_stream_release` follow the
+checker's `<shape>_release` cleanup convention, and names such as `bytes`,
+`copy`, `root` and `state` would collide in a broad root or with locals in
+another module. A few short names are shared by two packages (`new` in
+`std::vec`/`json`, `assert` in `std`/`runtime`, `eq` in `core`/`std`, `none`
+in `option`/`hooks`, `ok` in `result`/`process`, `clamp_f64` in `std`/`math`);
+they stay module-resolved, so a program that opens both packages must qualify
+them (`vec::new`, `std::assert`). Short names are program-wide declarations,
 so narrow imports remain the recommended style.
 
-`os_pid`, `os_exit`, `io_close` and `net_close` bind directly to libc
+`pid`, `exit`, `io_close` and `close` bind directly to libc
 (`getpid`, `exit`, `close`) through `extern flow ... as`. The C11 backend still
 links the package shims for env/file/cache, TCP, stdio, process and LSP; the
 LLVM backend defines the env, file, TCP and stdio externs itself, so those
-imports need no `--c-source`. `os_path_exists` / `path_exists` in `os/file.loi`
-takes a runtime byte-slice path and returns `false` for a missing entry through
+imports need no `--c-source`. `path_exists` in `os/file.loi` takes a runtime
+byte-slice path and returns `false` for a missing entry through
 `loi_os_path_exists`. No whole shim file has been removed: the remaining C
 functions perform ABI conversion, state ownership or process work and stay as
 the C11 parity oracle.
@@ -187,8 +194,8 @@ and `std`. Vendored bindings under `../vendor/` are separate packages.
 `encoding/base64.loi` adds RFC 4648 encoding and decoding in pure Loi. Both
 flows allocate their result in the caller's `protect` region; decoding rejects
 non-alphabet bytes, misplaced padding and lengths that are not a multiple of
-four. `base64_encode` / `base64_decode` work from the broad package or the
-narrow module, while `base64::encode` / `base64::decode` are the short aliases
+four. `encode` / `decode` work from the broad package or the
+narrow module; `base64::encode` / `base64::decode` are the same declarations
 after importing `stdlib/base64.loi`. Both files bind the alias `base64`, so
 import only one of them per module. It needs no C shim; see `../tests/base64.rs`
 for round-trip tests over every padding length and invalid input.

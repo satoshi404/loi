@@ -16,3 +16,5 @@ __pycache__/
 
 
 /windows_playground/
+# Transient language-server staging files must never be committed.
+stdlib/.loi-lsp-*

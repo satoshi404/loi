@@ -8,7 +8,7 @@
 // with `quote`/`unquote`/`splice`, official `Option<T>`, deep `clone`, a zero-copy
 // `view`, structural comparison, and the `format` intrinsic. All allocation
 // stays inside the caller's `protect` region.
-import "../stdlib/option.loi"
+open import "../stdlib/option.loi"
 
 open mark Level { Info, Warn }
 
@@ -47,11 +47,11 @@ flow maybe_code
 {
     if event.code == 0 {
         mut none: Option<u64>
-        option_none<u64>(-> none)
+        none<u64>(-> none)
         => none
     }
     mut some: Option<u64>
-    option_some<u64>(event.code, -> some)
+    some<u64>(event.code, -> some)
     => some
 }
 
@@ -72,10 +72,10 @@ open flow main
         line <- format("{} code={}\n", label, event.code)
         print(line)
         found <- maybe_code(event)
-        if not option_is_some<u64>(found) {
+        if not is_some<u64>(found) {
             => 3
         }
-        if option_unwrap<u64>(found) != 200 {
+        if unwrap<u64>(found) != 200 {
             => 4
         }
     }

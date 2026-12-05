@@ -713,7 +713,7 @@ fn lsp_publish_diagnostics_outside_protect_is_rejected() {
     fs::write(
         &program,
         format!(
-            "import \"{}/lsp.loi\"\n\nopen flow main\n    => i32\n{{\n    text: [u8] <- \"[]\"\n    uri: [u8] <- \"file:///x.loi\"\n    lsp_publish_diagnostics(uri, text)\n    => 0\n}}\n",
+            "open import \"{}/lsp.loi\"\n\nopen flow main\n    => i32\n{{\n    text: [u8] <- \"[]\"\n    uri: [u8] <- \"file:///x.loi\"\n    publish_diagnostics(uri, text)\n    => 0\n}}\n",
             repo_root().join("stdlib").to_string_lossy()
         ),
     )

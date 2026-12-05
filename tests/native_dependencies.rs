@@ -229,7 +229,7 @@ fn auto_c_source_reports_two_packages_defining_one_symbol() {
     write(
         &dir,
         "main.loi",
-        "import a::ffi as a\nimport b::ffi as b\nopen flow main\n    => i32\n{\n    => a::loi_a_answer() + b::loi_b_answer()\n}\n",
+        "import a::ffi as a\nopen import b::ffi as b\nopen flow main\n    => i32\n{\n    => a::loi_a_answer() + b::loi_b_answer()\n}\n",
     );
     let output = build_in(&dir, &["-o", "app", "--auto-c-source"]);
     let text = stderr(&output);

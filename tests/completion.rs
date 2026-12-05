@@ -88,7 +88,8 @@ fn completion_filters_by_prefix_and_declaration_position() {
 
 #[test]
 fn completion_uses_an_import_alias_as_a_module_name() {
-    let source = "import \"stdlib/std.loi\" as standard\n\nflow main => i32 {\n    => sta\n}\n";
+    let source =
+        "open import \"stdlib/std.loi\" as standard\n\nflow main => i32 {\n    => sta\n}\n";
     let output = check(source, 4, 10);
     let json = String::from_utf8(output.stdout.clone()).expect("UTF-8 JSON");
     let items = labels(&output);

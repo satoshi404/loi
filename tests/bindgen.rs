@@ -55,7 +55,7 @@ fn run_bindgen(dir: &Path) {
 }
 
 const PROBE: &str = r#"
-import "sample.loi"
+open import "sample.loi"
 
 open flow main
     => i32

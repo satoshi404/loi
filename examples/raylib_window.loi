@@ -1,6 +1,6 @@
 // Janela simples com raylib.
 // Build: veja o comando no fim do arquivo.
-import "../vendor/raylib/raylib.loi"
+open import "../vendor/raylib/raylib.loi"
 
 open flow main
     => i32

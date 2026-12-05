@@ -206,7 +206,7 @@ fn jsonrpc_read_frame_rejects_a_header_without_content_length() {
     let program = write_program(
         &dir,
         format!(
-            "import \"{}/jsonrpc.loi\"\n\nopen flow main\n    => i32\n{{\n    protect {{\n        mut body: [u8]\n        ok <- jsonrpc_read_frame(-> body)\n        if ok {{\n            print(\"unexpected frame\\n\")\n            => 1\n        }}\n        print(\"no-frame\\n\")\n    }}\n    => 0\n}}\n",
+            "open import \"{}/jsonrpc.loi\"\n\nopen flow main\n    => i32\n{{\n    protect {{\n        mut body: [u8]\n        ok <- read_frame(-> body)\n        if ok {{\n            print(\"unexpected frame\\n\")\n            => 1\n        }}\n        print(\"no-frame\\n\")\n    }}\n    => 0\n}}\n",
             repo_root().join("stdlib").to_string_lossy()
         ),
     );
@@ -223,7 +223,7 @@ fn jsonrpc_parse_request_outside_protect_is_rejected() {
     let program = write_program(
         &dir,
         format!(
-            "import \"{}/jsonrpc.loi\"\n\nopen flow main\n    => i32\n{{\n    body: [u8] <- \"{{}}\"\n    mut request: JsonRpcRequest\n    ok <- jsonrpc_parse_request(body, -> request)\n    print_int(ok as i32)\n    => 0\n}}\n",
+            "open import \"{}/jsonrpc.loi\"\n\nopen flow main\n    => i32\n{{\n    body: [u8] <- \"{{}}\"\n    mut request: JsonRpcRequest\n    ok <- parse_request(body, -> request)\n    print_int(ok as i32)\n    => 0\n}}\n",
             repo_root().join("stdlib").to_string_lossy()
         ),
     );

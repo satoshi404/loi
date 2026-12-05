@@ -58,7 +58,7 @@ restantes permanecem no caminho C11 de compatibilidade/oracle.
 ### Concluído nesta frente
 
 - [x] `stdlib/encoding/base64.loi` implementa RFC 4648 inteiramente em Loi,
-      com `base64_encode` / `base64_decode` e os aliases `base64::encode` /
+      com `encode` / `decode` e os aliases `base64::encode` /
       `base64::decode`; `stdlib/base64.loi` é a fachada de compatibilidade.
       Sem C shim; testes de round-trip, vetores e entrada inválida em
       `tests/base64.rs`.

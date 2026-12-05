@@ -10,30 +10,30 @@
 //!     --c-source stdlib/stdio_shim.c && ./package_encoding_c
 //! ```
 
-import "../stdlib/encoding.loi"
-import "../stdlib/base64.loi"
+open import "../stdlib/encoding.loi"
+open import "../stdlib/base64.loi"
 
 open flow main
     => i32
 {
     protect {
         mut doc: JsonDoc
-        encoding::json_new(-> doc)
-        root <- encoding::json_new_object(<-> doc)
-        workers <- encoding::json_new_u64(<-> doc, 8)
-        encoding::json_object_set(<-> doc, root, "workers", workers)
-        name <- encoding::json_new_string(<-> doc, "worker pool")
-        encoding::json_object_set(<-> doc, root, "name", name)
-        encoding::json_set_root(<-> doc, root)
+        encoding::new(-> doc)
+        root <- encoding::new_object(<-> doc)
+        workers <- encoding::new_u64(<-> doc, 8)
+        encoding::object_set(<-> doc, root, "workers", workers)
+        name <- encoding::new_string(<-> doc, "worker pool")
+        encoding::object_set(<-> doc, root, "name", name)
+        encoding::set_root(<-> doc, root)
 
-        text <- encoding::json_stringify(doc)
+        text <- encoding::stringify(doc)
         mut parsed: JsonDoc
-        if not encoding::json_parse(text, -> parsed) {
+        if not encoding::parse(text, -> parsed) {
             print("could not parse generated JSON\n")
             => 1
         }
-        node <- encoding::json_object_get(parsed, encoding::json_root(parsed), "workers")
-        if encoding::json_number_i64(parsed, node) != 8 {
+        node <- encoding::object_get(parsed, encoding::json_root(parsed), "workers")
+        if encoding::number_i64(parsed, node) != 8 {
             print("wrong worker count\n")
             => 2
         }

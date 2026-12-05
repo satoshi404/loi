@@ -175,7 +175,7 @@ fn stdio_library_reports_a_short_read_at_eof() {
     let dir = test_dir("short-read");
     let program = write_program(
         &dir,
-        r#"import "LIB/stdio.loi"
+        r#"open import "LIB/stdio.loi"
 
 open flow main
     => i32
@@ -183,10 +183,10 @@ open flow main
     protect {
         mut data: [u8]
         alloc(-> data, u8, 8)
-        got <- stdio_read_exact(<-> data)
+        got <- read_exact(<-> data)
         printf("got=%lld:", got)
-        stdio_write_all(view(data, 0, got as u64))
-        stdio_flush()
+        write_all(view(data, 0, got as u64))
+        flush()
     }
     => 0
 }
@@ -213,13 +213,13 @@ fn stdio_library_rejects_a_non_writable_read_buffer() {
     let dir = test_dir("readonly-buffer");
     let program = write_program(
         &dir,
-        r#"import "LIB/stdio.loi"
+        r#"open import "LIB/stdio.loi"
 
 open flow main
     => i32
 {
     data: [u8] <- [u8: 1, 2, 3]
-    got <- stdio_read_exact(<- data)
+    got <- read_exact(<- data)
     print_int(got)
     => 0
 }

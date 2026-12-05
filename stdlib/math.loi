@@ -6,8 +6,8 @@
 //! import "stdlib/math/float.loi"     // fine-grained import
 //! import "stdlib/math/matrix.loi"    // matrix helpers
 //!
-//! half <- math::math_lerp(0.0, 1.0, 0.5)
-//! m <- math::math_mat_identity(3)
+//! half <- math::lerp(0.0, 1.0, 0.5)
+//! m <- math::mat_identity(3)
 //! ```
 //!
 //! No I/O, no allocation and no C shim live in `math`.

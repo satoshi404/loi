@@ -11,6 +11,53 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Nomes curtos sem duplicatas prefixadas (`2026-12-05`):**
+  as 228 funções que ainda tinham simultaneamente um nome prefixado e um alias
+  curto foram consolidadas na forma curta: o wrapper foi apagado e a
+  implementação passou a usar o nome curto (`str_trim`→`trim`, `os_env`→`env`,
+  `vec_new`→`new`, `json_parse`→`parse`…). Cada operação passa a ter um único
+  nome público (`str::trim`, `os::env`, `vec::new`), e stdlib, testes, exemplos,
+  benchmarks e documentação foram atualizados. Três fluxos mantêm o prefixo
+  porque o checker deriva o cleanup de `guard` como `<shape>_release`:
+  `file_release`, `process_release` e `tcp_stream_release` (os aliases
+  `release`/`stream_release` foram removidos). `len`, `view` e `clone` são
+  intrínsecos/reservados, e `str_find`/`str_reverse` colidiriam com
+  `vec::find`/`vec::reverse` na raiz larga, por isso continuam prefixados.
+  `examples/lsp_server.loi` qualifica `vec::new` onde `json::new` também está
+  aberto. Docs: `SINTAXE.md` §13/§14, `stdlib/README.md`,
+  `stdlib/encoding/base64.loi`, `development/DECISIONS.md`. Testes ajustados aos
+  nomes/símbolos finais: `lib_short_names`, `header`, `lib`, `cli`, `jsonrpc`,
+  `lsp`.
+- **Revisão do corte de prefixos (`2026-12-05`):**
+  revisão do refactor encontrou chamadas antigas fora da suíte: os seis
+  `benchmark/*.loi` ainda usavam `import` a contar com nomes nus (parados desde
+  o contrato de escopo estrito) e passaram a `open import`, com alias explícito
+  onde o ficheiro tem o mesmo nome do módulo (`crc32_api`, `hash_api`,
+  `random_api`). `map_str_contains` passou a `str_contains` para alinhar com
+  `str_get`/`str_set`; `map_str_len` mantém-se porque `str_len` colide com
+  `std/str.loi` na raiz larga. Docs corrigidas: listas duplicadas
+  (`label`/`label`, `path_exists`/`path_exists`), a linha `map_str_*` e o
+  parágrafo que ainda dizia que a stdlib mantinha `math_*`/`vec_*`/`json_*`.
+  Testes obsoletos `long_names_still_work_after_the_aliases_are_added`
+  removidos (passaram a testar os mesmos nomes curtos), `*_aliases.rs`
+  renomeados para `*_short_names.rs` e dois testes novos fixam a ambiguidade
+  em imports mistos (`new` em `std`/`json`, `assert` em `std`/`runtime`): o
+  compilador qualifica/mangleia corretamente, mas exige `vec::new`/`std::assert`
+  na fonte.
+- **Contrato de módulos e importação de item (`2026-12-05`):**
+  `import` deixou de expor nomes não qualificados. O resolver só aceita um nome
+  sem qualificador no próprio módulo, num item importado explicitamente ou num
+  módulo trazido por `open import` (transitivo); caso contrário o diagnóstico diz
+  onde escrever `os::env` ou `open import os`. `import pkg::item [as nome]`
+  liga um item público, com o ficheiro a vencer sempre que existe
+  `stdlib/pkg/item.loi`; `open import` de um item é rejeitado porque não há
+  superfície para reexportar. `guard` resolve o release sintetizado no mesmo
+  namespace da chamada, locais/parâmetros sombreiam imports, e ficheiros passados
+  juntos no CLI continuam a ver-se sem import. Código: `src/imports.rs`,
+  `src/modules.rs`, `src/main.rs`. Testes: `tests/module_contract.rs` (18 casos,
+  escritos primeiro), stdlib e exemplos migrados para `open import`/qualificação,
+  testes de panic alinhados com `panic: <msg>` + localização. Docs: `SINTAXE.md`
+  §13, `development/LOI_SPEC.md` §4.8, `README.md`, `website/docs.html`.
 - **Imports da toolchain no editor (`2026-12-04`):**
   o LSP roda `loi check` sem flags, então um projeto criado por `loi init`
   mostrava `unknown package 'build'` ao abrir `build.loi` no Neovim, embora
@@ -62,8 +109,8 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   As cores de runtime seguem `CLICOLOR_FORCE`, `NO_COLOR` e detecção de
   terminal; o backend LLVM imprime o mesmo texto sem ANSI porque IR textual
   não consegue habilitar virtual terminal no Windows. A stdlib ganhou
-  `stdlib/std/color.loi`: `color_wrap`/`paint`, `color_reset`/`reset`,
-  `color_styled`/`styled`, cores nomeadas, estilos e `color_rgb`/`rgb`, todos
+  `stdlib/std/color.loi`: `paint`/`paint`, `reset`/`reset`,
+  `styled`/`styled`, cores nomeadas, estilos e `rgb`/`rgb`, todos
   puros e alocados no `protect` do chamador; `examples/std_color.loi` mostra o
   uso.
   Código: `src/diagnostic.rs`, `src/codegen.rs`, `src/llvm.rs`, `src/main.rs`,
@@ -404,9 +451,9 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   Novo módulo de matrizes em `stdlib/math/matrix.loi`, seguindo o padrão dos
   módulos existentes em `math/` (apenas arquivo em subpasta, sem `.loi` solto
   na raiz). Implementa operações sobre matrizes `f64` em armazenamento
-  linha-major: `math_mat_create`, `math_mat_rows`, `math_mat_cols`,
-  `math_mat_get`, `math_mat_set`, `math_mat_identity`, `math_mat_transpose`,
-  `math_mat_mul`, `math_mat_alloc`, com short aliases `mat_create`, `mat_rows`,
+  linha-major: `mat_create`, `mat_rows`, `mat_cols`,
+  `mat_get`, `mat_set`, `mat_identity`, `mat_transpose`,
+  `mat_mul`, `math_mat_alloc`, com short aliases `mat_create`, `mat_rows`,
   `mat_cols`, `mat_get`, `mat_set`, `mat_identity`, `mat_transpose`, `mat_mul`.
   Nenhum C shim, nenhuma I/O, nenhuma alocação direta (usa `alloc` dentro de
   `protect` do chamador). `math.loi` atualizado para re-exportar o novo módulo
@@ -490,7 +537,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `cargo test --test front4_make -- --nocapture` → 1 teste falhou no `fs::copy`
   do primeiro exemplo; `cargo test --test errors error_corpus_matches_expected_short_output -- --nocapture` → falhou com
   `cannot read .../contracts_double_reference.expected: No such file or directory`.
-  Probe adicional mostrou que os construtores `map_int_new`/`map_str_new` usam
+  Probe adicional mostrou que os construtores `int_new`/`str_new` usam
   `alloc(-> m.keys, ...)`, rejeitado pelo LLVM com `'alloc' requires a binding`;
   os exemplos inicializam os mapas com `alloc` em bindings locais e atribuição
   dos campos, sem mudar a stdlib.
@@ -643,7 +690,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `stdlib/base64.loi` expõe os aliases `base64::encode` / `base64::decode`;
   `stdlib/encoding.loi` voltou a importar um módulo existente. Relógio passou a
   usar os intrinsics `clock_time` / `sleep_ms`, registrados no checker, no
-  gerador C11 e no LLVM; `stdlib/os/time.loi` mantém `os_unix_time` / `os_sleep`
+  gerador C11 e no LLVM; `stdlib/os/time.loi` mantém `unix_time` / `sleep`
   e `loi_os_unix_time` / `loi_os_sleep_ms` saíram de `stdlib/os_shim.c`. O prelude
   C11 define `_POSIX_C_SOURCE 200809L` e o LLVM usa `time`/`nanosleep` direto.
   Arquivos: `src/checker.rs`, `src/codegen.rs`, `src/llvm.rs`,
@@ -733,7 +780,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   failing-first em `tests/build_phase7.rs` com `unknown module 'build::config'`;
   durante a implementação apareceram assinaturas antigas de `artifact_key` nos
   testes, dependência transitiva que não invalidava o downstream e símbolo C de
-  `process_spawn` ausente em scripts que importam `build::exec`. Todos foram
+  `spawn` ausente em scripts que importam `build::exec`. Todos foram
   corrigidos sem remover testes antigos. Com
   `export PATH=/root/.cargo/bin:$PATH RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo test --test build_phase7 -- --nocapture`
   → **9 passed; 0 failed; 0 ignored**, cobrindo defaults de toolchain,
@@ -776,7 +823,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   arquivos para o destino declarado; o hash da task inclui caminhos e bytes
   dessa árvore. `embed_file` gera `open <symbol>: [u8] <- [u8: ...]` para um
   único arquivo, com símbolo padrão `_loi_embed_<id>`. `test` compila por
-  `process_spawn_args`, sempre executa o binário mesmo com cache de compilação e
+  `spawn_args`, sempre executa o binário mesmo com cache de compilação e
   grava o manifesto apenas após sucesso; `run_tests` aceita filtro vazio (todos)
   ou um id exato. `install` copia um arquivo declarado para dentro do projeto,
   preservando bits de permissão; `clean` remove apenas caminhos declarados.
@@ -888,7 +935,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `order::order_project` e visita um nó por vez, na ordem determinística. Para
   cada target, `run_target` consulta `cache::needs_build`, cria somente os
   diretórios de saída/objetos declarados, invoca o compilador por
-  `process_spawn_args` com um vetor explícito de argumentos (sem string de
+  `spawn_args` com um vetor explícito de argumentos (sem string de
   shell), encaminha stdout/stderr e grava o manifesto apenas com exit zero.
   A falha para imediatamente, sem tocar manifestos, e nenhum target posterior
   roda com dependências incompletas. As operações estruturadas `noop` e
@@ -1084,7 +1131,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   runner usa `LOI_BUILD_TARGET`, `LOI_BUILD_PROFILE` e `LOI_BUILD_REBUILD`, grava
   em `output/` e mantém `output/.loi-build-cache`. `loi build --obj-dir DIR`
   concentra objetos/headers e força o pipeline multi-objeto mesmo com uma
-  fonte. `stdlib/os/file.loi` ganhou `os_path_exists` / `path_exists`, apoiado em
+  fonte. `stdlib/os/file.loi` ganhou `path_exists` / `path_exists`, apoiado em
   `loi_os_path_exists` em `stdlib/os_shim.c`. Arquivos: `src/main.rs`,
   `tests/cli.rs`, `stdlib/build.loi`, `stdlib/os/file.loi`, `stdlib/os_shim.c`,
   `.gitignore`, `README.md`, `SINTAXE.md`, `website/docs.html`, `stdlib/README.md`,
@@ -1099,7 +1146,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `loi: view range out of bounds at 34:17`; o cache com apenas caminhos das
   fontes imprimia `[make] up to date` após editar a fonte; sem o
   `stdlib/process_shim.c` explícito, o linker reportava
-  `extern flow 'process_spawn' ... is not defined by any linked C source`.
+  `extern flow 'spawn' ... is not defined by any linked C source`.
   Depois das correções: `cargo test --test cli make_ -- --nocapture` →
   **3 passed; 0 failed; 0 ignored; 56 filtered out**;
   `cargo test --test cli build_places_objects_in_obj_dir -- --nocapture` →
@@ -1300,7 +1347,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   a remover a redundância `fmt::fmt_*` apontada pelo usuário. `stdlib/std/fmt.loi`
   agora oferece `label`, `line` e `parens` como wrappers dos fluxos `fmt_*`, que
   permanecem intactos. Com `import std::fmt` escreve-se `fmt::line(...)`; com
-  `import "stdlib/std.loi"` continua `std::fmt_line(...)`. Não houve fallback mágico
+  `import "stdlib/std.loi"` continua `std::line(...)`. Não houve fallback mágico
   no resolvedor nem renomeação em massa: dos 237 fluxos abertos em `stdlib/`, nomes
   curtos como `len`, `get` e `release` colidem em raízes largas, então a
   convenção passou a ser estendida módulo a módulo (ver entrada seguinte).
@@ -1335,7 +1382,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   entre pacotes. Alguns nomes foram deliberadamente omitidos após falhas reais:
   `len` é intrínseco (`vec::size` no lugar), `view`/`clone` são reservados, e
   `bytes`, `copy`, `root`, `state`, `crc32::bytes`, `map::str_len`/
-  `str_contains` colidem com locais de outros módulos ou com a raiz larga. Não
+  `contains` colidem com locais de outros módulos ou com a raiz larga. Não
   houve mudança em `src/modules.rs`: aliases continuam no namespace global do
   programa, por isso o estilo recomendado continua sendo import estreito.
   Classificação: **IMPLEMENTADO**; **DOCUMENTADO** em `SINTAXE.md` §14,
@@ -1404,7 +1451,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   O fingerprint incremental inclui as fontes descobertas. `--emit obj` e
   `--backend llvm` rejeitam a flag; o playground e o LSP continuam passando
   listas explícitas, então `process_shim.c`/`lsp_shim.c` não são linkados por
-  padrão. Como eliminação provada, `os_pid`/`os_exit`/`io_close`/`net_close`
+  padrão. Como eliminação provada, `pid`/`exit`/`io_close`/`close`
   passaram a usar `extern flow ... as getpid/exit/close` e os quatro wrappers
   redundantes foram removidos de `os_shim.c`/`net_shim.c`; nenhum arquivo
   `_shim.c` inteiro foi removido porque o restante faz conversão de ABI,
@@ -1573,28 +1620,28 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 - **Verification for the L7 final:** the preview regression was added failing-first to `website/tests/server.test.mjs` (the old `(-> samples)` failed), and `tests/lsp.rs::loi_lsp_is_a_separate_stdio_executable` covers initialize/shutdown/exit through the new binary. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **528 passed, 0 failed** across 30 suites (one new LSP test plus the new binary target). `node --test website/tests/server.test.mjs` passes **10/10** with `LOI_LSP_BIN=target/debug/loi-lsp`; `POST /api/lsp` through the launcher returned capabilities `{"textDocumentSync":1,"publishDiagnosticsProvider":true}` and the exact `unknown variable 'missing'` diagnostic. Web bundles were rebuilt with `export PATH="/root/emsdk/upstream/emscripten:/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; export LOI_BIN=target/debug/loi; export RAYLIB_WEB=/root/raylib-5.5/src; export WEB_C_SOURCES=examples/sound_shim.c; export OUT_DIR=website/web; sh examples/build_web.sh examples/audio_visualizer.loi && sh examples/build_web.sh examples/sound_synth.loi`. A headless Chromium probe of the served preview reported 0 page errors, `audioState: "running"`, `playing: true`, canvas `[640,480]` and empty output. `cc -fsyntax-only -Ivendor/raylib/include examples/sound_shim.c` and `loi gen` for both examples passed; a full native link was not attempted because `-lraylib` is not installed in this container. No compiler core, generated C, header or C11 runtime ABI changed, so `benchmark/run.py` is not applicable. ASan execution is still not claimed.
-- **Previous task (2026-11-21, Block L7 — responsive site, generic playground and integrated LSP):** the website is now responsive and its committed pages depend only on `website/assets/site.css`; the pending `website/assets/site-plus.css` stays untracked and untouched. The playground drives the real compiler for any pasted example: library modules and vendored raylib bindings are discovered at startup, `Run` derives the target from the source, console programs use the C11 native path, and raylib/audio programs open a WebAssembly preview built from the submitted source when `RAYLIB_WEB` plus `emcc` are available or the matching prebuilt `website/web/` demo otherwise. `POST /api/run-web` selects that preview explicitly and the response names the stage. `examples/lsp_server.loi` now answers `initialize` with `textDocumentSync: 1` and `publishDiagnosticsProvider: true`, accepts `didChange` full-document updates, and stores the editor buffer through the new `lsp_write_document` / `stdlib/lsp_shim.c` narrow FFI; the playground starts that real server in short framed stdio batches and renders `textDocument/publishDiagnostics` in a clickable Problems tab. `process_shim.c` and `lsp_shim.c` are copied for import resolution but linked only into the trusted server-side LSP build, so browser-submitted programs still cannot spawn processes or write arbitrary paths. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md`, and public docs in `website/docs.html` / `website/README.md`.
+- **Previous task (2026-11-21, Block L7 — responsive site, generic playground and integrated LSP):** the website is now responsive and its committed pages depend only on `website/assets/site.css`; the pending `website/assets/site-plus.css` stays untracked and untouched. The playground drives the real compiler for any pasted example: library modules and vendored raylib bindings are discovered at startup, `Run` derives the target from the source, console programs use the C11 native path, and raylib/audio programs open a WebAssembly preview built from the submitted source when `RAYLIB_WEB` plus `emcc` are available or the matching prebuilt `website/web/` demo otherwise. `POST /api/run-web` selects that preview explicitly and the response names the stage. `examples/lsp_server.loi` now answers `initialize` with `textDocumentSync: 1` and `publishDiagnosticsProvider: true`, accepts `didChange` full-document updates, and stores the editor buffer through the new `write_document` / `stdlib/lsp_shim.c` narrow FFI; the playground starts that real server in short framed stdio batches and renders `textDocument/publishDiagnostics` in a clickable Problems tab. `process_shim.c` and `lsp_shim.c` are copied for import resolution but linked only into the trusted server-side LSP build, so browser-submitted programs still cannot spawn processes or write arbitrary paths. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md`, and public docs in `website/docs.html` / `website/README.md`.
 - **Verification for Block L7:** the new LSP tests were written failing-first: `didChange` initially checked the on-disk file, old builds failed with `loi_lsp_write_document ... is not defined by any linked C source` until `lsp_shim.c` was linked, and the old `initialize` expectation still asserted `{"capabilities":{}}`. The LSP, JSON-RPC, process, library and CLI suites pass with the new shim and capabilities, including exact framed diagnostics from `loi check --error-format json`, a clean-document clear, and `didChange` overriding stale disk content. The website API suite `node --test website/tests/server.test.mjs` was added and passes 6/6: health, native run, generic library imports, raylib WebAssembly routing, rejection of the process shim in browser programs, and real LSP diagnostics. `python3 tools/sync_examples.py --check` confirms `website/examples/lsp_server.loi` mirrors the example. `emcc` and `RAYLIB_WEB` are available in this container outside the default `PATH`, so the edited-source WebAssembly build path was exercised locally during the follow-up; the prebuilt fallback was also exercised over HTTP. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **526 passed, 0 failed** across 29 suites (was 525; one new `didChange` test). No compiler core, generated C, header or C11 runtime ABI changed, so `benchmark/run.py` is not applicable. ASan execution is still not claimed in this PRoot container.
-- **Previous task (2026-11-21, Block L6 — JSON builder and integer-to-byte conversion):** `stdlib/json.loi` can now build the same `JsonDoc` it parses: `json_new` starts an empty document, `json_new_null` / `json_new_bool` / `json_new_i64` / `json_new_u64` / `json_new_number` / `json_new_string` / `json_new_array` / `json_new_object` return node handles, `json_array_push` / `json_object_set` attach values and `json_set_root` chooses what `json_stringify` emits. Built number lexemes live in the decoded-string arena and are marked by the new `JsonNode.from_strings` flag, so `json_number_text` and `json_number_i64` work unchanged on both parsed and built nodes. `stdlib/std.loi` adds `i64_to_bytes` and `u64_to_bytes` with exact-size allocation and no `i64::MIN` overflow. `json_write_escaped` now escapes every control byte in strings and keys. `stdlib/jsonrpc.loi` dropped `jsonrpc_append_i64` in favour of `i64_to_bytes`, and `stdlib/lsp.loi` assembles `textDocument/publishDiagnostics` with the builder, removing `lsp_json_escape`, `lsp_append_u64`, `lsp_append_bytes` and `lsp_string`. `examples/json_builder.loi` is the realistic example. Rules in `LOI_SPEC.md` §5.6/§5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md`, public docs in `website/docs.html`.
-- **Verification for Block L6:** the five tests in `tests/json_builder.rs` were written first and failed with unknown functions (`json_new`, `json_object_set`, `i64_to_bytes`, ...) and missing `protect` diagnostics. They now pass: a nested object/array/scalar document stringifies byte-for-byte; control bytes in both keys and values become valid JSON escapes; `u64` zero/max and `i64` zero/-1/min/max convert to decimal; built numbers work with `json_number_i64` and `json_number_text`; and conversion outside `protect` is rejected. The six existing JSON tests, five JSON-RPC tests and four LSP tests still pass after both refactors, including the exact compiler-diagnostics notification bytes. The example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
+- **Previous task (2026-11-21, Block L6 — JSON builder and integer-to-byte conversion):** `stdlib/json.loi` can now build the same `JsonDoc` it parses: `new` starts an empty document, `new_null` / `new_bool` / `new_i64` / `new_u64` / `new_number` / `new_string` / `new_array` / `new_object` return node handles, `array_push` / `object_set` attach values and `set_root` chooses what `stringify` emits. Built number lexemes live in the decoded-string arena and are marked by the new `JsonNode.from_strings` flag, so `number_text` and `number_i64` work unchanged on both parsed and built nodes. `stdlib/std.loi` adds `i64_to_bytes` and `u64_to_bytes` with exact-size allocation and no `i64::MIN` overflow. `json_write_escaped` now escapes every control byte in strings and keys. `stdlib/jsonrpc.loi` dropped `jsonrpc_append_i64` in favour of `i64_to_bytes`, and `stdlib/lsp.loi` assembles `textDocument/publishDiagnostics` with the builder, removing `lsp_json_escape`, `lsp_append_u64`, `lsp_append_bytes` and `lsp_string`. `examples/json_builder.loi` is the realistic example. Rules in `LOI_SPEC.md` §5.6/§5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md`, public docs in `website/docs.html`.
+- **Verification for Block L6:** the five tests in `tests/json_builder.rs` were written first and failed with unknown functions (`new`, `object_set`, `i64_to_bytes`, ...) and missing `protect` diagnostics. They now pass: a nested object/array/scalar document stringifies byte-for-byte; control bytes in both keys and values become valid JSON escapes; `u64` zero/max and `i64` zero/-1/min/max convert to decimal; built numbers work with `number_i64` and `number_text`; and conversion outside `protect` is rejected. The six existing JSON tests, five JSON-RPC tests and four LSP tests still pass after both refactors, including the exact compiler-diagnostics notification bytes. The example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **525 passed, 0 failed** across 29 suites (was 520; five new builder/conversion tests). No compiler, generated C, header or shim ABI changed, so `benchmark/run.py` is not applicable. ASan execution is still not claimed in this PRoot container.
-- **Previous task (2026-11-21, Block L5 — process spawning with captured output):** `stdlib/process.loi` and `stdlib/process_shim.c` add a real process API without touching the closed intrinsic set or the C11 backend. The C shim forks, runs `/bin/sh -c`, redirects stdout and stderr to temporary files before `exec` (no pipe deadlock), and reaps the child with `waitpid`; it stores the captured buffers in a fixed table and returns a positive integer handle. The Loi side wraps that handle in a linear `Process` shape with `process_release`, so `guard` frees the buffers on every exit path. `process_spawn_args(program, args)` shell-quotes an explicit program and argument list, escaping an embedded `'`; `process_stdout` / `process_stderr` allocate in the caller's `protect` region, `process_read_stdout` / `process_read_stderr` copy into caller-owned buffers, and `process_exit_code` reports the status (128 + signal, or -1). `os_env(name: [u8]) => [u8]` in `stdlib/os.loi` reads runtime environment strings through a new `loi_os_getenv` binding in `stdlib/os_shim.c`. `examples/lsp_server.loi` now runs `loi check <path> --error-format json` itself (compiler chosen by `LOI_COMPILER`, default `loi`), publishes its stderr as diagnostics, and no longer uses `diagnosticsPath` or `read_file`. `examples/process_run.loi` is the standalone runner. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`.
-- **Verification for Block L5:** the six tests in `tests/process.rs` were written first and failed with `No such file or directory` for `stdlib/process.loi` and `stdlib/process_shim.c`. They now pass: stdout, stderr and exit code 7 are captured exactly; a quoted program path containing spaces and an argument containing `'` round-trip through `process_spawn_args`; 200 KB of child output is captured without deadlock; a missing program reports shell status 127; `os_env` reads a runtime byte string and returns an empty slice for an unset name; and `guard child <- process_spawn(...)` emits `loi_fn_process_release(&(loi_v_child))` in the generated C. The four LSP tests and five JSON-RPC tests still pass with the file bridge removed; `process.loi` was added to the general library checks and both new shims to the strict C11 and build lists in `tests/lib.rs`. The example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
+- **Previous task (2026-11-21, Block L5 — process spawning with captured output):** `stdlib/process.loi` and `stdlib/process_shim.c` add a real process API without touching the closed intrinsic set or the C11 backend. The C shim forks, runs `/bin/sh -c`, redirects stdout and stderr to temporary files before `exec` (no pipe deadlock), and reaps the child with `waitpid`; it stores the captured buffers in a fixed table and returns a positive integer handle. The Loi side wraps that handle in a linear `Process` shape with `process_release`, so `guard` frees the buffers on every exit path. `spawn_args(program, args)` shell-quotes an explicit program and argument list, escaping an embedded `'`; `stdout` / `stderr` allocate in the caller's `protect` region, `read_stdout` / `read_stderr` copy into caller-owned buffers, and `exit_code` reports the status (128 + signal, or -1). `env(name: [u8]) => [u8]` in `stdlib/os.loi` reads runtime environment strings through a new `loi_os_getenv` binding in `stdlib/os_shim.c`. `examples/lsp_server.loi` now runs `loi check <path> --error-format json` itself (compiler chosen by `LOI_COMPILER`, default `loi`), publishes its stderr as diagnostics, and no longer uses `diagnosticsPath` or `read_file`. `examples/process_run.loi` is the standalone runner. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`.
+- **Verification for Block L5:** the six tests in `tests/process.rs` were written first and failed with `No such file or directory` for `stdlib/process.loi` and `stdlib/process_shim.c`. They now pass: stdout, stderr and exit code 7 are captured exactly; a quoted program path containing spaces and an argument containing `'` round-trip through `spawn_args`; 200 KB of child output is captured without deadlock; a missing program reports shell status 127; `env` reads a runtime byte string and returns an empty slice for an unset name; and `guard child <- spawn(...)` emits `loi_fn_process_release(&(loi_v_child))` in the generated C. The four LSP tests and five JSON-RPC tests still pass with the file bridge removed; `process.loi` was added to the general library checks and both new shims to the strict C11 and build lists in `tests/lib.rs`. The example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **520 passed, 0 failed** across 28 suites (was 514; six new process/environment tests). No compiler, generated C, header or runtime helper ABI changed, so `benchmark/run.py` is not applicable. ASan execution is still not claimed in this PRoot container.
-- **Previous task (2026-11-21, Block L4 — LSP diagnostics from the compiler, superseded by L5):** `stdlib/lsp.loi` converts the compiler's structured diagnostics into LSP `textDocument/publishDiagnostics` notifications. Loi has no process-spawn API, so a client writes `loi check FILE --error-format json` to a file named by `params.diagnosticsPath` in a `didOpen` / `didSave` notification; `examples/lsp_server.loi` reads it with `read_file` and calls `lsp_publish_diagnostics(uri, json)`. Compiler spans are 1-based and LSP ranges 0-based, so both endpoints are decremented; severity strings map `error`/`warning`/`note` to 1/2/3, messages and URIs are escaped, and empty or malformed input publishes an empty array to clear stale markers. `jsonrpc_parse_request` now sets `has_id: bool` on `JsonRpcRequest` (optional `id`, zero for notifications) and `stdlib/jsonrpc.loi` adds `jsonrpc_send_notification`. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`. The spawn gap is an Open Design Question below.
-- **Verification for Block L4:** the four tests in `tests/lsp.rs` were written first and failed because `stdlib/lsp.loi` did not exist, because notification messages without `id` were rejected with `-32700`, and because the server ignored `didOpen`. They now pass: a real `unknown variable 'missing'` diagnostic from `loi check --error-format json` is published with the exact 0-based range and severity 1; a clean check (zero bytes of JSON) publishes `diagnostics: []`; `initialized` plus `shutdown` with no `id` produces only the shutdown result; and `lsp_publish_diagnostics` outside `protect` is rejected at check time. `lsp.loi` was added to the general library checks, the existing five L3 tests still pass, and the example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
+- **Previous task (2026-11-21, Block L4 — LSP diagnostics from the compiler, superseded by L5):** `stdlib/lsp.loi` converts the compiler's structured diagnostics into LSP `textDocument/publishDiagnostics` notifications. Loi has no process-spawn API, so a client writes `loi check FILE --error-format json` to a file named by `params.diagnosticsPath` in a `didOpen` / `didSave` notification; `examples/lsp_server.loi` reads it with `read_file` and calls `publish_diagnostics(uri, json)`. Compiler spans are 1-based and LSP ranges 0-based, so both endpoints are decremented; severity strings map `error`/`warning`/`note` to 1/2/3, messages and URIs are escaped, and empty or malformed input publishes an empty array to clear stale markers. `parse_request` now sets `has_id: bool` on `JsonRpcRequest` (optional `id`, zero for notifications) and `stdlib/jsonrpc.loi` adds `send_notification`. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`. The spawn gap is an Open Design Question below.
+- **Verification for Block L4:** the four tests in `tests/lsp.rs` were written first and failed because `stdlib/lsp.loi` did not exist, because notification messages without `id` were rejected with `-32700`, and because the server ignored `didOpen`. They now pass: a real `unknown variable 'missing'` diagnostic from `loi check --error-format json` is published with the exact 0-based range and severity 1; a clean check (zero bytes of JSON) publishes `diagnostics: []`; `initialized` plus `shutdown` with no `id` produces only the shutdown result; and `publish_diagnostics` outside `protect` is rejected at check time. `lsp.loi` was added to the general library checks, the existing five L3 tests still pass, and the example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **514 passed, 0 failed** across 27 suites (was 510; four new LSP tests). No compiler, generated C, header or runtime helper ABI changed, so `benchmark/run.py` is not applicable. ASan execution is still not claimed in this PRoot container.
-- **Previous task (2026-11-21, Block L3 — JSON-RPC over stdio):** `stdlib/jsonrpc.loi` composes the two previous blocks into a JSON-RPC 2.0 transport. `jsonrpc_read_frame(-> body) => bool` reads one `Content-Length` frame from stdin (EOF, a malformed header or a zero-length frame ends the exchange); `jsonrpc_parse_request(<- body, -> request) => bool` fills `JsonRpcRequest` (`doc: JsonDoc`, `id: i64`, `method: [u8]`) after checking the `2.0` version and the `id`/`method` types; `jsonrpc_send_result` and `jsonrpc_send_error` write framed, flushed replies. Replies are raw JSON bytes appended to a `Vec<u8>`; `result` is a raw JSON literal and `message` must not need escaping (Block L6 added document building to `stdlib/json.loi` but did not change these reply shapes). All allocating flows require `protect`, and the shim from L1 is still linked at build time. `examples/lsp_server.loi` answers `initialize` with `{"capabilities":{}}`, `shutdown` with `null`, unknown methods with `-32601`, and malformed JSON with `-32700`. Rules are in `LOI_SPEC.md` §5.6/§5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`.
-- **Verification for Block L3:** the five tests in `tests/jsonrpc.rs` were written first and failed with `No such file or directory` for `stdlib/jsonrpc.loi` and `examples/lsp_server.loi`. They now pass: an initialize + shutdown exchange returns the two exact framed results, an unknown method returns `-32601`, malformed JSON returns `-32700` with id 0, a header without `Content-Length` yields no frame, and `jsonrpc_parse_request` outside `protect` is rejected at check time. Each server test closes stdin so a transport that still waited for a live client would time out after 10 seconds. `jsonrpc.loi` was added to the general library checks; the example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
+- **Previous task (2026-11-21, Block L3 — JSON-RPC over stdio):** `stdlib/jsonrpc.loi` composes the two previous blocks into a JSON-RPC 2.0 transport. `read_frame(-> body) => bool` reads one `Content-Length` frame from stdin (EOF, a malformed header or a zero-length frame ends the exchange); `parse_request(<- body, -> request) => bool` fills `JsonRpcRequest` (`doc: JsonDoc`, `id: i64`, `method: [u8]`) after checking the `2.0` version and the `id`/`method` types; `send_result` and `send_error` write framed, flushed replies. Replies are raw JSON bytes appended to a `Vec<u8>`; `result` is a raw JSON literal and `message` must not need escaping (Block L6 added document building to `stdlib/json.loi` but did not change these reply shapes). All allocating flows require `protect`, and the shim from L1 is still linked at build time. `examples/lsp_server.loi` answers `initialize` with `{"capabilities":{}}`, `shutdown` with `null`, unknown methods with `-32601`, and malformed JSON with `-32700`. Rules are in `LOI_SPEC.md` §5.6/§5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`.
+- **Verification for Block L3:** the five tests in `tests/jsonrpc.rs` were written first and failed with `No such file or directory` for `stdlib/jsonrpc.loi` and `examples/lsp_server.loi`. They now pass: an initialize + shutdown exchange returns the two exact framed results, an unknown method returns `-32601`, malformed JSON returns `-32700` with id 0, a header without `Content-Length` yields no frame, and `parse_request` outside `protect` is rejected at check time. Each server test closes stdin so a transport that still waited for a live client would time out after 10 seconds. `jsonrpc.loi` was added to the general library checks; the example was mirrored with `python3 tools/sync_examples.py`. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **510 passed, 0 failed** across 26 suites (was 505; five new JSON-RPC tests). No compiler, generated C, header or runtime helper ABI changed, so `benchmark/run.py` is not applicable. ASan execution is still not claimed in this PRoot container.
-- **Previous task (2026-11-21, Block L2 — JSON in pure Loi):** `stdlib/json.loi` parses and serializes JSON with no shim. `json_parse(<- text, -> doc) => bool` fills a `JsonDoc` backed by a node table, a decoded-string arena and a separate child-handle arena; `json_root`, `json_kind`, `json_bool`, `json_string`, `json_number_text`, `json_number_i64`, `json_array_len`, `json_array_get`, `json_object_get` and `json_stringify` inspect or emit a document. Strings decode the standard escapes (including `\uXXXX` surrogate pairs) to UTF-8, numbers keep their raw lexeme, object order is preserved and malformed input or trailing bytes return `false`. Parsing and stringifying allocate, so callers need `protect`. `examples/json_rpc.loi` is a realistic LSP `initialize` request decoder. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`.
-- **Verification for Block L2:** the six tests in `tests/json.rs` were written first and failed before `stdlib/json.loi` existed (missing file, then the accessor and `protect` contracts). They now pass: an LSP-shaped object yields `method=initialize / id=1 / caps=object`; an array with escapes yields `7 / 3.5 / 6 / a\n"b`; a round-trip yields `{"b":[1,2,{"x":null}],"a":"x/y"}`; three malformed documents are rejected with `bad1=false bad2=false bad3=false`; invalid handles, missing keys and wrong-kind nodes return `-1`; and `json_parse` outside `protect` is rejected at check time. `json.loi` was added to the general library checks; the example was checked, built and run, and mirrored with `python3 tools/sync_examples.py`. Final gate command:
+- **Previous task (2026-11-21, Block L2 — JSON in pure Loi):** `stdlib/json.loi` parses and serializes JSON with no shim. `parse(<- text, -> doc) => bool` fills a `JsonDoc` backed by a node table, a decoded-string arena and a separate child-handle arena; `json_root`, `kind`, `json_bool`, `json_string`, `number_text`, `number_i64`, `array_len`, `array_get`, `object_get` and `stringify` inspect or emit a document. Strings decode the standard escapes (including `\uXXXX` surrogate pairs) to UTF-8, numbers keep their raw lexeme, object order is preserved and malformed input or trailing bytes return `false`. Parsing and stringifying allocate, so callers need `protect`. `examples/json_rpc.loi` is a realistic LSP `initialize` request decoder. Rules are in `LOI_SPEC.md` §5.9, canonical surface in `SINTAXE.md` §10, friction in `FRICTION.md`, rationale in `DECISIONS.md` and public docs in `website/docs.html`.
+- **Verification for Block L2:** the six tests in `tests/json.rs` were written first and failed before `stdlib/json.loi` existed (missing file, then the accessor and `protect` contracts). They now pass: an LSP-shaped object yields `method=initialize / id=1 / caps=object`; an array with escapes yields `7 / 3.5 / 6 / a\n"b`; a round-trip yields `{"b":[1,2,{"x":null}],"a":"x/y"}`; three malformed documents are rejected with `bad1=false bad2=false bad3=false`; invalid handles, missing keys and wrong-kind nodes return `-1`; and `parse` outside `protect` is rejected at check time. `json.loi` was added to the general library checks; the example was checked, built and run, and mirrored with `python3 tools/sync_examples.py`. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **505 passed, 0 failed** across 25 suites (was 499; six new JSON tests). No compiler, generated C, header or runtime helper ABI changed, so `benchmark/run.py` is not applicable. ASan execution is still not claimed in this PRoot container.
 - **Previous task (2026-11-21, LLVM slices and regions):** the opt-in LLVM backend now covers scalar-slice programs in addition to scalars. Slices lower to `%LoiSlice = type { ptr, i64 }`, matching C's `LoiSlice` ABI, with IR helpers for a bump arena, `loi_alloc_slice`, checked `loi_index`, byte-wise `loi_slice_eq`, `loi_view` and C-style runtime diagnostics. Supported slice forms: literals, `<- [T]` parameters, `len(x)` / `x.len`, indexing and index assignment, `alloc(-> x, T, n)`, `protect`, byte-slice `print` / `eprint` / `panic`, `view` and `==` / `!=`. Element types are restricted to statically sized scalars; composites, nested slices, callbacks, `guard` and `comptime` remain explicitly rejected. `print` now uses `fwrite` with the slice length instead of `printf("%s")`, and `stdout`/`stderr` are loaded from their C globals before use. `examples/llvm_slices.loi` builds with both backends and prints identical output. Rules are in `LOI_SPEC.md` §6.2, canonical CLI/spelling in `SINTAXE.md` §14, rationale in `DECISIONS.md`, resolved friction in `FRICTION.md`, public docs in `website/docs.html`.
@@ -1673,8 +1720,8 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   checker, monomorphizer and C backend share one rule via
   `types::ComparisonCaps`/`ComparisonEnv`; the backend emits on-demand
   `loi_eq_*`/`loi_ord_*` helpers while `[u8]` keeps `loi_slice_eq`.
-  `vec_find<T>`/`slice_find<T>` use structural `Eq` and
-  `vec_sort<T>`/`vec_binary_search<T>` declare `T: Clone + Ord`.
+  `find<T>`/`slice_find<T>` use structural `Eq` and
+  `sort<T>`/`binary_search<T>` declare `T: Clone + Ord`.
   `examples/ordering.loi` sorts and searches `Vec<Task>` by priority, status,
   id and label. Rules are in `LOI_SPEC.md` §4.8/§5.1a and `SINTAXE.md` §3.2,
   §5.4, §9/§10; rationale in `DECISIONS.md`; limits in `FRICTION.md`.
@@ -1775,8 +1822,8 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `value`, `Result<T, E>` has `ok`, `value` and `error`. They are shapes, not
   generic `choice` declarations, because choices are not generic and forbid
   slice payloads. The unselected field is zero-initialized by the `->` out-param
-  and is only read through `option_get_or`, `option_unwrap`, `result_unwrap_or`,
-  `result_unwrap` or `result_unwrap_err`; the three `unwrap` flows abort with a
+  and is only read through `get_or`, `unwrap`, `unwrap_or`,
+  `result_unwrap` or `unwrap_err`; the three `unwrap` flows abort with a
   flow-naming message. Constructors and readers clone their `<-` inputs, so a
   caller needs `protect` when `T` or `E` contains slices. No compiler, parser or
   C-backend change was needed. Rules are in `LOI_SPEC.md` §4.8, canonical names
@@ -1787,7 +1834,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `tests/lib.rs` failed with
   `loi: /root/loi/stdlib/option.loi: No such file or directory (os error 2)`.
   Added 5 runtime tests (presence/fallback, independent slice payloads,
-  `option_unwrap` on an absent value, ok/error reporting, `result_unwrap` on an
+  `unwrap` on an absent value, ok/error reporting, `result_unwrap` on an
   error), 1 checker test for a slice payload outside `protect`, and extended
   `every_library_source_checks_cleanly` and `all_libraries_can_be_imported_together`
   to include both modules. Both libraries were checked directly with
@@ -1807,7 +1854,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   an overlapping source path is rejected while a view is live; the existing
   region taints still stop block/`protect` storage from escaping. `stdlib/slice.loi`
   adds `slice_view<T>` and `stdlib/vec.loi` adds `vec_view<T>`;
-  `vec_as_slice<T>` keeps its detached-copy behaviour. Rules are in `SINTAXE.md`
+  `as_slice<T>` keeps its detached-copy behaviour. Rules are in `SINTAXE.md`
   §6 and §14, `LOI_SPEC.md` §4.4a and §5.9, `DECISIONS.md`, `FRICTION.md` and
   `website/docs.html`; runnable example: `examples/views.loi` (`head=10 body=7`).
 - **Verification for Block A3:** before implementation, 11 of 12 new tests in
@@ -1828,10 +1875,10 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   unchanged, so `benchmark/run.py` is not applicable. ASan execution is still
   not claimed in this PRoot container.
 - **Previous task (2026-11-20, Block B3):** standard-library linear handles built
-  on `guard`. `stdlib/os.loi` adds `File` with `file_open_read`, `file_open_write`,
-  `file_read`, `file_write` and the convention-named `file_release`;
-  `stdlib/net.loi` adds `TcpStream` with `tcp_stream_connect`, `tcp_stream_send`,
-  `tcp_stream_recv` and `tcp_stream_release`. Both release flows are `open`, so
+  on `guard`. `stdlib/os.loi` adds `File` with `open_read`, `open_write`,
+  `read`, `write` and the convention-named `file_release`;
+  `stdlib/net.loi` adds `TcpStream` with `stream_connect`, `stream_send`,
+  `stream_recv` and `tcp_stream_release`. Both release flows are `open`, so
   a `guard` in an importing module can call them. The POSIX details stay in
   `stdlib/os_shim.c` and `stdlib/net_shim.c`; descriptors are `i32`, so no foreign
   pointer enters Loi. The module resolver now checks the synthesized release
@@ -1899,14 +1946,14 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   or type use with source spelling (`Vec<i32>`), while collision diagnostics keep
   mangled names. `Clone` is satisfied by every type, `Copy` by numbers/bool/
   marks/opaques/`cstr`, and `Eq` by numbers/bool/marks/`[u8]`; no `Ord` was added.
-  Library flows now state their real contracts: `vec_find`/`slice_find` use
+  Library flows now state their real contracts: `find`/`slice_find` use
   `T: Eq`, copying flows use `T: Clone`, math helpers use `T: Copy`. Rules are in
   `SINTAXE.md` §5.4, `LOI_SPEC.md` §5.1a, `FRICTION.md`, `DECISIONS.md` and
   `website/docs.html`.
 - **Verification for Block A5:** 14 new tests cover parsing (positive and unknown
   bound), formatting, checker acceptance/rejection at call sites and type uses,
   preserved mangling plus strict C11/sanitizer compile-only execution, and the
-  `vec_find` library contract; before implementation the parser and checker tests
+  `find` library contract; before implementation the parser and checker tests
   failed to compile or reported unbounded comparisons. Final gate command:
   `export PATH="/root/.cargo/bin:$PATH"; export RUSTFLAGS="-C linker=/usr/bin/gcc"; cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test --all-targets && python3 tools/sync_examples.py --check && git diff --check`.
   All five checks exited 0; `cargo test --all-targets` reported **389 passed,
@@ -1921,7 +1968,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 - **Previous task (2026-11-19, Block A4):** empty slice literals (`[T:]`) can
   escape their block because they emit `{ NULL, 0 }`; non-empty literals stay
   block-confined. Slice member writes use the real `LoiSlice.len` field, and
-  `vec_new<T>` no longer allocates while `vec_push<T>` reserves at least one
+  `new<T>` no longer allocates while `push<T>` reserves at least one
   slot. Gate exited 0 with **375 passed, 0 failed**; see git history for the full
   test breakdown. Rules remain documented in `SINTAXE.md` §12, `LOI_SPEC.md` §4,
   `FRICTION.md`, `DECISIONS.md` and `website/docs.html`.
@@ -1935,7 +1982,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   of being rejected by the whole-place rule; overlapping paths still report a
   use of the moved value. Five checker tests (three positive, two negative)
   and one codegen test cover the feature, including the realistic
-  `vec_len(v)`-after-`give(v.data[0])` case that prints `27` and exits 0. The
+  `size(v)`-after-`give(v.data[0])` case that prints `27` and exits 0. The
   read view was lexical to the call: returning or storing a `<-`-borrowed value
   stayed rejected, and returning a borrowed slice view was a separate limitation,
   now resolved by the 2026-11-20 real-view work above. Rules are documented in
@@ -2027,9 +2074,9 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `main` is now the only allocation entry point for the checker, so documented
   library flows and shapes are `open` and appear in generated C headers while
   internal helpers remain `sealed`; Loi call sites are still checked. Random
-  zero seeds use the named nonzero `RNG_FALLBACK_SEED`. `crc32_extend` chains
+  zero seeds use the named nonzero `RNG_FALLBACK_SEED`. `extend` chains
   finalized CRC values zlib-style. `map_*_get_or` and `map_*_lookup` return a
-  default or a `found` status in one scan. `vec_reserve` is exported and the
+  default or a `found` status in one scan. `reserve` is exported and the
   docs explain pre-sizing because the arena retains older growth blocks.
 - **Verification for Block A2:** the nine new checker tests
   and five new codegen tests were written first; the inverted
@@ -2177,7 +2224,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   Next: Phase 5, continued standard-library expansion.
 - **Previous task (2026-11-18):** Phase 3 standard-library expansion: CRC-32.
   Added `stdlib/crc32.loi` test-first: three new `tests/lib.rs` cases cover known
-  vectors, `crc32_update` chunking, seeded data against both a Rust bitwise
+  vectors, `update` chunking, seeded data against both a Rust bitwise
   reference and an independent C shim, duplicate imports, and two libraries
   importing the module. The 16-entry reflected nibble table is generated by
   `comptime` flows and stored as a static `[u64]` slice with two entries per
@@ -2197,7 +2244,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   and hashing. Added `stdlib/string.loi` and `stdlib/hash.loi` test-first: five new
   `tests/lib.rs` cases cover every flow with runnable programs, known FNV-1a
   vectors, seeded properties against a Rust reference, duplicate imports, two
-  libraries importing the new modules, and the exact `str_repeat` overflow
+  libraries importing the new modules, and the exact `repeat` overflow
   error. `str_*` transforming flows are `sealed` and need the caller's
   `protect`; queries are `open`. `hash_*` flows are pure 64-bit FNV-1a and hash
   `u64` values as little-endian bytes. Loi has no character literals; the probe
@@ -2216,7 +2263,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   seeded sort/find properties against Rust references and C `qsort`, duplicate
   imports, and two libraries importing the new modules. `Vec<T>` stores cloned
   values; allocator flows are `sealed` and require the caller's `protect`;
-  `vec_sort` is heapsort (worst-case O(n log n)). Blocked designs are recorded
+  `sort` is heapsort (worst-case O(n log n)). Blocked designs are recorded
   in `development/FRICTION.md`. Gate: **277 passed, 0 failed**
   (22+6+1+102+42+43+2+6+15+23+15). Committed as `2fda361`.
 - **Previous task (2026-11-17):** made lexer-error JSON ranges exclusive and
@@ -2269,7 +2316,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   --all-targets` (**263 passed, 0 failed**: 22+6+1+102+39+43+2+6+7+23+12),
   `python3 tools/sync_examples.py --check` all exit 0.
 - **Previous task (2026-11-17):** expanded the explicit library into modular
-  files. `stdlib/math.loi` provides generic `math_min/max/clamp/sum<T>`, a
+  files. `stdlib/math.loi` provides generic `min/max/clamp/sum<T>`, a
   `comptime math_factorial`, constants and float/integer helpers;
   `stdlib/ctype.loi` provides pure ASCII byte classification and decimal parsing.
   `stdlib/os.loi` and `stdlib/net.loi` are thin POSIX bindings with `stdlib/os_shim.c`
@@ -2676,7 +2723,7 @@ for f in stdlib/std.loi stdlib/math.loi stdlib/ctype.loi stdlib/os.loi stdlib/ne
   User-declared resources remain supported (`examples/guard_resources.loi`),
   and the stdlib handle example is `examples/handles.loi`.
 - Library limits: `stdlib/ctype.loi` classifies ASCII bytes only (Loi strings are
-  UTF-8 bytes), and `math_factorial`/`math_pow_u64` follow unsigned Loi
+  UTF-8 bytes), and `math_factorial`/`pow_u64` follow unsigned Loi
   arithmetic, so large results wrap at 64 bits.
 - `comptime` is implemented for pure flows, expressions, globals and shape
   defaults. Freshness, spatial tiers and ordering blocks are not implemented.
@@ -2742,7 +2789,7 @@ Remaining implementation or secondary choices:
   expected width in both backends. Block L6 still derives `i64::MIN` as
   `9223372036854775808 as i64` from a `u64` literal; new regressions check the
   direct literal in C11 and LLVM.
-- Add an FFI-safe string-array type so `process_spawn_args` can call `execvp`
+- Add an FFI-safe string-array type so `spawn_args` can call `execvp`
   directly instead of building a `/bin/sh -c` command; the current shell path
   adds one process per spawn and requires careful quoting in pure Loi.
 - Logical import precedence was undecided (root `stdlib/<pkg>.loi` versus narrow
@@ -2800,7 +2847,7 @@ Remaining implementation or secondary choices:
    passed to a read-only flow that only touches live fields, and the real-view
    work adds zero-copy borrowed slice views with lexical loans and safe returns.
 3. Block A4: done — empty slice literals escape freely, `.len` is writable, and
-   `vec_new<T>` no longer needs `protect`. Non-empty literals stay block-local.
+   `new<T>` no longer needs `protect`. Non-empty literals stay block-local.
 4. Block A5: done — `Clone`, `Copy` and `Eq` bounds let library flows state
    their element requirements; equality search is no longer numeric-only.
    `Ord` and structural comparisons are now implemented as well; see item 10.
@@ -2838,9 +2885,9 @@ Remaining implementation or secondary choices:
     with four failing-first tests. The temporary `diagnosticsPath` bridge was
     removed in L5.
 19. Block L5: done — process spawning with captured stdout/stderr and exit
-    status, `os_env` for runtime byte strings, an LSP server that checks the
+    status, `env` for runtime byte strings, an LSP server that checks the
     document itself, and six failing-first tests. Next: an FFI-safe argv type
-    would let `process_spawn_args` avoid the extra shell process.
+    would let `spawn_args` avoid the extra shell process.
 20. Block L6: done — a JSON builder over `JsonDoc`, `i64_to_bytes` /
     `u64_to_bytes`, full control-byte escaping, and builder-based JSON-RPC/LSP
     responses, with five failing-first tests. Next: make large negative

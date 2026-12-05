@@ -21,7 +21,7 @@ const PARSE_CORPUS: &[&str] = &[
     "mark M { A, B }",
     "comptime flow f => i32 { => 1 }",
     "flow f => i32 { mut x: i32 <- 1; x += 2; => x }",
-    "import \"missing.loi\" flow main => i32 { => 0 }",
+    "open import \"missing.loi\" flow main => i32 { => 0 }",
     "guard x <- f() { g(<-> x) }",
     "flow f(a: callback(i32) => i32) => i32 { => a(1) }",
     "flow f => i32 { for i in 0..10 { continue } => 0 }",

@@ -11,7 +11,7 @@
 //! objects need neither pointers nor a generic map. Every flow that builds or
 //! serializes a document allocates, so call it inside a `protect` block.
 //!
-//! Numbers stay as raw text; use `json_number_i64` for integral values. The
+//! Numbers stay as raw text; use `number_i64` for integral values. The
 //! serializer emits compact JSON with the original object order and decoded
 //! strings.
 import "../std/ctype.loi"
@@ -20,7 +20,7 @@ import "../std/convert.loi"
 
 import "../std/vec.loi"
 
-/// The six JSON value kinds returned by `json_kind`.
+/// The six JSON value kinds returned by `kind`.
 open mark JsonKind { Null, Bool, Number, String, Array, Object }
 
 /// One entry in a document's node table. Offsets are relative to the raw input
@@ -40,18 +40,18 @@ open shape JsonNode {
 /// A parsed JSON document. Use the `json_*` flows to inspect it.
 open shape JsonDoc {
     text: [u8]
-    nodes: Vec<JsonNode>
-    strings: Vec<u8>
-    children: Vec<i64>
+    nodes: vec::Vec<JsonNode>
+    strings: vec::Vec<u8>
+    children: vec::Vec<i64>
     root: i64
 }
 
 shape JsonParser {
     text: [u8]
     pos: u64
-    nodes: Vec<JsonNode>
-    strings: Vec<u8>
-    children: Vec<i64>
+    nodes: vec::Vec<JsonNode>
+    strings: vec::Vec<u8>
+    children: vec::Vec<i64>
     error: bool
 }
 
@@ -85,7 +85,7 @@ flow json_push
     => i64
 {
     at <- parser.nodes.len as i64
-    vec_push<JsonNode>(<-> parser.nodes, node)
+    vec::push<JsonNode>(<-> parser.nodes, node)
     => at
 }
 
@@ -94,7 +94,7 @@ flow json_patch_node
     <- at: u64
     <- node: JsonNode
 {
-    vec_set<JsonNode>(<-> parser.nodes, at, node)
+    vec::set<JsonNode>(<-> parser.nodes, at, node)
 }
 
 flow json_skip_ws
@@ -122,7 +122,7 @@ flow json_parse_hex4
     }
     mut i: u64 <- 0
     while i < 4 {
-        digit <- ctype_hex_value(text[at + i])
+        digit <- ctype::hex_value(text[at + i])
         if digit < 0 {
             => false
         }
@@ -133,28 +133,28 @@ flow json_parse_hex4
 }
 
 flow json_append_utf8
-    <-> strings: Vec<u8>
+    <-> strings: vec::Vec<u8>
     <- code: u64
 {
     if code < 0x80 {
-        vec_push<u8>(<-> strings, code as u8)
+        vec::push<u8>(<-> strings, code as u8)
         =>
     }
     if code < 0x800 {
-        vec_push<u8>(<-> strings, (0xc0 | code >> 6) as u8)
-        vec_push<u8>(<-> strings, (0x80 | code & 0x3f) as u8)
+        vec::push<u8>(<-> strings, (0xc0 | code >> 6) as u8)
+        vec::push<u8>(<-> strings, (0x80 | code & 0x3f) as u8)
         =>
     }
     if code < 0x10000 {
-        vec_push<u8>(<-> strings, (0xe0 | code >> 12) as u8)
-        vec_push<u8>(<-> strings, (0x80 | code >> 6 & 0x3f) as u8)
-        vec_push<u8>(<-> strings, (0x80 | code & 0x3f) as u8)
+        vec::push<u8>(<-> strings, (0xe0 | code >> 12) as u8)
+        vec::push<u8>(<-> strings, (0x80 | code >> 6 & 0x3f) as u8)
+        vec::push<u8>(<-> strings, (0x80 | code & 0x3f) as u8)
         =>
     }
-    vec_push<u8>(<-> strings, (0xf0 | code >> 18) as u8)
-    vec_push<u8>(<-> strings, (0x80 | code >> 12 & 0x3f) as u8)
-    vec_push<u8>(<-> strings, (0x80 | code >> 6 & 0x3f) as u8)
-    vec_push<u8>(<-> strings, (0x80 | code & 0x3f) as u8)
+    vec::push<u8>(<-> strings, (0xf0 | code >> 18) as u8)
+    vec::push<u8>(<-> strings, (0x80 | code >> 12 & 0x3f) as u8)
+    vec::push<u8>(<-> strings, (0x80 | code >> 6 & 0x3f) as u8)
+    vec::push<u8>(<-> strings, (0x80 | code & 0x3f) as u8)
 }
 
 /// Decode the string starting at `parser.pos` into the string arena. Returns
@@ -194,21 +194,21 @@ flow json_parse_string
             escaped <- parser.text[parser.pos]
             parser.pos += 1
             if escaped == 34 {
-                vec_push<u8>(<-> parser.strings, 34)
+                vec::push<u8>(<-> parser.strings, 34)
             } else if escaped == 92 {
-                vec_push<u8>(<-> parser.strings, 92)
+                vec::push<u8>(<-> parser.strings, 92)
             } else if escaped == 47 {
-                vec_push<u8>(<-> parser.strings, 47)
+                vec::push<u8>(<-> parser.strings, 47)
             } else if escaped == 98 {
-                vec_push<u8>(<-> parser.strings, 8)
+                vec::push<u8>(<-> parser.strings, 8)
             } else if escaped == 102 {
-                vec_push<u8>(<-> parser.strings, 12)
+                vec::push<u8>(<-> parser.strings, 12)
             } else if escaped == 110 {
-                vec_push<u8>(<-> parser.strings, 10)
+                vec::push<u8>(<-> parser.strings, 10)
             } else if escaped == 114 {
-                vec_push<u8>(<-> parser.strings, 13)
+                vec::push<u8>(<-> parser.strings, 13)
             } else if escaped == 116 {
-                vec_push<u8>(<-> parser.strings, 9)
+                vec::push<u8>(<-> parser.strings, 9)
             } else if escaped == 117 {
                 mut code: u64
                 if not json_parse_hex4(parser.text, parser.pos, -> code) {
@@ -242,7 +242,7 @@ flow json_parse_string
             if byte < 32 {
                 break
             }
-            vec_push<u8>(<-> parser.strings, byte)
+            vec::push<u8>(<-> parser.strings, byte)
             parser.pos += 1
         }
     }
@@ -279,24 +279,24 @@ flow json_parse_number
             => -1
         }
     }
-    if parser.pos >= parser.text.len or not ctype_is_digit(parser.text[parser.pos]) {
+    if parser.pos >= parser.text.len or not ctype::is_digit(parser.text[parser.pos]) {
         parser.error = true
         => -1
     }
     if parser.text[parser.pos] == 48 {
         parser.pos += 1
     } else {
-        while parser.pos < parser.text.len and ctype_is_digit(parser.text[parser.pos]) {
+        while parser.pos < parser.text.len and ctype::is_digit(parser.text[parser.pos]) {
             parser.pos += 1
         }
     }
     if parser.pos < parser.text.len and parser.text[parser.pos] == 46 {
         parser.pos += 1
-        if parser.pos >= parser.text.len or not ctype_is_digit(parser.text[parser.pos]) {
+        if parser.pos >= parser.text.len or not ctype::is_digit(parser.text[parser.pos]) {
             parser.error = true
             => -1
         }
-        while parser.pos < parser.text.len and ctype_is_digit(parser.text[parser.pos]) {
+        while parser.pos < parser.text.len and ctype::is_digit(parser.text[parser.pos]) {
             parser.pos += 1
         }
     }
@@ -305,11 +305,11 @@ flow json_parse_number
         if parser.pos < parser.text.len and (parser.text[parser.pos] == 43 or parser.text[parser.pos] == 45) {
             parser.pos += 1
         }
-        if parser.pos >= parser.text.len or not ctype_is_digit(parser.text[parser.pos]) {
+        if parser.pos >= parser.text.len or not ctype::is_digit(parser.text[parser.pos]) {
             parser.error = true
             => -1
         }
-        while parser.pos < parser.text.len and ctype_is_digit(parser.text[parser.pos]) {
+        while parser.pos < parser.text.len and ctype::is_digit(parser.text[parser.pos]) {
             parser.pos += 1
         }
     }
@@ -322,15 +322,15 @@ flow json_parse_number
 flow json_finish_container
     <-> parser: JsonParser
     <- at: u64
-    <- kids: Vec<i64>
+    <- kids: vec::Vec<i64>
 {
-    mut node: JsonNode <- vec_get<JsonNode>(parser.nodes, at)
+    mut node: JsonNode <- vec::get<JsonNode>(parser.nodes, at)
     node.child_start = parser.children.len
     node.child_count = kids.len
     json_patch_node(<-> parser, at, node)
     for i in 0..kids.len {
-        handle <- vec_get<i64>(kids, i)
-        vec_push<i64>(<-> parser.children, handle)
+        handle <- vec::get<i64>(kids, i)
+        vec::push<i64>(<-> parser.children, handle)
     }
 }
 
@@ -345,8 +345,8 @@ flow json_parse_array
         parser.error = true
         => -1
     }
-    mut kids: Vec<i64>
-    vec_new<i64>(-> kids)
+    mut kids: vec::Vec<i64>
+    vec::new<i64>(-> kids)
     parser.pos += 1
     json_skip_ws(<-> parser)
     if parser.pos < parser.text.len and parser.text[parser.pos] == 93 {
@@ -359,7 +359,7 @@ flow json_parse_array
         if item < 0 {
             => -1
         }
-        vec_push<i64>(<-> kids, item)
+        vec::push<i64>(<-> kids, item)
         json_skip_ws(<-> parser)
         if parser.pos >= parser.text.len {
             parser.error = true
@@ -391,8 +391,8 @@ flow json_parse_object
         parser.error = true
         => -1
     }
-    mut kids: Vec<i64>
-    vec_new<i64>(-> kids)
+    mut kids: vec::Vec<i64>
+    vec::new<i64>(-> kids)
     parser.pos += 1
     json_skip_ws(<-> parser)
     if parser.pos < parser.text.len and parser.text[parser.pos] == 125 {
@@ -419,8 +419,8 @@ flow json_parse_object
         if value < 0 {
             => -1
         }
-        vec_push<i64>(<-> kids, value)
-        mut value_node: JsonNode <- vec_get<JsonNode>(parser.nodes, value as u64)
+        vec::push<i64>(<-> kids, value)
+        mut value_node: JsonNode <- vec::get<JsonNode>(parser.nodes, value as u64)
         value_node.key_start = key_start
         value_node.key_len = key_len
         json_patch_node(<-> parser, value as u64, value_node)
@@ -490,7 +490,7 @@ flow json_parse_value
     if byte == 110 {
         => json_parse_literal(<-> parser, "null", 0, 0)
     }
-    if byte == 45 or ctype_is_digit(byte) {
+    if byte == 45 or ctype::is_digit(byte) {
         => json_parse_number(<-> parser)
     }
     parser.error = true
@@ -499,15 +499,15 @@ flow json_parse_value
 
 /// Parse `text` into `doc`. Returns false on malformed input or trailing data.
 /// The document is valid until the enclosing `protect` block ends.
-open flow json_parse
+open flow parse
     <- text: [u8]
     -> doc: JsonDoc
     => bool
 {
     mut parser: JsonParser
-    vec_new<JsonNode>(-> parser.nodes)
-    vec_new<u8>(-> parser.strings)
-    vec_new<i64>(-> parser.children)
+    vec::new<JsonNode>(-> parser.nodes)
+    vec::new<u8>(-> parser.strings)
+    vec::new<i64>(-> parser.children)
     parser.text = clone(text)
     parser.pos = 0
     parser.error = false
@@ -537,7 +537,7 @@ open flow json_root
 }
 
 /// Kind of a node handle. Invalid handles report `JsonKind.Null`.
-open flow json_kind
+open flow kind
     <- doc: JsonDoc
     <- node: i64
     => JsonKind
@@ -545,7 +545,7 @@ open flow json_kind
     if node < 0 or node as u64 >= doc.nodes.len {
         => JsonKind.Null
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind == 1 {
         => JsonKind.Bool
     }
@@ -573,7 +573,7 @@ open flow json_bool
     if node < 0 or node as u64 >= doc.nodes.len {
         => false
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind != 1 {
         => false
     }
@@ -589,11 +589,11 @@ open flow json_string
     if node < 0 or node as u64 >= doc.nodes.len {
         => [u8:]
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind != 3 {
         => [u8:]
     }
-    => vec_view<u8>(doc.strings, entry.start, entry.start + entry.len)
+    => vec::vec_view<u8>(doc.strings, entry.start, entry.start + entry.len)
 }
 
 /// Backing bytes of a number lexeme. Parsed numbers point into `doc.text`;
@@ -604,13 +604,13 @@ flow json_number_bytes
     => [u8]
 {
     if entry.from_strings {
-        => vec_view<u8>(doc.strings, entry.start, entry.start + entry.len)
+        => vec::vec_view<u8>(doc.strings, entry.start, entry.start + entry.len)
     }
     => view(doc.text, entry.start, entry.start + entry.len)
 }
 
 /// Raw lexeme of a `JsonKind.Number` node, including exponent and sign.
-open flow json_number_text
+open flow number_text
     <- doc: JsonDoc
     <- node: i64
     => [u8]
@@ -618,7 +618,7 @@ open flow json_number_text
     if node < 0 or node as u64 >= doc.nodes.len {
         => [u8:]
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind != 2 {
         => [u8:]
     }
@@ -626,7 +626,7 @@ open flow json_number_text
 }
 
 /// Integral approximation of a number node: the integer part, truncated.
-open flow json_number_i64
+open flow number_i64
     <- doc: JsonDoc
     <- node: i64
     => i64
@@ -634,7 +634,7 @@ open flow json_number_i64
     if node < 0 or node as u64 >= doc.nodes.len {
         => 0
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind != 2 {
         => 0
     }
@@ -648,7 +648,7 @@ open flow json_number_i64
     mut value: i64 <- 0
     while index < lexeme.len {
         byte <- lexeme[index]
-        if not ctype_is_digit(byte) {
+        if not ctype::is_digit(byte) {
             break
         }
         value = value * 10 + (byte as i64 - 48)
@@ -661,7 +661,7 @@ open flow json_number_i64
 }
 
 /// Number of elements in an array node, or zero for other kinds.
-open flow json_array_len
+open flow array_len
     <- doc: JsonDoc
     <- node: i64
     => u64
@@ -669,7 +669,7 @@ open flow json_array_len
     if node < 0 or node as u64 >= doc.nodes.len {
         => 0
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind != 4 {
         => 0
     }
@@ -677,7 +677,7 @@ open flow json_array_len
 }
 
 /// Handle of an array element, or -1 when the index is out of range.
-open flow json_array_get
+open flow array_get
     <- doc: JsonDoc
     <- node: i64
     <- index: u64
@@ -686,14 +686,14 @@ open flow json_array_get
     if node < 0 or node as u64 >= doc.nodes.len {
         => -1
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind != 4 or index >= entry.child_count {
         => -1
     }
     if entry.child_start + index >= doc.children.len {
         => -1
     }
-    => vec_get<i64>(doc.children, entry.child_start + index)
+    => vec::get<i64>(doc.children, entry.child_start + index)
 }
 
 flow json_key_equal
@@ -706,7 +706,7 @@ flow json_key_equal
         => false
     }
     for i in 0..key.len {
-        byte <- vec_get<u8>(doc.strings, entry.key_start + i)
+        byte <- vec::get<u8>(doc.strings, entry.key_start + i)
         if byte != key[i] {
             => false
         }
@@ -715,7 +715,7 @@ flow json_key_equal
 }
 
 /// Handle of the value for `key` in an object node, or -1 when absent.
-open flow json_object_get
+open flow object_get
     <- doc: JsonDoc
     <- node: i64
     <- key: [u8]
@@ -724,7 +724,7 @@ open flow json_object_get
     if node < 0 or node as u64 >= doc.nodes.len {
         => -1
     }
-    entry <- vec_get<JsonNode>(doc.nodes, node as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, node as u64)
     if entry.kind != 5 {
         => -1
     }
@@ -732,11 +732,11 @@ open flow json_object_get
         if entry.child_start + i >= doc.children.len {
             => -1
         }
-        child <- vec_get<i64>(doc.children, entry.child_start + i)
+        child <- vec::get<i64>(doc.children, entry.child_start + i)
         if child < 0 or child as u64 >= doc.nodes.len {
             => -1
         }
-        candidate <- vec_get<JsonNode>(doc.nodes, child as u64)
+        candidate <- vec::get<JsonNode>(doc.nodes, child as u64)
         if json_key_equal(doc, candidate, key) {
             => child
         }
@@ -745,14 +745,14 @@ open flow json_object_get
 }
 
 flow json_write_byte
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- byte: u8
 {
-    vec_push<u8>(<-> out, byte)
+    vec::push<u8>(<-> out, byte)
 }
 
 flow json_write_bytes
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- bytes: [u8]
 {
     for i in 0..bytes.len {
@@ -761,7 +761,7 @@ flow json_write_bytes
 }
 
 flow json_write_word
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- word: [u8]
 {
     json_write_bytes(<-> out, word)
@@ -780,7 +780,7 @@ flow json_hex_digit
 /// Write a JSON string body, including the surrounding quotes. Every control
 /// byte is escaped, so the result is valid JSON for any byte string.
 flow json_write_escaped
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- bytes: [u8]
 {
     json_write_byte(<-> out, 34)
@@ -813,30 +813,30 @@ flow json_write_escaped
 
 flow json_write_string
     <- doc: JsonDoc
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- entry: JsonNode
 {
-    json_write_escaped(<-> out, vec_view<u8>(doc.strings, entry.start, entry.start + entry.len))
+    json_write_escaped(<-> out, vec::vec_view<u8>(doc.strings, entry.start, entry.start + entry.len))
 }
 
 flow json_write_key
     <- doc: JsonDoc
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- entry: JsonNode
 {
-    json_write_escaped(<-> out, vec_view<u8>(doc.strings, entry.key_start, entry.key_start + entry.key_len))
+    json_write_escaped(<-> out, vec::vec_view<u8>(doc.strings, entry.key_start, entry.key_start + entry.key_len))
 }
 
 flow json_write_node
     <- doc: JsonDoc
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- handle: i64
 {
     if handle < 0 or handle as u64 >= doc.nodes.len {
         json_write_word(<-> out, "null")
         =>
     }
-    entry <- vec_get<JsonNode>(doc.nodes, handle as u64)
+    entry <- vec::get<JsonNode>(doc.nodes, handle as u64)
     if entry.kind == 0 {
         json_write_word(<-> out, "null")
     } else if entry.kind == 1 {
@@ -855,7 +855,7 @@ flow json_write_node
             if i != 0 {
                 json_write_byte(<-> out, 44)
             }
-            handle <- vec_get<i64>(doc.children, entry.child_start + i)
+            handle <- vec::get<i64>(doc.children, entry.child_start + i)
             json_write_node(doc, <-> out, handle)
         }
         json_write_byte(<-> out, 93)
@@ -865,11 +865,11 @@ flow json_write_node
             if i != 0 {
                 json_write_byte(<-> out, 44)
             }
-            child_handle <- vec_get<i64>(doc.children, entry.child_start + i)
+            child_handle <- vec::get<i64>(doc.children, entry.child_start + i)
             if child_handle < 0 or child_handle as u64 >= doc.nodes.len {
                 continue
             }
-            child <- vec_get<JsonNode>(doc.nodes, child_handle as u64)
+            child <- vec::get<JsonNode>(doc.nodes, child_handle as u64)
             json_write_key(doc, <-> out, child)
             json_write_byte(<-> out, 58)
             json_write_node(doc, <-> out, child_handle)
@@ -879,14 +879,14 @@ flow json_write_node
 }
 
 /// Serialize the whole document as compact JSON. Call inside `protect`.
-open flow json_stringify
+open flow stringify
     <- doc: JsonDoc
     => [u8]
 {
-    mut out: Vec<u8>
-    vec_new<u8>(-> out)
+    mut out: vec::Vec<u8>
+    vec::new<u8>(-> out)
     json_write_node(doc, <-> out, doc.root)
-    => vec_view<u8>(out, 0, out.len)
+    => vec::vec_view<u8>(out, 0, out.len)
 }
 
 // ---------------------------------------------------------------------------
@@ -899,12 +899,12 @@ open flow json_stringify
 // are copied to the end of `doc.children` on every append, so containers can be
 // filled in any order without requiring contiguous inserts.
 /// Start an empty document for `json_new_*` values. Call inside `protect`.
-open flow json_new
+open flow new
     -> doc: JsonDoc
 {
-    vec_new<JsonNode>(-> doc.nodes)
-    vec_new<u8>(-> doc.strings)
-    vec_new<i64>(-> doc.children)
+    vec::new<JsonNode>(-> doc.nodes)
+    vec::new<u8>(-> doc.strings)
+    vec::new<i64>(-> doc.children)
     doc.text = ""
     doc.root = -1
 }
@@ -915,7 +915,7 @@ flow json_builder_push_node
     => i64
 {
     at <- doc.nodes.len as i64
-    vec_push<JsonNode>(<-> doc.nodes, node)
+    vec::push<JsonNode>(<-> doc.nodes, node)
     => at
 }
 
@@ -932,27 +932,27 @@ flow json_builder_append
     if child < 0 or child as u64 >= doc.nodes.len {
         =>
     }
-    mut entry: JsonNode <- vec_get<JsonNode>(doc.nodes, container as u64)
+    mut entry: JsonNode <- vec::get<JsonNode>(doc.nodes, container as u64)
     if entry.kind != 4 and entry.kind != 5 {
         =>
     }
-    mut kids: Vec<i64>
-    vec_new<i64>(-> kids)
+    mut kids: vec::Vec<i64>
+    vec::new<i64>(-> kids)
     for i in 0..entry.child_count {
         if entry.child_start + i < doc.children.len {
-            vec_push<i64>(<-> kids, vec_get<i64>(doc.children, entry.child_start + i))
+            vec::push<i64>(<-> kids, vec::get<i64>(doc.children, entry.child_start + i))
         }
     }
-    vec_push<i64>(<-> kids, child)
+    vec::push<i64>(<-> kids, child)
     entry.child_start = doc.children.len
     entry.child_count = kids.len
-    vec_set<JsonNode>(<-> doc.nodes, container as u64, entry)
+    vec::set<JsonNode>(<-> doc.nodes, container as u64, entry)
     for i in 0..kids.len {
-        vec_push<i64>(<-> doc.children, vec_get<i64>(kids, i))
+        vec::push<i64>(<-> doc.children, vec::get<i64>(kids, i))
     }
 }
 
-open flow json_new_null
+open flow new_null
     <-> doc: JsonDoc
     => i64
 {
@@ -960,7 +960,7 @@ open flow json_new_null
     => json_builder_push_node(<-> doc, node)
 }
 
-open flow json_new_bool
+open flow new_bool
     <-> doc: JsonDoc
     <- value: bool
     => i64
@@ -974,54 +974,54 @@ open flow json_new_bool
 }
 
 /// Build a number from a raw JSON lexeme, for example `"1.25e2"`.
-open flow json_new_number
+open flow new_number
     <-> doc: JsonDoc
     <- text: [u8]
     => i64
 {
     start <- doc.strings.len
     for i in 0..text.len {
-        vec_push<u8>(<-> doc.strings, text[i])
+        vec::push<u8>(<-> doc.strings, text[i])
     }
     node <- json_make_node(2, start, text.len, 0, 0, 0, 0, true)
     => json_builder_push_node(<-> doc, node)
 }
 
 /// Build the shortest decimal representation of an `i64`.
-open flow json_new_i64
+open flow new_i64
     <-> doc: JsonDoc
     <- value: i64
     => i64
 {
-    digits <- i64_to_bytes(value)
-    => json_new_number(<-> doc, digits)
+    digits <- convert::i64_to_bytes(value)
+    => new_number(<-> doc, digits)
 }
 
 /// Build the shortest decimal representation of a `u64`.
-open flow json_new_u64
+open flow new_u64
     <-> doc: JsonDoc
     <- value: u64
     => i64
 {
-    digits <- u64_to_bytes(value)
-    => json_new_number(<-> doc, digits)
+    digits <- convert::u64_to_bytes(value)
+    => new_number(<-> doc, digits)
 }
 
 /// Build a string node. The bytes are copied into the document's string arena.
-open flow json_new_string
+open flow new_string
     <-> doc: JsonDoc
     <- text: [u8]
     => i64
 {
     start <- doc.strings.len
     for i in 0..text.len {
-        vec_push<u8>(<-> doc.strings, text[i])
+        vec::push<u8>(<-> doc.strings, text[i])
     }
     node <- json_make_node(3, start, text.len, 0, 0, 0, 0, false)
     => json_builder_push_node(<-> doc, node)
 }
 
-open flow json_new_array
+open flow new_array
     <-> doc: JsonDoc
     => i64
 {
@@ -1029,7 +1029,7 @@ open flow json_new_array
     => json_builder_push_node(<-> doc, node)
 }
 
-open flow json_new_object
+open flow new_object
     <-> doc: JsonDoc
     => i64
 {
@@ -1038,7 +1038,7 @@ open flow json_new_object
 }
 
 /// Append a value to a builder array.
-open flow json_array_push
+open flow array_push
     <-> doc: JsonDoc
     <- array: i64
     <- value: i64
@@ -1047,9 +1047,9 @@ open flow json_array_push
 }
 
 /// Add or replace a field in a builder object. Existing values are kept as
-/// nodes, but a later `json_object_get` with the same key returns the newest
+/// nodes, but a later `object_get` with the same key returns the newest
 /// one, matching the serializer's insertion order.
-open flow json_object_set
+open flow object_set
     <-> doc: JsonDoc
     <- object: i64
     <- key: [u8]
@@ -1063,198 +1063,19 @@ open flow json_object_set
     }
     start <- doc.strings.len
     for i in 0..key.len {
-        vec_push<u8>(<-> doc.strings, key[i])
+        vec::push<u8>(<-> doc.strings, key[i])
     }
-    mut node: JsonNode <- vec_get<JsonNode>(doc.nodes, value as u64)
+    mut node: JsonNode <- vec::get<JsonNode>(doc.nodes, value as u64)
     node.key_start = start
     node.key_len = key.len
-    vec_set<JsonNode>(<-> doc.nodes, value as u64, node)
+    vec::set<JsonNode>(<-> doc.nodes, value as u64, node)
     json_builder_append(<-> doc, object, value)
 }
 
-/// Choose the node serialized by `json_stringify`.
-open flow json_set_root
+/// Choose the node serialized by `stringify`.
+open flow set_root
     <-> doc: JsonDoc
     <- node: i64
 {
     doc.root = node
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `json_parse`.
-open flow parse
-<- text: [u8]
--> doc: JsonDoc
-=> bool
-{
-    => json_parse(text, -> doc)
-}
-
-/// Short alias of `json_kind`.
-open flow kind
-<- doc: JsonDoc
-<- node: i64
-=> JsonKind
-{
-    => json_kind(doc, node)
-}
-
-/// Short alias of `json_number_text`.
-open flow number_text
-<- doc: JsonDoc
-<- node: i64
-=> [u8]
-{
-    => json_number_text(doc, node)
-}
-
-/// Short alias of `json_number_i64`.
-open flow number_i64
-<- doc: JsonDoc
-<- node: i64
-=> i64
-{
-    => json_number_i64(doc, node)
-}
-
-/// Short alias of `json_array_len`.
-open flow array_len
-<- doc: JsonDoc
-<- node: i64
-=> u64
-{
-    => json_array_len(doc, node)
-}
-
-/// Short alias of `json_array_get`.
-open flow array_get
-<- doc: JsonDoc
-<- node: i64
-<- index: u64
-=> i64
-{
-    => json_array_get(doc, node, index)
-}
-
-/// Short alias of `json_object_get`.
-open flow object_get
-<- doc: JsonDoc
-<- node: i64
-<- key: [u8]
-=> i64
-{
-    => json_object_get(doc, node, key)
-}
-
-/// Short alias of `json_stringify`.
-open flow stringify
-<- doc: JsonDoc
-=> [u8]
-{
-    => json_stringify(doc)
-}
-
-/// Short alias of `json_new`.
-open flow new
--> doc: JsonDoc
-{
-    json_new(-> doc)
-}
-
-/// Short alias of `json_new_null`.
-open flow new_null
-<-> doc: JsonDoc
-=> i64
-{
-    => json_new_null(<-> doc)
-}
-
-/// Short alias of `json_new_bool`.
-open flow new_bool
-<-> doc: JsonDoc
-<- value: bool
-=> i64
-{
-    => json_new_bool(<-> doc, value)
-}
-
-/// Short alias of `json_new_number`.
-open flow new_number
-<-> doc: JsonDoc
-<- text: [u8]
-=> i64
-{
-    => json_new_number(<-> doc, text)
-}
-
-/// Short alias of `json_new_i64`.
-open flow new_i64
-<-> doc: JsonDoc
-<- value: i64
-=> i64
-{
-    => json_new_i64(<-> doc, value)
-}
-
-/// Short alias of `json_new_u64`.
-open flow new_u64
-<-> doc: JsonDoc
-<- value: u64
-=> i64
-{
-    => json_new_u64(<-> doc, value)
-}
-
-/// Short alias of `json_new_string`.
-open flow new_string
-<-> doc: JsonDoc
-<- text: [u8]
-=> i64
-{
-    => json_new_string(<-> doc, text)
-}
-
-/// Short alias of `json_new_array`.
-open flow new_array
-<-> doc: JsonDoc
-=> i64
-{
-    => json_new_array(<-> doc)
-}
-
-/// Short alias of `json_new_object`.
-open flow new_object
-<-> doc: JsonDoc
-=> i64
-{
-    => json_new_object(<-> doc)
-}
-
-/// Short alias of `json_array_push`.
-open flow array_push
-<-> doc: JsonDoc
-<- array: i64
-<- value: i64
-{
-    json_array_push(<-> doc, array, value)
-}
-
-/// Short alias of `json_object_set`.
-open flow object_set
-<-> doc: JsonDoc
-<- object: i64
-<- key: [u8]
-<- value: i64
-{
-    json_object_set(<-> doc, object, key, value)
-}
-
-/// Short alias of `json_set_root`.
-open flow set_root
-<-> doc: JsonDoc
-<- node: i64
-{
-    json_set_root(<-> doc, node)
 }

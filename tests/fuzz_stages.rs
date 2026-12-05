@@ -64,7 +64,7 @@ fn module_and_import_stage_never_panics() {
     for (index, name) in names.iter().enumerate() {
         let next = names[(index + 1) % names.len()];
         let source = format!(
-            "import \"{}\"\nopen flow f{index}\n    => i32\n{{\n    => {index}\n}}\n",
+            "open import \"{}\"\nopen flow f{index}\n    => i32\n{{\n    => {index}\n}}\n",
             dir.join(format!("{next}.loi")).display()
         );
         fs::write(dir.join(format!("{name}.loi")), source).expect("module fixture");

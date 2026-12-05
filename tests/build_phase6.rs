@@ -43,8 +43,8 @@ fn has_c_compiler() -> bool {
 
 fn compile(dir: &Path, body: &str) -> PathBuf {
     let script = format!(
-        "import build::model\n\
-         import build::exec\n\
+        "open import build::model\n\
+         open import build::exec\n\
          \n\
          open flow main\n\
              => i32\n\

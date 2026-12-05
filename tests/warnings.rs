@@ -87,7 +87,7 @@ fn imported_modules_do_not_produce_warnings_in_the_checked_file() {
     let main = dir.join("main.loi");
     std::fs::write(
         &main,
-        "import \"helper.loi\"\n\nflow main => i32 {\n    => helper()\n}\n",
+        "open import \"helper.loi\"\n\nflow main => i32 {\n    => helper()\n}\n",
     )
     .expect("write source");
 
@@ -126,7 +126,7 @@ fn warnings_in_the_checked_file_with_imports_are_still_reported() {
     let main = dir.join("main.loi");
     std::fs::write(
         &main,
-        "import \"helper.loi\"\n\nflow main => i32 {\n    mut unused: i32 <- helper()\n    => 0\n}\n",
+        "open import \"helper.loi\"\n\nflow main => i32 {\n    mut unused: i32 <- helper()\n    => 0\n}\n",
     )
     .expect("write source");
 

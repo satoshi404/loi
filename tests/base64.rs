@@ -29,7 +29,7 @@ fn write_program(dir: &Path, imports: &[&str], body: &str) -> PathBuf {
     let mut source = String::new();
     for name in imports {
         source.push_str(&format!(
-            "import \"{}\"\n",
+            "open import \"{}\"\n",
             repo_root().join("stdlib").join(name).display()
         ));
     }
@@ -97,9 +97,9 @@ open flow check_case
     <- text: [u8]
     => i32
 {
-    encoded <- base64_encode(text)
-    decoded <- base64_decode(encoded)
-    if not str_eq(decoded, text) {
+    encoded <- encode(text)
+    decoded <- decode(encoded)
+    if not eq(decoded, text) {
         => 1
     }
     print(encoded)
@@ -130,15 +130,15 @@ open flow main
 }
 
 #[test]
-fn base64_aliases_are_available_from_facades_and_the_broad_package() {
+fn base64_short_names_are_available_from_facades_and_the_broad_package() {
     let body = r#"
 open flow main
     => i32
 {
     protect {
         narrow <- base64::encode("Loi")
-        broad <- base64_encode("Loi")
-        if not str_eq(narrow, broad) {
+        broad <- encode("Loi")
+        if not eq(narrow, broad) {
             => 1
         }
         print(narrow)
@@ -166,7 +166,7 @@ open flow main
     => i32
 {
     protect {
-        decoded <- base64_decode("Zg")
+        decoded <- decode("Zg")
         if decoded.len != 0 {
             => 1
         }
@@ -183,8 +183,20 @@ open flow main
         .expect("built program should run");
     let _ = fs::remove_dir_all(&dir);
     assert_eq!(run.status.code(), Some(1));
+    // The runtime prefixes the message and appends the compiled source
+    // position, so assert the message exactly and the pointer's target file.
+    let actual = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(
+        actual.starts_with("panic: decode: input length is not a multiple of four"),
+        "unexpected panic output: {actual}"
+    );
+    assert!(
+        actual.contains("\n\n  --> ") && actual.contains("main.loi:"),
+        "panic should point at the compiled source: {actual}"
+    );
     assert_eq!(
-        String::from_utf8_lossy(&run.stderr),
-        "base64_decode: input length is not a multiple of four\n"
+        actual.matches("panic: ").count(),
+        1,
+        "duplicate panic: {actual}"
     );
 }

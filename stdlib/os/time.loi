@@ -3,7 +3,7 @@
 //! Import through the package root or directly:
 //!
 //! ```loi
-//! import "stdlib/os.loi"        // os::os_unix_time
+//! import "stdlib/os.loi"        // os::unix_time
 //! import "stdlib/os/time.loi"   // fine-grained import
 //! ```
 //!
@@ -12,14 +12,14 @@
 //! corresponding libc calls. No foreign value enters ordinary Loi code.
 
 /// Seconds since the Unix epoch, or -1 when the platform cannot provide it.
-open flow os_unix_time
+open flow unix_time
     => i64
 {
     => clock_time()
 }
 
 /// Sleep for whole milliseconds. Returns false for a negative duration.
-open flow os_sleep
+open flow sleep
     <- millis: i32
     => bool
 {
@@ -28,22 +28,4 @@ open flow os_sleep
     }
     sleep_ms(millis)
     => true
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `os_unix_time`.
-open flow unix_time
-=> i64
-{
-    => os_unix_time()
-}
-
-/// Short alias of `os_sleep`.
-open flow sleep
-<- millis: i32
-=> bool
-{
-    => os_sleep(millis)
 }

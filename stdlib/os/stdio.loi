@@ -27,7 +27,7 @@ extern flow loi_stdio_flush
 /// Read into `data` until it is full, stdin reaches EOF, or an error occurs.
 /// Returns the number of bytes actually read, or -1 on error. A short non-
 /// negative result means EOF was reached before the buffer was full.
-open flow stdio_read_exact
+open flow read_exact
     <-> data: [u8]
     => i64
 {
@@ -37,7 +37,7 @@ open flow stdio_read_exact
 /// Write every byte of `data` to stdout. Returns the byte count, or -1 on
 /// error. Keep the result and check it when partial output would corrupt a
 /// protocol stream.
-open flow stdio_write_all
+open flow write_all
     <- data: [u8]
     => i64
 {
@@ -46,31 +46,6 @@ open flow stdio_write_all
 
 /// Flush stdout. Framed protocols need this before waiting for the next
 /// request: C stdio buffers output when stdout is a pipe.
-open flow stdio_flush {
+open flow flush {
     loi_stdio_flush()
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `stdio_read_exact`.
-open flow read_exact
-<-> data: [u8]
-=> i64
-{
-    => stdio_read_exact(<-> data)
-}
-
-/// Short alias of `stdio_write_all`.
-open flow write_all
-<- data: [u8]
-=> i64
-{
-    => stdio_write_all(data)
-}
-
-/// Short alias of `stdio_flush`.
-open flow flush
-{
-    stdio_flush()
 }

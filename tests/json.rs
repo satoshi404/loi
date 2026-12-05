@@ -45,7 +45,7 @@ fn check(path: &Path) -> Output {
 
 fn build_and_run(name: &str, body: &str) -> (Output, PathBuf) {
     let dir = test_dir(name);
-    let source = format!("import \"{}/json.loi\"\n{body}", lib_path());
+    let source = format!("open import \"{}/json.loi\"\n{body}", lib_path());
     let program = write_program(&dir, source);
     let checked = check(&program);
     assert!(
@@ -98,35 +98,35 @@ open flow main
 {
     protect {
         mut doc: JsonDoc
-        ok <- json_parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"processId\":null,\"capabilities\":{}}}", -> doc)
+        ok <- parse("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"processId\":null,\"capabilities\":{}}}", -> doc)
         if not ok {
             => 1
         }
         root <- json_root(<- doc)
-        if json_kind(<- doc, root) != JsonKind.Object {
+        if kind(<- doc, root) != JsonKind.Object {
             => 2
         }
-        method <- json_object_get(<- doc, root, "method")
+        method <- object_get(<- doc, root, "method")
         if method < 0 {
             => 3
         }
-        if json_kind(<- doc, method) != JsonKind.String {
+        if kind(<- doc, method) != JsonKind.String {
             => 4
         }
         print("method=")
         print(json_string(<- doc, method))
         print("\n")
-        id <- json_object_get(<- doc, root, "id")
+        id <- object_get(<- doc, root, "id")
         print("id=")
-        print_int(json_number_i64(<- doc, id))
+        print_int(number_i64(<- doc, id))
         print("\n")
-        params <- json_object_get(<- doc, root, "params")
-        process <- json_object_get(<- doc, params, "processId")
-        if json_kind(<- doc, process) != JsonKind.Null {
+        params <- object_get(<- doc, root, "params")
+        process <- object_get(<- doc, params, "processId")
+        if kind(<- doc, process) != JsonKind.Null {
             => 5
         }
-        caps <- json_object_get(<- doc, params, "capabilities")
-        if json_kind(<- doc, caps) != JsonKind.Object {
+        caps <- object_get(<- doc, params, "capabilities")
+        if kind(<- doc, caps) != JsonKind.Object {
             => 6
         }
         print("caps=object\n")
@@ -148,26 +148,26 @@ open flow main
 {
     protect {
         mut doc: JsonDoc
-        ok <- json_parse("[1,-2,3.5,true,false,null,\"a\\n\\u00e9\\\"b\"]", -> doc)
+        ok <- parse("[1,-2,3.5,true,false,null,\"a\\n\\u00e9\\\"b\"]", -> doc)
         if not ok {
             => 1
         }
         arr <- json_root(<- doc)
-        print_int(json_array_len(<- doc, arr) as i32)
+        print_int(array_len(<- doc, arr) as i32)
         print("\n")
-        third <- json_array_get(<- doc, arr, 2)
-        print(json_number_text(<- doc, third))
+        third <- array_get(<- doc, arr, 2)
+        print(number_text(<- doc, third))
         print("\n")
-        text <- json_array_get(<- doc, arr, 6)
+        text <- array_get(<- doc, arr, 6)
         print_int(json_string(<- doc, text).len as i32)
         print("\n")
         print(json_string(<- doc, text))
         print("\n")
-        truth <- json_array_get(<- doc, arr, 3)
+        truth <- array_get(<- doc, arr, 3)
         if not json_bool(<- doc, truth) {
             => 2
         }
-        falsehood <- json_array_get(<- doc, arr, 4)
+        falsehood <- array_get(<- doc, arr, 4)
         if json_bool(<- doc, falsehood) {
             => 3
         }
@@ -189,11 +189,11 @@ open flow main
 {
     protect {
         mut doc: JsonDoc
-        ok <- json_parse("{\"b\":[1,2,{\"x\":null}],\"a\":\"x\\/y\"}", -> doc)
+        ok <- parse("{\"b\":[1,2,{\"x\":null}],\"a\":\"x\\/y\"}", -> doc)
         if not ok {
             => 1
         }
-        print(json_stringify(<- doc))
+        print(stringify(<- doc))
         print("\n")
     }
     => 0
@@ -213,7 +213,7 @@ open flow main
 {
     protect {
         mut first: JsonDoc
-        first_ok <- json_parse("{\"a\":}", -> first)
+        first_ok <- parse("{\"a\":}", -> first)
         if first_ok {
             => 1
         }
@@ -221,7 +221,7 @@ open flow main
     }
     protect {
         mut second: JsonDoc
-        second_ok <- json_parse("[1,]", -> second)
+        second_ok <- parse("[1,]", -> second)
         if second_ok {
             => 2
         }
@@ -229,7 +229,7 @@ open flow main
     }
     protect {
         mut third: JsonDoc
-        third_ok <- json_parse("1 2", -> third)
+        third_ok <- parse("1 2", -> third)
         if third_ok {
             => 3
         }
@@ -252,23 +252,23 @@ open flow main
 {
     protect {
         mut doc: JsonDoc
-        ok <- json_parse("{\"n\":-2,\"arr\":[7],\"s\":\"x\"}", -> doc)
+        ok <- parse("{\"n\":-2,\"arr\":[7],\"s\":\"x\"}", -> doc)
         if not ok {
             => 1
         }
         root <- json_root(<- doc)
-        n <- json_object_get(<- doc, root, "n")
-        if json_number_i64(<- doc, n) != -2 {
+        n <- object_get(<- doc, root, "n")
+        if number_i64(<- doc, n) != -2 {
             => 2
         }
-        arr <- json_object_get(<- doc, root, "arr")
-        if json_array_get(<- doc, arr, 3) != -1 {
+        arr <- object_get(<- doc, root, "arr")
+        if array_get(<- doc, arr, 3) != -1 {
             => 3
         }
-        if json_object_get(<- doc, root, "missing") != -1 {
+        if object_get(<- doc, root, "missing") != -1 {
             => 4
         }
-        if json_kind(<- doc, 999) != JsonKind.Null {
+        if kind(<- doc, 999) != JsonKind.Null {
             => 5
         }
         if json_bool(<- doc, n) {
@@ -292,7 +292,7 @@ fn json_parse_outside_protect_is_rejected() {
     let program = write_program(
         &dir,
         format!(
-            "import \"{}/json.loi\"\n\nopen flow main\n    => i32\n{{\n    mut doc: JsonDoc\n    ok <- json_parse(\"{{}}\", -> doc)\n    print_int(ok as i32)\n    => 0\n}}\n",
+            "open import \"{}/json.loi\"\n\nopen flow main\n    => i32\n{{\n    mut doc: JsonDoc\n    ok <- parse(\"{{}}\", -> doc)\n    print_int(ok as i32)\n    => 0\n}}\n",
             lib_path()
         ),
     );

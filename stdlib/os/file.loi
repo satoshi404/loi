@@ -3,7 +3,7 @@
 //! Import through the package root or directly:
 //!
 //! ```loi
-//! import "stdlib/os.loi"        // os::file_open_read
+//! import "stdlib/os.loi"        // os::open_read
 //! import "stdlib/os/file.loi"   // fine-grained import
 //! ```
 //!
@@ -25,7 +25,7 @@ extern flow loi_io_open
     => i32
 
 /// True when `path` resolves to an existing filesystem entry. Unlike
-/// `file_open_read`, a missing path is an ordinary `false`, not an error.
+/// `open_read`, a missing path is an ordinary `false`, not an error.
 extern flow loi_os_path_exists
     <- path: [u8]
     => bool
@@ -62,8 +62,8 @@ open flow file_release
 
 /// True when `path` resolves to an existing filesystem entry. The path is a
 /// runtime byte slice, so it can be assembled from config and environment
-/// values; unlike `file_open_read`, absence is not an error.
-open flow os_path_exists
+/// values; unlike `open_read`, absence is not an error.
+open flow path_exists
     <- path: [u8]
     => bool
 {
@@ -71,7 +71,7 @@ open flow os_path_exists
 }
 
 /// Open a file for reading. Returns a handle with `fd` -1 on failure.
-open flow file_open_read
+open flow open_read
     <- path: cstr
     => File
 {
@@ -79,7 +79,7 @@ open flow file_open_read
 }
 
 /// Open (or create and truncate) a file for writing.
-open flow file_open_write
+open flow open_write
     <- path: cstr
     => File
 {
@@ -88,7 +88,7 @@ open flow file_open_write
 
 /// Read into the caller's buffer. Returns the byte count, or -1 on error or
 /// after a failed open. The buffer must be owned by an active `protect` region.
-open flow file_read
+open flow read
     <- file: File
     <-> data: [u8]
     => i64
@@ -100,7 +100,7 @@ open flow file_read
 }
 
 /// Write every byte of `data`; returns the byte count, or -1 on error.
-open flow file_write
+open flow write
     <- file: File
     <- data: [u8]
     => i64
@@ -109,56 +109,4 @@ open flow file_write
         => -1
     }
     => loi_io_write(file.fd, data)
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `file_release`.
-open flow release
-<-> file: File
-{
-    file_release(<-> file)
-}
-
-/// Short alias of `os_path_exists`.
-open flow path_exists
-    <- path: [u8]
-    => bool
-{
-    => os_path_exists(path)
-}
-
-/// Short alias of `file_open_read`.
-open flow open_read
-<- path: cstr
-=> File
-{
-    => file_open_read(path)
-}
-
-/// Short alias of `file_open_write`.
-open flow open_write
-<- path: cstr
-=> File
-{
-    => file_open_write(path)
-}
-
-/// Short alias of `file_read`.
-open flow read
-<- file: File
-<-> data: [u8]
-=> i64
-{
-    => file_read(file, <-> data)
-}
-
-/// Short alias of `file_write`.
-open flow write
-<- file: File
-<- data: [u8]
-=> i64
-{
-    => file_write(file, data)
 }

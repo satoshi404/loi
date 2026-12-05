@@ -1639,7 +1639,7 @@ shape Vec [
     len: u64
 ]
 
-flow vec_len
+flow size
     <- v: Vec
     => u64
 {
@@ -1655,7 +1655,7 @@ flow main
         v.data[0].value = 7
         v.len = 2
         taken <- give(v.data[0])
-        print_int(vec_len(v))
+        print_int(size(v))
         print_int(taken.value)
     }
     => 0
@@ -1683,7 +1683,7 @@ fn empty_slice_literal_out_param_compiles_and_runs() {
     cap: u64
 ]
 
-flow vec_new
+flow new
     -> v: Vec
 {
     v.data = [u64:]
@@ -1691,7 +1691,7 @@ flow vec_new
     v.cap = 0
 }
 
-flow vec_len
+flow size
     <- v: Vec
     => u64
 {
@@ -1702,8 +1702,8 @@ flow main
     => i32
 {
     mut v: Vec
-    vec_new(-> v)
-    print_int(vec_len(v))
+    new(-> v)
+    print_int(size(v))
     print_int(v.cap)
     => 0
 }

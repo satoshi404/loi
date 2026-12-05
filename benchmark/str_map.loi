@@ -1,4 +1,4 @@
-import "../stdlib/map.loi"
+open import "../stdlib/map.loi"
 
 // Eight byte-string keys with 100,000 get/set pairs through linear scans.
 open flow main
@@ -6,15 +6,15 @@ open flow main
 {
     protect {
         mut m: StrMap<u64>
-        map_str_new<u64>(-> m)
-        map_str_set<u64>(<-> m, "", 1)
-        map_str_set<u64>(<-> m, "a", 2)
-        map_str_set<u64>(<-> m, "ab", 3)
-        map_str_set<u64>(<-> m, "abc", 4)
-        map_str_set<u64>(<-> m, "abcd", 5)
-        map_str_set<u64>(<-> m, "abcde", 6)
-        map_str_set<u64>(<-> m, "abcdef", 7)
-        map_str_set<u64>(<-> m, "abcdefg", 8)
+        str_new<u64>(-> m)
+        str_set<u64>(<-> m, "", 1)
+        str_set<u64>(<-> m, "a", 2)
+        str_set<u64>(<-> m, "ab", 3)
+        str_set<u64>(<-> m, "abc", 4)
+        str_set<u64>(<-> m, "abcd", 5)
+        str_set<u64>(<-> m, "abcde", 6)
+        str_set<u64>(<-> m, "abcdef", 7)
+        str_set<u64>(<-> m, "abcdefg", 8)
         mut state: u64 <- 0x9e37_79b9_7f4a_7c15
         mut sum: u64 <- 0
         for step in 0..100000 {
@@ -38,8 +38,8 @@ open flow main
             } else if key == 6 {
                 selected = "abcdef"
             }
-            sum += map_str_get<u64>(m, selected)
-            map_str_set<u64>(<-> m, selected, sum)
+            sum += str_get<u64>(m, selected)
+            str_set<u64>(<-> m, selected, sum)
         }
         printf("str_map %llu %llu\n", sum, state)
     }

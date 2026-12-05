@@ -1,7 +1,7 @@
 // A single LSP-style frame echo written in Loi.
 // Preferred: loi build examples/stdio_frames.loi --backend llvm -o stdio_frames
 // C11 oracle: loi build examples/stdio_frames.loi -o stdio_frames_c --c-source stdlib/stdio_shim.c
-import "../stdlib/stdio.loi"
+open import "../stdlib/stdio.loi"
 
 open flow starts_with
     <- text: [u8]
@@ -61,16 +61,16 @@ open flow handle_one
     }
     mut body: [u8]
     alloc(-> body, u8, length)
-    got <- stdio_read_exact(<-> body)
+    got <- read_exact(<-> body)
     if got != length as i64 {
         => false
     }
     printf("Content-Length: %llu\r\n\r\n", length)
-    written <- stdio_write_all(body)
+    written <- write_all(body)
     if written != got {
         => false
     }
-    stdio_flush()
+    flush()
     => true
 }
 

@@ -1466,10 +1466,10 @@ fn clock_helpers_need_no_shim_in_either_backend() {
     let dir = test_dir("clock");
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
-        "import \"{}/os/time.loi\"\n\
+        "open import \"{}/os/time.loi\"\n\
          open flow main\n    => i32\n{{\n\
-             if os_unix_time() <= 0 {{ => 1 }}\n\
-             if not os_sleep(0) or os_sleep(-1) {{ => 2 }}\n\
+             if unix_time() <= 0 {{ => 1 }}\n\
+             if not sleep(0) or sleep(-1) {{ => 2 }}\n\
              print(\"clock ok\\n\")\n\
              => 0\n\
          }}\n",
@@ -1533,16 +1533,16 @@ fn stdio_helpers_need_no_shim_in_either_backend() {
     let dir = test_dir("stdio");
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
-        "import \"{}/os/stdio.loi\"\n\
+        "open import \"{}/os/stdio.loi\"\n\
          open flow main\n    => i32\n{{\n\
              protect {{\n\
                  mut data: [u8]\n\
                  alloc(-> data, u8, 5)\n\
-                 got <- stdio_read_exact(<-> data)\n\
+                 got <- read_exact(<-> data)\n\
                  if got != 5 {{ => 1 }}\n\
-                 written <- stdio_write_all(data)\n\
+                 written <- write_all(data)\n\
                  if written != 5 {{ => 2 }}\n\
-                 stdio_flush()\n\
+                 flush()\n\
              }}\n\
              => 0\n\
          }}\n",
@@ -1621,18 +1621,18 @@ fn env_helpers_need_no_shim_in_either_backend() {
     let dir = test_dir("env");
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
-        "import \"{}/os/env.loi\"\n\
+        "open import \"{}/os/env.loi\"\n\
          open flow main\n    => i32\n{{\n\
-             if os_pid() <= 0 {{ => 1 }}\n\
-             if not os_has_env(\"LOI_LLVM_ENV\") {{ => 2 }}\n\
-             if os_has_env(\"LOI_LLVM_MISSING_UNLIKELY\") {{ => 3 }}\n\
-             if os_env_i32(\"LOI_LLVM_ENV\", -1) != 42 {{ => 4 }}\n\
-             if os_env_i32(\"LOI_LLVM_BAD\", -7) != -7 {{ => 5 }}\n\
-             if os_errno() != 0 {{ => 6 }}\n\
+             if pid() <= 0 {{ => 1 }}\n\
+             if not has_env(\"LOI_LLVM_ENV\") {{ => 2 }}\n\
+             if has_env(\"LOI_LLVM_MISSING_UNLIKELY\") {{ => 3 }}\n\
+             if env_i32(\"LOI_LLVM_ENV\", -1) != 42 {{ => 4 }}\n\
+             if env_i32(\"LOI_LLVM_BAD\", -7) != -7 {{ => 5 }}\n\
+             if errno() != 0 {{ => 6 }}\n\
              protect {{\n\
-                 value <- os_env(\"LOI_LLVM_ENV\")\n\
+                 value <- env(\"LOI_LLVM_ENV\")\n\
                  if value != \"42\" {{ => 7 }}\n\
-                 missing <- os_env(\"LOI_LLVM_MISSING_UNLIKELY\")\n\
+                 missing <- env(\"LOI_LLVM_MISSING_UNLIKELY\")\n\
                  if missing.len != 0 {{ => 8 }}\n\
              }}\n\
              print(\"env ok\\n\")\n\
@@ -1706,16 +1706,16 @@ fn file_helpers_need_no_shim_in_either_backend() {
     fs::write(&payload, b"loi file parity").expect("payload should be writable");
     let missing = dir.join("missing.txt");
     let source = format!(
-        "import \"{}/os/file.loi\"\n\
+        "open import \"{}/os/file.loi\"\n\
          open flow main\n    => i32\n{{\n\
-             if not os_path_exists(\"{}\") {{ => 1 }}\n\
-             if os_path_exists(\"{}\") {{ => 2 }}\n\
-             file <- file_open_read(\"{}\")\n\
+             if not path_exists(\"{}\") {{ => 1 }}\n\
+             if path_exists(\"{}\") {{ => 2 }}\n\
+             file <- open_read(\"{}\")\n\
              if file.fd < 0 {{ => 3 }}\n\
              protect {{\n\
                  mut data: [u8]\n\
                  alloc(-> data, u8, 15)\n\
-                 got <- file_read(file, <-> data)\n\
+                 got <- read(file, <-> data)\n\
                  if got != 15 {{ => 4 }}\n\
                  if data[0] != 108 or data[14] != 121 {{ => 5 }}\n\
              }}\n\
@@ -1787,11 +1787,11 @@ fn net_helpers_need_no_shim_in_either_backend() {
     let dir = test_dir("net");
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
-        "import \"{}/net/socket.loi\"\n\
+        "open import \"{}/net/socket.loi\"\n\
          open flow main\n    => i32\n{{\n\
-             if net_port_is_valid(0) or net_port_is_valid(65536) {{ => 1 }}\n\
-             if not net_port_is_valid(8080) {{ => 2 }}\n\
-             fd <- net_tcp_connect(\"not-an-ip\", 8080)\n\
+             if port_is_valid(0) or port_is_valid(65536) {{ => 1 }}\n\
+             if not port_is_valid(8080) {{ => 2 }}\n\
+             fd <- tcp_connect(\"not-an-ip\", 8080)\n\
              if fd >= 0 {{ => 3 }}\n\
              print(\"net ok\\n\")\n\
              => 0\n\
@@ -2847,7 +2847,7 @@ fn llvm_backend_rejects_incompatible_build_options() {
     let main_path = dir.join("main2.loi");
     fs::write(
         &main_path,
-        r#"import "helper.loi"
+        r#"open import "helper.loi"
 
 open flow main
     => i32

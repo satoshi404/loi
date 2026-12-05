@@ -297,7 +297,7 @@ the storage borrowed by every live view with **lexical loans**:
   cannot be stored in a variable that outlives the block, and a view of a
   `protect`-allocated slice cannot escape that `protect`.
 - `stdlib/slice.loi`'s `slice_view<T>` and `stdlib/vec.loi`'s `vec_view<T>` expose the
-  same operation as ordinary library flows. `vec_as_slice<T>` keeps its
+  same operation as ordinary library flows. `as_slice<T>` keeps its
   historical detached-copy behaviour.
 
 **Why:** early Loi rejected every borrowed return because a view could outlive
@@ -450,6 +450,14 @@ These rules were added to unblock real programs and are implemented and tested. 
   installation's own `stdlib/`, so resolution is deterministic and independent
   of the process cwd; there is no manifest, global search path, download or
   generated index. The local module name is the last path segment or group item, overridden by
+  Imports bind namespaces, not bare names: an unqualified name resolves only in
+  the module that declares it, in items bound by `import module::item [as name]`,
+  and in modules brought in by `open import` (transitively). Anything else is an
+  error that names the qualified form. `import module::item` falls back to an
+  item import only when no file `stdlib/<module>/<item>.loi` exists, so the file
+  form always wins; the item must be a public declaration of the parent module.
+  Files listed together on the command line form one compilation unit and see
+  each other without imports.
   `as`. Alias collisions, cycles and missing modules are errors, and explicit
   path imports keep the rules above. A bare package root (`import std`) resolves
   to `stdlib/std.loi`, binds the package name (overridable with `as`), and exposes
@@ -520,16 +528,16 @@ These rules were added to unblock real programs and are implemented and tested. 
   are not generic and their payloads may not contain slices.
 - A `->` out-parameter zero-initializes fields with no default, so the field
   that is not selected is safe to hold as bytes but is not a meaningful value.
-  Read it only through the library flows: `option_get_or`, `option_unwrap`,
-  `result_unwrap_or`, `result_unwrap` and `result_unwrap_err`. The three
+  Read it only through the library flows: `get_or`, `unwrap`,
+  `unwrap_or`, `result_unwrap` and `unwrap_err`. The three
   `unwrap` flows abort with a flow-naming message when the value is absent or
   an error is present.
 - Constructors and readers take `<-` inputs and clone them, so a caller needs
   an active `protect` region when `T` or `E` contains slices. With scalar
   payloads the flows are pure and need no region.
 - There is no `nil` and no implicit optional unwrapping; presence is always an
-  explicit `bool` checked by `option_is_some` / `option_is_none` or
-  `result_is_ok` / `result_is_err`.
+  explicit `bool` checked by `is_some` / `is_none` or
+  `is_ok` / `is_err`.
 
 ### 4.9 Foreign C interop
 
@@ -732,9 +740,9 @@ Bounds are checked in the monomorphizer, when concrete type arguments are
 known; a violation is reported at the call site or type use that triggered the
 instantiation, with source type spelling. An unused template is still checked
 with `i32` for every parameter, and `i32` satisfies all four bounds. Bounds
-do not affect mangling, generated C or ABI. `vec_find<T>`/`slice_find<T>`
-declare `T: Eq`, while `vec_sort<T>`/`vec_binary_search<T>` declare
-`T: Clone + Ord`; `math_min<T>` and friends still require numeric `T` because
+do not affect mangling, generated C or ABI. `find<T>`/`slice_find<T>`
+declare `T: Eq`, while `sort<T>`/`binary_search<T>` declare
+`T: Clone + Ord`; `min<T>` and friends still require numeric `T` because
 arithmetic, not ordering, is their requirement. Constraint names are ordinary
 identifiers, not keywords, and an unknown name is a parse error.
 
@@ -879,52 +887,52 @@ checks the synthesized release name against `open`/`sealed`, so a release flow
 used by `guard` across modules must be `open`. The standard library provides
 linear `File` and `TcpStream` handles backed by thin POSIX shims; whole-file and
 stdin access still goes through the `read_file`, `write_file`, `read_stdin` and
-`read_line` intrinsics. `stdlib/stdio.loi` adds incremental `stdio_read_exact`,
-`stdio_write_all` and `stdio_flush` flows for framed protocols; they share the C
+`read_line` intrinsics. `stdlib/stdio.loi` adds incremental `read_exact`,
+`write_all` and `flush` flows for framed protocols; they share the C
 stdio streams with the print intrinsics and require `stdlib/stdio_shim.c`.
 `stdlib/json.loi` adds pure-Loi JSON documents: a node table with a decoded-string
 arena and a separate child-handle arena, `json_*` accessors, and compact
-`json_stringify` output. Strings decode the standard escapes (including
+`stringify` output. Strings decode the standard escapes (including
 `\uXXXX` surrogate pairs), numbers keep their raw lexeme, object order is
-preserved, and malformed input or trailing bytes make `json_parse` return
-`false`. The same document type can be assembled with `json_new`, the
-`json_new_*` node constructors, `json_array_push`, `json_object_set` and
-`json_set_root`; builder numbers keep their lexeme in the string arena, marked
+preserved, and malformed input or trailing bytes make `parse` return
+`false`. The same document type can be assembled with `new`, the
+`json_new_*` node constructors, `array_push`, `object_set` and
+`set_root`; builder numbers keep their lexeme in the string arena, marked
 by `JsonNode.from_strings`, so the read accessors work on parsed and built nodes
-alike. `json_stringify` escapes every control byte in strings and keys.
+alike. `stringify` escapes every control byte in strings and keys.
 `stdlib/std.loi` provides `i64_to_bytes` and `u64_to_bytes` for the shortest
 decimal representation, including `i64::MIN` without signed overflow. Parsing,
 building, stringifying and integer conversion allocate, so callers need a
 `protect` region.
 `stdlib/jsonrpc.loi` composes the framing of `stdlib/stdio.loi` with the validation of
-`stdlib/json.loi`: `jsonrpc_read_frame` reads one `Content-Length` body,
-`jsonrpc_parse_request` fills a `JsonRpcRequest` (`doc`, `id`, `method`,
+`stdlib/json.loi`: `read_frame` reads one `Content-Length` body,
+`parse_request` fills a `JsonRpcRequest` (`doc`, `id`, `method`,
 `has_id`) after checking the JSON-RPC 2.0 envelope; `id` is optional for
-notifications. `jsonrpc_send_result` / `jsonrpc_send_error` emit framed, flushed
-replies and `jsonrpc_send_notification` emits a framed message without an `id`.
+notifications. `send_result` / `send_error` emit framed, flushed
+replies and `send_notification` emits a framed message without an `id`.
 EOF, a malformed header and a zero-length frame end the exchange; all allocating
 flows require `protect`. `stdlib/process.loi` spawns a child through
 `stdlib/process_shim.c` (`fork`, `/bin/sh -c`, output redirected to temporary files,
 `waitpid`) and exposes it as a linear `Process` used with `guard`:
-`process_spawn_args` shell-quotes an explicit program and argument list,
-`process_stdout` / `process_stderr` copy the captured streams into the caller's
-`protect` region, and `process_exit_code` reports the status. `stdlib/lsp.loi`
+`spawn_args` shell-quotes an explicit program and argument list,
+`stdout` / `stderr` copy the captured streams into the caller's
+`protect` region, and `exit_code` reports the status. `stdlib/lsp.loi`
 bridges the compiler's `--error-format json` diagnostics to
 `textDocument/publishDiagnostics`: an LSP server spawns
-`loi check FILE --error-format json` with `process_spawn_args`, reads the
-compiler's stderr and calls `lsp_publish_diagnostics`, which maps 1-based
+`loi check FILE --error-format json` with `spawn_args`, reads the
+compiler's stderr and calls `publish_diagnostics`, which maps 1-based
 compiler spans to 0-based LSP ranges, severity strings to 1/2/3, and assembles
 the notification with the JSON builder so messages and URIs are escaped by the
-serializer. Empty or malformed input clears previous markers. `lsp_write_document`
+serializer. Empty or malformed input clears previous markers. `write_document`
 stores the buffer sent by `didOpen` / `didChange` in a caller-chosen shadow path
-through `stdlib/lsp_shim.c`, and `lsp_remove_document` deletes it after the check;
+through `stdlib/lsp_shim.c`, and `remove_document` deletes it after the check;
 the compiler therefore sees the client's text without ever overwriting the
 client's file. The example server derives the shadow from a hash of the URI and
 places it in the document's own directory so relative imports keep working, and
 falls back to reading the real file only for notifications with no text. The
 server advertises full-document synchronization, the diagnostics provider and
 `completionProvider` (`resolveProvider: false`, `triggerCharacters: [".", ":"]`) in
-`initialize`. `os_env` reads the `LOI_COMPILER` setting used to locate the
+`initialize`. `env` reads the `LOI_COMPILER` setting used to locate the
 compiler. The server is shipped as a separate `loi-lsp` executable (like
 `clangd` beside `clang`); `cargo build` creates it next to `loi`, and its
 launcher caches the compiled Loi server on first use.
@@ -1025,7 +1033,7 @@ slices, so their helpers stay bit-wise.
     `process_shim.c`, `lsp_shim.c`). Files are explicitly imported; there is no
     implicit prelude. Each file is a module with a `module::item` qualified form
     (§4.8); library names keep their established prefixes (`min_i32`,
-    `math_sum`, `ctype_is_digit`, ...) so their C symbols stay stable even when
+    `sum`, `is_digit`, ...) so their C symbols stay stable even when
     a user module declares the same name.
 
 New functionality goes into the library by default; an intrinsic is added only when the operation must be implemented by the backend or the OS.

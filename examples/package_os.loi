@@ -6,7 +6,7 @@
 //! loi build examples/package_os.loi -o package_os && ./package_os
 //! ```
 
-import "../stdlib/os.loi"
+open import "../stdlib/os.loi"
 
 open flow expect
     <- ok: bool
@@ -21,15 +21,15 @@ open flow main
     => i32
 {
     path: [u8] <- "/var/log/loi/server.log"
-    expect(os::path_is_absolute(path), "expected an absolute path")
+    expect(os::is_absolute(path), "expected an absolute path")
 
-    name <- os::path_file_name(path)
+    name <- os::file_name(path)
     expect(name == "server.log", "wrong file name")
 
-    parent <- os::path_parent(path)
+    parent <- os::parent(path)
     expect(parent == "/var/log/loi", "wrong parent")
 
-    extension <- os::path_extension(path)
+    extension <- os::extension(path)
     if extension != ".log" {
         print(extension)
         print("\n")

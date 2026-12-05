@@ -37,7 +37,7 @@ open flow rng_state
     => rng.state
 }
 
-open flow rng_next_u64
+open flow next_u64
     <-> rng: Rng
     => u64
 {
@@ -49,35 +49,35 @@ open flow rng_next_u64
     => x * 2685821657736338717
 }
 
-open flow rng_next_u32
+open flow next_u32
     <-> rng: Rng
     => u32
 {
-    value <- rng_next_u64(<-> rng)
+    value <- next_u64(<-> rng)
     => (value >> 32) as u32
 }
 
-open flow rng_below_u64
+open flow below_u64
     <-> rng: Rng
     <- bound: u64
     => u64
 {
     if bound == 0 {
-        panic("rng_below_u64: bound is zero\n")
+        panic("below_u64: bound is zero\n")
     }
-    value <- rng_next_u64(<-> rng)
+    value <- next_u64(<-> rng)
     => value % bound
 }
 
-open flow rng_pick<T: Clone>
+open flow pick<T: Clone>
     <-> rng: Rng
     <- values: [T]
     => T
 {
     if values.len == 0 {
-        panic("rng_pick: slice is empty\n")
+        panic("pick: slice is empty\n")
     }
-    at <- rng_below_u64(<-> rng, values.len)
+    at <- below_u64(<-> rng, values.len)
     => clone(values[at])
 }
 
@@ -91,7 +91,7 @@ flow rng_swap<T: Clone>
     values[j] = clone(saved)
 }
 
-open flow rng_shuffle<T: Clone>
+open flow shuffle<T: Clone>
     <-> rng: Rng
     <-> values: [T]
 {
@@ -100,53 +100,8 @@ open flow rng_shuffle<T: Clone>
     }
     mut i: u64 <- values.len - 1
     while i > 0 {
-        j <- rng_below_u64(<-> rng, i + 1)
+        j <- below_u64(<-> rng, i + 1)
         rng_swap<T>(<-> values, i, j)
         i -= 1
     }
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `rng_next_u64`.
-open flow next_u64
-<-> rng: Rng
-=> u64
-{
-    => rng_next_u64(<-> rng)
-}
-
-/// Short alias of `rng_next_u32`.
-open flow next_u32
-<-> rng: Rng
-=> u32
-{
-    => rng_next_u32(<-> rng)
-}
-
-/// Short alias of `rng_below_u64`.
-open flow below_u64
-<-> rng: Rng
-<- bound: u64
-=> u64
-{
-    => rng_below_u64(<-> rng, bound)
-}
-
-/// Short alias of `rng_pick`.
-open flow pick<T: Clone>
-<-> rng: Rng
-<- values: [T]
-=> T
-{
-    => rng_pick<T>(<-> rng, values)
-}
-
-/// Short alias of `rng_shuffle`.
-open flow shuffle<T: Clone>
-<-> rng: Rng
-<-> values: [T]
-{
-    rng_shuffle<T>(<-> rng, <-> values)
 }

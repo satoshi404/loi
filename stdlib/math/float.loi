@@ -4,7 +4,7 @@
 import "const.loi"
 import "generic.loi"
 
-open flow math_clamp_f64
+open flow clamp_f64
     <- value: f64
     <- low: f64
     <- high: f64
@@ -19,7 +19,7 @@ open flow math_clamp_f64
     => value
 }
 
-open flow math_lerp
+open flow lerp
     <- a: f64
     <- b: f64
     <- t: f64
@@ -28,31 +28,31 @@ open flow math_lerp
     => a + (b - a) * t
 }
 
-open flow math_smoothstep
+open flow smoothstep
     <- edge0: f64
     <- edge1: f64
     <- x: f64
     => f64
 {
-    t <- math_clamp_f64((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+    t <- clamp_f64((x - edge0) / (edge1 - edge0), 0.0, 1.0)
     => t * t * (3.0 - 2.0 * t)
 }
 
-open flow math_deg_to_rad
+open flow deg_to_rad
     <- degrees: f64
     => f64
 {
-    => degrees * MATH_PI / 180.0
+    => degrees * const::MATH_PI / 180.0
 }
 
-open flow math_rad_to_deg
+open flow rad_to_deg
     <- radians: f64
     => f64
 {
-    => radians * 180.0 / MATH_PI
+    => radians * 180.0 / const::MATH_PI
 }
 
-open flow math_hypot
+open flow hypot
     <- x: f64
     <- y: f64
     => f64
@@ -60,7 +60,7 @@ open flow math_hypot
     => sqrt(x * x + y * y)
 }
 
-open flow math_near
+open flow near
     <- a: f64
     <- b: f64
     <- epsilon: f64
@@ -70,92 +70,15 @@ open flow math_near
 }
 
 /// Dot product over the shorter of the two slices.
-open flow math_dot_f64
+open flow dot_f64
     <- a: [f64]
     <- b: [f64]
     => f64
 {
-    count <- math_min<u64>(a.len, b.len)
+    count <- generic::min<u64>(a.len, b.len)
     mut total: f64 <- 0
     for i in 0..count {
         total += a[i] * b[i]
     }
     => total
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `math_clamp_f64`.
-open flow clamp_f64
-<- value: f64
-<- low: f64
-<- high: f64
-=> f64
-{
-    => math_clamp_f64(value, low, high)
-}
-
-/// Short alias of `math_lerp`.
-open flow lerp
-<- a: f64
-<- b: f64
-<- t: f64
-=> f64
-{
-    => math_lerp(a, b, t)
-}
-
-/// Short alias of `math_smoothstep`.
-open flow smoothstep
-<- edge0: f64
-<- edge1: f64
-<- x: f64
-=> f64
-{
-    => math_smoothstep(edge0, edge1, x)
-}
-
-/// Short alias of `math_deg_to_rad`.
-open flow deg_to_rad
-<- degrees: f64
-=> f64
-{
-    => math_deg_to_rad(degrees)
-}
-
-/// Short alias of `math_rad_to_deg`.
-open flow rad_to_deg
-<- radians: f64
-=> f64
-{
-    => math_rad_to_deg(radians)
-}
-
-/// Short alias of `math_hypot`.
-open flow hypot
-<- x: f64
-<- y: f64
-=> f64
-{
-    => math_hypot(x, y)
-}
-
-/// Short alias of `math_near`.
-open flow near
-<- a: f64
-<- b: f64
-<- epsilon: f64
-=> bool
-{
-    => math_near(a, b, epsilon)
-}
-
-/// Short alias of `math_dot_f64`.
-open flow dot_f64
-<- a: [f64]
-<- b: [f64]
-=> f64
-{
-    => math_dot_f64(a, b)
 }

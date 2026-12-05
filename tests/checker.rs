@@ -1167,7 +1167,7 @@ shape Vec [
     len: u64
 ]
 
-flow vec_len
+flow size
     <- v: Vec
     => u64
 {
@@ -1182,7 +1182,7 @@ flow main
         alloc(-> v.data, Cell, 2)
         v.len = 2
         taken <- give(v.data[0])
-        print_int(vec_len(v))
+        print_int(size(v))
         print_int(taken.value)
     }
     => 0
@@ -1200,7 +1200,7 @@ const A4_EMPTY_VEC_SOURCE: &str = r#"shape Vec [
     len: u64
 ]
 
-flow vec_new
+flow new
     -> v: Vec
 {
     v.data = [u64:]
@@ -1211,7 +1211,7 @@ flow main
     => i32
 {
     mut v: Vec
-    vec_new(-> v)
+    new(-> v)
     print_int(v.len)
     => 0
 }

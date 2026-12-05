@@ -4,7 +4,7 @@
 //! caller's slice, so no arena and no `extern flow` is involved.
 
 /// True for an absolute POSIX path.
-open flow path_is_absolute
+open flow is_absolute
     <- path: [u8]
     => bool
 {
@@ -15,7 +15,7 @@ open flow path_is_absolute
 }
 
 /// Borrow the substring after the final `/`, or the whole path.
-open flow path_file_name
+open flow file_name
     <- path: [u8]
     => [u8]
 {
@@ -29,7 +29,7 @@ open flow path_file_name
 }
 
 /// Borrow the parent directory, not including the final `/`.
-open flow path_parent
+open flow parent
     <- path: [u8]
     => [u8]
 {
@@ -46,11 +46,11 @@ open flow path_parent
 }
 
 /// Borrow the final extension including `.`, or an empty slice.
-open flow path_extension
+open flow extension
     <- path: [u8]
     => [u8]
 {
-    name <- path_file_name(path)
+    name <- file_name(path)
     mut dot: u64 <- name.len
     for i in 0..name.len {
         if name[i] == 46 {
@@ -61,39 +61,4 @@ open flow path_extension
         => view(name, 0, 0)
     }
     => view(name, dot, name.len)
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `path_is_absolute`.
-open flow is_absolute
-<- path: [u8]
-=> bool
-{
-    => path_is_absolute(path)
-}
-
-/// Short alias of `path_file_name`.
-open flow file_name
-<- path: [u8]
-=> [u8]
-{
-    => path_file_name(path)
-}
-
-/// Short alias of `path_parent`.
-open flow parent
-<- path: [u8]
-=> [u8]
-{
-    => path_parent(path)
-}
-
-/// Short alias of `path_extension`.
-open flow extension
-<- path: [u8]
-=> [u8]
-{
-    => path_extension(path)
 }

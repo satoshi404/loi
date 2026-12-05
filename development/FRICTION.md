@@ -52,18 +52,18 @@ recursive deep copy: slice-containing `T`, including `Vec<[u8]>`, works). The
 `clone`-inside-`protect` rule supplies the allocation region; the previously
 blocked `vec_proto2.loi` pattern now type-checks and runs.
 
-A follow-up attempt to replace `clone` with `give` in `vec_reserve`, `vec_pop`,
+A follow-up attempt to replace `clone` with `give` in `reserve`, `pop`,
 `vec_swap` and `slice_swap` exposed a second limitation: after a composite
-element is moved, passing the whole vector to a `<-` flow such as `vec_len`
+element is moved, passing the whole vector to a `<-` flow such as `size`
 was rejected because a whole-place read overlapped every moved subpath.
 **Resolved by Block A3:** the checker now summarizes the paths each `<-` flow
 reads (forwarding them through calls) and accepts the whole-value argument when
-those paths avoid the consumed ones. The `vec_len`-after-move pattern is
+those paths avoid the consumed ones. The `size`-after-move pattern is
 covered by checker and codegen tests.
 
 ### Borrowed slice views cannot escape a flow
 
-Attempted design: `vec_as_slice<T>(<- v: Vec<T>) => [T]` returning `v.data`
+Attempted design: `as_slice<T>(<- v: Vec<T>) => [T]` returning `v.data`
 directly. The source was `/tmp/opencode/loi-phase0/vec_as_slice_proto.loi`.
 
 Exact diagnostic:
@@ -79,7 +79,7 @@ error: cannot return a value borrowed from '<-' parameter 'v'; use clone(...)
 Language requirement: slice borrow lifetimes (or a borrow-safe view type) so a
 callee can return a slice that aliases storage owned by the caller for a
 statically bounded region. The original library workaround was
-`vec_as_slice<T>`, which allocated a new arena slice inside the caller's
+`as_slice<T>`, which allocated a new arena slice inside the caller's
 `protect` and copied the live prefix into it.
 
 **Resolved by Block A3 (real views):** the `view(xs, start, end)` intrinsic,
@@ -87,13 +87,13 @@ per-flow return-view summaries and lexical loans now allow a slice rooted in a
 `<-` parameter to escape the call safely. Writes, moves and mutable borrows of
 an overlapping source path are rejected while a view is live, and the source's
 storage region still restricts where the result may be stored. New zero-copy
-library flows are `slice_view<T>` and `vec_view<T>`; `vec_as_slice<T>` keeps
+library flows are `slice_view<T>` and `vec_view<T>`; `as_slice<T>` keeps
 its detached-copy behaviour for callers that need an independent buffer.
 
 ### A generic slice literal cannot escape into an out-parameter
 
 Attempted design: initialize an empty vector with `v.data = [T:]` inside
-`vec_new<T>`. The source was `/tmp/opencode/loi-phase0/vec_proto.loi`.
+`new<T>`. The source was `/tmp/opencode/loi-phase0/vec_proto.loi`.
 
 Exact diagnostic:
 
@@ -101,7 +101,7 @@ Exact diagnostic:
 error: slice literal storage escapes the block that created it; keep it in a variable declared in the same block
   --> /tmp/opencode/loi-phase0/vec_proto.loi:10:14
    |
- 7 | flow vec_new<T>
+ 7 | flow new<T>
    | ---- allocated in this block
 10 |     v.data = [T:]
    |              ^^^^ escapes here
@@ -124,30 +124,30 @@ no backing array, so the checker no longer taints it with the current lexical
 block; it can be returned or assigned into an out-parameter. Non-empty literals
 still carry block storage and remain confined to their block. Separately, slice
 member places now use the real `LoiSlice` field name (`len`) in generated C, so
-`s.len = n` through a `<->` parameter compiles and runs. `vec_new<T>` now uses
+`s.len = n` through a `<->` parameter compiles and runs. `new<T>` now uses
 `v.data = [T:]`, `v.len = 0`, `v.cap = 0` and no longer needs a `protect`;
-`vec_push<T>` reserves at least one slot on first growth. The remaining
+`push<T>` reserves at least one slot on first growth. The remaining
 constraint is unchanged: growing a vector still calls `alloc` and therefore
 needs a caller `protect` region.
 
 ### Generic comparisons fail for composite `T` — resolved
 
-Attempted design: generic ordering helpers (`math_min<T>`, `math_max<T>`) over
+Attempted design: generic ordering helpers (`min<T>`, `max<T>`) over
 arbitrary `T`. The Phase 0 probe `d_generic_cmp.loi` confirmed:
 
 ```text
 error: operator requires numeric operands, found Bad and Bad
 ```
 
-Block A5 first added `T: Clone + Copy + Eq` bounds so `vec_find<T>` and
+Block A5 first added `T: Clone + Copy + Eq` bounds so `find<T>` and
 `slice_find<T>` could search numbers, bool, marks and `[u8]`. `Copy` marks flows
 that pass `T` by value; `Clone` documents flows that copy elements.
 
 **Resolved by structural `Eq` + `Ord`.** `==`/`!=` now compare numbers, bool,
 marks, `cstr`, opaque handles, shapes, choices and slices structurally; the
 new `Ord` bound covers `<`, `<=`, `>` and `>=` with a lexicographic rule, except
-for opaque handles and callbacks, which have no order. `vec_find<T>` now works
-on whole-shape needles and `vec_sort<T>`/`vec_binary_search<T>` declare
+for opaque handles and callbacks, which have no order. `find<T>` now works
+on whole-shape needles and `sort<T>`/`binary_search<T>` declare
 `T: Clone + Ord`; `examples/ordering.loi` sorts and searches `Vec<Task>` by
 priority, status, id and label. Checker, monomorphizer and C backend share the
 rule via `types::ComparisonCaps`/`ComparisonEnv`.
@@ -157,7 +157,7 @@ Still open: compile-time **ordering** of non-numeric values. `const_eval`'s
 shape, mark or slice in a `comptime` expression or global initializer reports
 `comparison requires numeric compile-time values`; runtime comparisons are
 unaffected. Compile-time `==`/`!=` are structural for slices, shapes, marks and
-choices (Frente 5, 2026-12-01). `math_min<T>`/`math_max<T>`/`math_sum<T>` still
+choices (Frente 5, 2026-12-01). `min<T>`/`max<T>`/`sum<T>` still
 require numeric `T` because they perform arithmetic, not because ordering is
 unavailable.
 
@@ -190,7 +190,7 @@ need parser, monomorphizer and C-union changes and is not planned here.
 ### Character literals do not exist
 
 Attempted design: write byte-oriented tests with character literals, for
-example `str_contains("banana", 'n')` and `c: u8 <- 'n'`. The probe was
+example `contains("banana", 'n')` and `c: u8 <- 'n'`. The probe was
 `/tmp/opencode/loi-phase0/char_literal.loi`.
 
 Exact diagnostic:
@@ -206,13 +206,13 @@ error: unexpected character '''
 ```
 
 Language requirement: a `u8` character-literal form with escapes. Current
-workaround: pass the numeric byte value (`110` for `n`) to `str_count`, or pass
-a one-byte string slice (`"n"`) to `str_index_of` and `str_contains`. The
+workaround: pass the numeric byte value (`110` for `n`) to `count`, or pass
+a one-byte string slice (`"n"`) to `index_of` and `contains`. The
 library APIs themselves are not blocked; only the test spelling changed.
 
 ### No allocation-free dynamic error formatting was needed
 
-No Phase 2 flow was blocked. `str_repeat` checks multiplication overflow before
+No Phase 2 flow was blocked. `repeat` checks multiplication overflow before
 allocating and calls `panic` with a literal, flow-naming message; `hash_*` flows
 are pure. The `if false { panic(name) }` placeholder initially written into
 `stdlib/string.loi` was dead code and was removed after the tests passed.
@@ -299,7 +299,7 @@ Once `open`/`sealed` was enforced across module boundaries, calls to default-
 sealed public stdlib flows were rejected:
 
 ```text
-error: 'ctype_is_digit' is sealed in module 'ctype' and cannot be used from module 'main'
+error: 'is_digit' is sealed in module 'ctype' and cannot be used from module 'main'
 ```
 
 Public flows, shapes, globals, marks and choices in `ctype`, `math`, `net`, `os`
@@ -392,7 +392,7 @@ The stdlib release flows `file_release` and `tcp_stream_release` are therefore
 
 ### Read buffers must be caller-owned
 
-`file_read` and `tcp_stream_recv` take the destination with `<->`. Passing a
+`read` and `stream_recv` take the destination with `<->`. Passing a
 non-empty slice literal or a buffer that escapes its `protect` region is
 rejected by the existing ownership and region rules. Callers allocate the
 buffer in an enclosing `protect` block and pass it with `<->`; the release flow
@@ -490,7 +490,7 @@ The first LSP transport probe used `read_stdin()` for a `Content-Length` body.
 It blocked until the client closed stdin, so a request/response loop could never
 make progress with a live connection. `read_line()` reads headers incrementally,
 but there was no way to request exactly N body bytes. **Resolved by Block L1:**
-`stdlib/stdio.loi` exposes `stdio_read_exact(<-> data) => i64`, backed by repeated
+`stdlib/stdio.loi` exposes `read_exact(<-> data) => i64`, backed by repeated
 `fread` in `stdlib/stdio_shim.c`. It returns when the buffer is full, at EOF, or on
 error; a short non-negative count is an EOF signal the caller must handle.
 
@@ -498,8 +498,8 @@ error; a short non-negative count is an EOF signal the caller must handle.
 
 `printf` and `print` write through C stdio. When stdout is a pipe, output stays
 buffered, so a server can wait for the next request while its response is still
-in userspace. **Resolved by Block L1:** `stdio_write_all(<- data) => i64` writes
-all bytes and `stdio_flush()` calls `fflush(stdout)` before the next read. The
+in userspace. **Resolved by Block L1:** `write_all(<- data) => i64` writes
+all bytes and `flush()` calls `fflush(stdout)` before the next read. The
 frame-echo test keeps stdin open and uses a 10-second timeout to prove the loop
 does not depend on EOF.
 
@@ -528,7 +528,7 @@ Marks work in local bindings and comparisons, but not as call arguments here.
 Language requirement: treat mark constructors as first-class values usable in
 argument position. Workaround for L2: nodes store internal `u8` kind codes
 (0 null, 1 bool, 2 number, 3 string, 4 array, 5 object) and the public
-`json_kind` flow maps them back to the `JsonKind` mark. The mark stays in the
+`kind` flow maps them back to the `JsonKind` mark. The mark stays in the
 public surface documented in `SINTAXE.md`.
 
 ### Contiguous node indices cannot represent nested containers
@@ -561,24 +561,24 @@ loi: slice index out of bounds at 235:5
 ```
 
 The generated slice had length zero and no backing storage because the vector
-fields were never initialized. Workaround for L2: call `vec_new<JsonNode>`,
-`vec_new<u8>` and `vec_new<i64>` on parser state, and `vec_new<u8>` on the
+fields were never initialized. Workaround for L2: call `new<JsonNode>`,
+`new<u8>` and `new<i64>` on parser state, and `new<u8>` on the
 serializer output, before the first push. This matches the existing
-`Vec<T>` contract that `vec_new<T>` needs no `protect` but growing flows do.
+`Vec<T>` contract that `new<T>` needs no `protect` but growing flows do.
 
 ## Block L3 — JSON-RPC over stdio
 
 ### Responses cannot be built with the JSON parser
 
-Attempted design: build a response `JsonDoc` and call `json_stringify` on it,
-just as the request side uses `json_parse` and `json_object_get`. The library
+Attempted design: build a response `JsonDoc` and call `stringify` on it,
+just as the request side uses `parse` and `object_get`. The library
 only parses existing text: it has no constructor flow for a node, no way to set
-a scalar on a fresh node, and `json_stringify` always emits the document rooted
+a scalar on a fresh node, and `stringify` always emits the document rooted
 at the parsed node table. There is no language diagnostic — the API simply has
 no verb for "make a number node" or "attach a string key". Library requirement:
-a JSON *builder* (`json_new`, `json_set_*`, `json_push_*`) that allocates in
+a JSON *builder* (`new`, `json_set_*`, `json_push_*`) that allocates in
 `protect` and shares the node/child-arena representation with the parser.
-Workaround for L3: `jsonrpc_send_result` and `jsonrpc_send_error` append raw
+Workaround for L3: `send_result` and `send_error` append raw
 bytes to a `Vec<u8>`. The `result` argument is documented as a raw JSON literal
 and `message` must not need escaping, which keeps the narrow contract honest.
 
@@ -615,20 +615,20 @@ output, the server runs `loi check` itself, and `diagnosticsPath` is gone.
 ### A clean check emits no JSON at all
 
 Attempted design: treat the compiler output as an array and call
-`json_array_len` directly. `loi check CLEAN --error-format json` writes zero
+`array_len` directly. `loi check CLEAN --error-format json` writes zero
 bytes to stderr and exits 0, while a failing check writes an array; there is no
 `[]` sentinel and no documented JSON envelope with a status field. Loi's
-`json_parse` rejects empty input, so a naive implementation would silently
+`parse` rejects empty input, so a naive implementation would silently
 skip publishing anything and leave stale markers in the editor. Library/CLI
 requirement: always emit a well-formed JSON document (even `[]`) when
 `--error-format json` is requested. Workaround for L4:
-`lsp_publish_diagnostics` treats an empty or malformed snapshot as an empty
+`publish_diagnostics` treats an empty or malformed snapshot as an empty
 array and still sends the notification, which clears previous markers.
 
 ### Escaping a string that was never parsed needs a hand-written encoder
 
-Attempted design: build the notification with `json_stringify`, as the request
-side uses `json_parse`. The JSON library can only serialize a node table that
+Attempted design: build the notification with `stringify`, as the request
+side uses `parse`. The JSON library can only serialize a node table that
 came from parsing text; it has no constructor for a new string node, so a URI
 or a message taken from a compiler diagnostic cannot be fed back through it.
 This is the same builder gap recorded in Block L3, now visible on the output
@@ -651,7 +651,7 @@ Workaround for L5: the shim keeps captured buffers in a fixed C-side table and
 returns only a positive integer handle. `stdlib/process.loi` wraps it in a
 `Process` shape with `process_release`, so `guard` frees the buffers on every
 exit path. Output is copied into caller-owned `[u8]` buffers allocated inside
-`protect`, exactly as `file_read` and `stdio_read_exact` do.
+`protect`, exactly as `read` and `read_exact` do.
 
 ### There is no slice-of-slices FFI type for `argv`
 
@@ -660,7 +660,7 @@ Attempted design: pass `args: [[u8]]` straight to an extern flow expecting an
 shim ABI would need to copy each byte string into a NUL-terminated `char*`
 anyway. Library requirement: an FFI-safe string-array type with a documented
 NUL/length convention. Workaround for L5: `/bin/sh -c` takes a single byte
-string, and `process_spawn_args` builds it in pure Loi, single-quoting the
+string, and `spawn_args` builds it in pure Loi, single-quoting the
 program and every argument (including the `'\''` escape for an embedded quote).
 This keeps untrusted arguments from changing the command, at the cost of one
 shell process per spawn; a direct `execvp` path would need the new FFI type.
@@ -677,26 +677,26 @@ rewound temporary files. A 200 KB capture test verifies the no-deadlock path.
 
 ### An unset environment variable has no string accessor
 
-Attempted design: use the existing `os_env_i32` to locate the compiler named by
+Attempted design: use the existing `env_i32` to locate the compiler named by
 `LOI_COMPILER`. It parses only integers and falls back on malformed input, so a
 path cannot be read. Workaround for L5: add `loi_os_getenv` to `stdlib/os_shim.c` —
 it copies the value into a caller-owned byte buffer and returns its full length
-(or -1 when unset) — and expose `os_env(name: [u8]) => [u8]` in `stdlib/os.loi`,
+(or -1 when unset) — and expose `env(name: [u8]) => [u8]` in `stdlib/os.loi`,
 which allocates the result in the caller's `protect` region.
 
 ## Block L6 — JSON builder and integer conversion
 
 ### Responses are assembled by concatenating raw JSON fragments
 
-Attempted design: keep extending `jsonrpc_send_result` and
-`lsp_publish_diagnostics` with string fragments such as
+Attempted design: keep extending `send_result` and
+`publish_diagnostics` with string fragments such as
 `",\"message\":\""`. The existing parser has a full node/arena model, but no
 way to create a node from a Loi value, so protocol code duplicated escaping,
 comma placement and key order in two modules. Language/library requirement: a
 builder over the same `JsonDoc`, so parsed and generated documents share one
-serializer. Workaround for L6: `json_new` plus `json_new_*` constructors and
-`json_array_push` / `json_object_set` / `json_set_root` build a node table in
-pure Loi. `jsonrpc_send_result` still takes a raw JSON literal for its
+serializer. Workaround for L6: `new` plus `json_new_*` constructors and
+`array_push` / `object_set` / `set_root` build a node table in
+pure Loi. `send_result` still takes a raw JSON literal for its
 `result`, but the LSP notification is now built from values, and
 `lsp_json_escape`, `lsp_append_u64` and `jsonrpc_append_i64` are gone.
 
@@ -710,12 +710,12 @@ integers to byte strings, including the full `u64` range and `i64::MIN`.
 Workaround for L6: `i64_to_bytes` and `u64_to_bytes` in `stdlib/std.loi` count the
 digits, allocate exactly that many bytes in `protect`, and fill them from the
 least significant digit; `i64::MIN` uses `(-(value + 1)) as u64 + 1` so no
-signed overflow occurs. `json_new_i64` / `json_new_u64` use them directly.
+signed overflow occurs. `new_i64` / `new_u64` use them directly.
 
 ### A raw number node cannot point into the input text
 
 Attempted design: give a builder-created number node `kind = 2` with offsets
-into `doc.strings` and let `json_stringify` read `doc.text` as usual. That
+into `doc.strings` and let `stringify` read `doc.text` as usual. That
 would read uninitialized bytes because a builder document has no input text.
 Language/library requirement: either a separate number arena in `JsonDoc` or an
 explicit marker for the backing arena. Workaround for L6: add
@@ -785,7 +785,7 @@ compatibility path and semantic oracle.
 
 Attempted design: `didOpen` / `didChange` extract the document URI, strip
 `file://`, and pass the resulting `[u8]` directly to
-`file_open_write(path)` in `stdlib/os.loi`. A temporary probe with a `path: [u8]`
+`open_write(path)` in `stdlib/os.loi`. A temporary probe with a `path: [u8]`
 parameter failed at check time with:
 
 ```text
@@ -798,13 +798,13 @@ pure-Loi conversion would need either a language rule for `slice as cstr` with
 proof of termination or an owned C-string type. Workaround for L7: add
 `stdlib/lsp_shim.c` with `loi_lsp_write_document(path, text)`, whose C implementation
 copies both slices into NUL-terminated buffers; `stdlib/lsp.loi` exposes the narrow
-`lsp_write_document` flow. The shim is linked only into the trusted server-side
+`write_document` flow. The shim is linked only into the trusted server-side
 LSP build, not into browser-submitted playground programs.
 
 A first version wrote the editor buffer straight to the URI's path. That is
 safe for the playground's temporary document but destructive for a real editor:
 every `didChange` would overwrite the user's file. Resolved in the L7 follow-up:
-`stdlib/lsp.loi` also exposes `lsp_remove_document`, backed by
+`stdlib/lsp.loi` also exposes `remove_document`, backed by
 `loi_lsp_remove_document`, and `examples/lsp_server.loi` derives a hidden shadow
 path in the document's own directory (hash of the URI, `.loi-lsp-<hash>.loi`).
 It writes there, checks there, publishes diagnostics for the original URI and
@@ -896,9 +896,9 @@ but an Loi `<-> [u8]` generates a pointer to the slice struct. The mismatch
 corrupted the stack and the server died with `*** stack smashing detected ***`
 as soon as a completion request came in; ASan could not be used because this
 container's address space is too small for its default shadow mapping. The shim
-now takes `LoiSlice* data` and dereferences it, matching `process_read_stdout`
+now takes `LoiSlice* data` and dereferences it, matching `read_stdout`
 and the other mutable-slice bindings. A temporary `eprint` trace located the
-crash between `completion_cache_path` and `process_spawn_args`; it was removed
+crash between `completion_cache_path` and `spawn_args`; it was removed
 after the fix.
 
 ### LSP diagnostics have no `help` field
@@ -1001,7 +1001,7 @@ distinct.
 `loi_net_send` and `loi_net_recv` directly from `net/socket.loi` and failed with
 `is sealed in module 'socket'`. That was intentional: those raw bindings are
 the FFI edge. The higher-level file now calls the open wrappers
-(`net_close`, `net_tcp_connect`, `net_send`, `net_recv`), so the shim stays at
+(`close`, `tcp_connect`, `send`, `recv`), so the shim stays at
 one boundary and ordinary code never needs the foreign names.
 
 ### Broad imports pull in every shim

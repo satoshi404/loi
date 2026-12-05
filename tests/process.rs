@@ -76,24 +76,24 @@ fn process_library_captures_stdout_stderr_and_exit_code() {
     }
     let dir = test_dir("capture");
     let source = r#"
-import "{LIB}/process.loi"
+open import "{LIB}/process.loi"
 
 open flow main
     => i32
 {
     protect {
-        guard child <- process_spawn("printf out; printf err >&2; exit 7") {
+        guard child <- spawn("printf out; printf err >&2; exit 7") {
             mut out: [u8]
-            alloc(-> out, u8, process_stdout_len(child) as u64)
-            process_read_stdout(child, <-> out)
+            alloc(-> out, u8, stdout_len(child) as u64)
+            read_stdout(child, <-> out)
             mut err: [u8]
-            alloc(-> err, u8, process_stderr_len(child) as u64)
-            process_read_stderr(child, <-> err)
+            alloc(-> err, u8, stderr_len(child) as u64)
+            read_stderr(child, <-> err)
             print(out)
             print("|")
             print(err)
             print("|")
-            print_int(process_exit_code(child))
+            print_int(exit_code(child))
             print("\n")
         }
     }
@@ -139,23 +139,23 @@ fn process_spawn_args_quotes_a_program_path_and_its_arguments() {
 
     let source = format!(
         r#"
-import "{{LIB}}/process.loi"
-import "{{LIB}}/vec.loi"
+open import "{{LIB}}/process.loi"
+open import "{{LIB}}/vec.loi"
 
 open flow main
     => i32
 {{
     protect {{
         mut args: Vec<[u8]>
-        vec_new<[u8]>(-> args)
+        new<[u8]>(-> args)
         mut arg: [u8]
         alloc(-> arg, u8, 5)
         arg = "a'b c"
-        vec_push<[u8]>(<-> args, arg)
-        guard child <- process_spawn_args("{echo}", vec_view<[u8]>(<- args, 0, args.len)) {{
+        push<[u8]>(<-> args, arg)
+        guard child <- spawn_args("{echo}", vec_view<[u8]>(<- args, 0, args.len)) {{
             mut out: [u8]
-            alloc(-> out, u8, process_stdout_len(child) as u64)
-            process_read_stdout(child, <-> out)
+            alloc(-> out, u8, stdout_len(child) as u64)
+            read_stdout(child, <-> out)
             print(out)
         }}
     }}
@@ -193,14 +193,14 @@ fn process_library_captures_large_output_without_deadlock() {
     }
     let dir = test_dir("large");
     let source = r#"
-import "{LIB}/process.loi"
+open import "{LIB}/process.loi"
 
 open flow main
     => i32
 {
     protect {
-        guard child <- process_spawn("yes x | head -c 200000") {
-            print_int(process_stdout_len(child))
+        guard child <- spawn("yes x | head -c 200000") {
+            print_int(stdout_len(child))
             print("\n")
         }
     }
@@ -220,17 +220,17 @@ fn process_library_reports_a_failed_spawn() {
     }
     let dir = test_dir("failed");
     let source = r#"
-import "{LIB}/process.loi"
-import "{LIB}/vec.loi"
+open import "{LIB}/process.loi"
+open import "{LIB}/vec.loi"
 
 open flow main
     => i32
 {
     protect {
         mut args: Vec<[u8]>
-        vec_new<[u8]>(-> args)
-        guard child <- process_spawn_args("/no/such/loi/compiler", vec_view<[u8]>(<- args, 0, args.len)) {
-            print_int(process_exit_code(child))
+        new<[u8]>(-> args)
+        guard child <- spawn_args("/no/such/loi/compiler", vec_view<[u8]>(<- args, 0, args.len)) {
+            print_int(exit_code(child))
             print("\n")
         }
     }
@@ -252,16 +252,16 @@ fn os_env_reads_runtime_byte_strings() {
     }
     let dir = test_dir("os-env");
     let source = r#"
-import "{LIB}/os.loi"
+open import "{LIB}/os.loi"
 
 open flow main
     => i32
 {
     protect {
-        present <- os_env("LOI_TEST_STRING")
+        present <- env("LOI_TEST_STRING")
         print(present)
         print("|")
-        missing <- os_env("LOI_TEST_MISSING_VARIABLE")
+        missing <- env("LOI_TEST_MISSING_VARIABLE")
         print_int(missing.len)
         print("\n")
     }
@@ -308,7 +308,7 @@ fn process_release_is_generated_by_guard() {
     fs::write(
         &program,
         format!(
-            "import \"{}/process.loi\"\n\nopen flow main\n    => i32\n{{\n    guard child <- process_spawn(\"true\") {{\n        print_int(process_exit_code(child))\n    }}\n    => 0\n}}\n",
+            "open import \"{}/process.loi\"\n\nopen flow main\n    => i32\n{{\n    guard child <- spawn(\"true\") {{\n        print_int(exit_code(child))\n    }}\n    => 0\n}}\n",
             repo_root().join("stdlib").to_string_lossy()
         ),
     )

@@ -8,6 +8,8 @@
 //! artifacts). An edge `from -> to` means `from` depends on `to`; the topological
 //! sort therefore has to emit `to` before `from`. Input edges are retained for
 //! future hashing but never participate in ordering.
+import "../std/vec.loi" as vec
+import "../std/str.loi" as str
 import std
 
 import build::model
@@ -17,19 +19,19 @@ import build::validate
 /// The graph itself. `nodes` is the deterministic declaration order; `edges`
 /// is deduplicated by `(from, to, kind)`.
 open shape BuildGraph {
-    nodes: Vec<[u8]>
-    edges: Vec<model::BuildDependency>
+    nodes: vec::Vec<[u8]>
+    edges: vec::Vec<model::BuildDependency>
 }
 
 flow graph_find
-    <- values: Vec<[u8]>
+    <- values: vec::Vec<[u8]>
     <- id: [u8]
     => u64
 {
     mut at: u64 <- 0
     while at < values.len {
-        value <- vec_get<[u8]>(values, at)
-        if str_eq(value, id) {
+        value <- vec::get<[u8]>(values, at)
+        if str::eq(value, id) {
             => at
         }
         at += 1
@@ -38,14 +40,14 @@ flow graph_find
 }
 
 flow graph_find_target
-    <- targets: Vec<model::BuildTarget>
+    <- targets: vec::Vec<model::BuildTarget>
     <- id: [u8]
     => u64
 {
     mut at: u64 <- 0
     while at < targets.len {
-        target <- vec_get<model::BuildTarget>(targets, at)
-        if str_eq(target.id, id) {
+        target <- vec::get<model::BuildTarget>(targets, at)
+        if str::eq(target.id, id) {
             => at
         }
         at += 1
@@ -54,14 +56,14 @@ flow graph_find_target
 }
 
 flow graph_find_task
-    <- tasks: Vec<model::BuildTask>
+    <- tasks: vec::Vec<model::BuildTask>
     <- id: [u8]
     => u64
 {
     mut at: u64 <- 0
     while at < tasks.len {
-        item <- vec_get<model::BuildTask>(tasks, at)
-        if str_eq(item.id, id) {
+        item <- vec::get<model::BuildTask>(tasks, at)
+        if str::eq(item.id, id) {
             => at
         }
         at += 1
@@ -70,14 +72,14 @@ flow graph_find_task
 }
 
 flow graph_find_artifact
-    <- artifacts: Vec<model::Artifact>
+    <- artifacts: vec::Vec<model::Artifact>
     <- id: [u8]
     => u64
 {
     mut at: u64 <- 0
     while at < artifacts.len {
-        item <- vec_get<model::Artifact>(artifacts, at)
-        if str_eq(item.id, id) {
+        item <- vec::get<model::Artifact>(artifacts, at)
+        if str::eq(item.id, id) {
             => at
         }
         at += 1
@@ -88,15 +90,15 @@ flow graph_find_artifact
 /// Reject an id declared in two node namespaces. Stable indices are handles, so
 /// a target and a task sharing an id would make edges ambiguous.
 flow graph_check_node_ids
-    <- nodes: Vec<[u8]>
+    <- nodes: vec::Vec<[u8]>
 {
     mut left: u64 <- 0
     while left < nodes.len {
-        first <- vec_get<[u8]>(nodes, left)
+        first <- vec::get<[u8]>(nodes, left)
         mut right: u64 <- left + 1
         while right < nodes.len {
-            second <- vec_get<[u8]>(nodes, right)
-            if str_eq(first, second) {
+            second <- vec::get<[u8]>(nodes, right)
+            if str::eq(first, second) {
                 panic(fmt::("duplicate node '{}'\n", first))
             }
             right += 1
@@ -106,7 +108,7 @@ flow graph_check_node_ids
 }
 
 flow graph_edge_exists
-    <- edges: Vec<model::BuildDependency>
+    <- edges: vec::Vec<model::BuildDependency>
     <- from: [u8]
     <- to: [u8]
     <- kind: [u8]
@@ -114,8 +116,8 @@ flow graph_edge_exists
 {
     mut at: u64 <- 0
     while at < edges.len {
-        edge <- vec_get<model::BuildDependency>(edges, at)
-        if str_eq(edge.from, from) and str_eq(edge.to, to) and str_eq(edge.kind, kind) {
+        edge <- vec::get<model::BuildDependency>(edges, at)
+        if str::eq(edge.from, from) and str::eq(edge.to, to) and str::eq(edge.kind, kind) {
             => true
         }
         at += 1
@@ -124,7 +126,7 @@ flow graph_edge_exists
 }
 
 flow graph_add_edge
-    <-> edges: Vec<model::BuildDependency>
+    <-> edges: vec::Vec<model::BuildDependency>
     <- from: [u8]
     <- to: [u8]
     <- kind: [u8]
@@ -134,7 +136,7 @@ flow graph_add_edge
         item.from = clone(from)
         item.to = clone(to)
         item.kind = clone(kind)
-        vec_push<model::BuildDependency>(<-> edges, item)
+        vec::push<model::BuildDependency>(<-> edges, item)
     }
 }
 
@@ -147,10 +149,10 @@ flow graph_output_producer
 {
     mut at: u64 <- 0
     while at < p.tasks.len {
-        task <- vec_get<model::BuildTask>(p.tasks, at)
+        task <- vec::get<model::BuildTask>(p.tasks, at)
         mut i: u64 <- 0
         while i < task.outputs.len {
-            if str_eq(vec_get<[u8]>(task.outputs, i), path) {
+            if str::eq(vec::get<[u8]>(task.outputs, i), path) {
                 => task.id
             }
             i += 1
@@ -182,15 +184,15 @@ flow graph_add_generated_edges
     <- p: model::Project
     <- from: [u8]
     <- owner: [u8]
-    <- paths: Vec<[u8]>
-    <-> edges: Vec<model::BuildDependency>
+    <- paths: vec::Vec<[u8]>
+    <-> edges: vec::Vec<model::BuildDependency>
 {
     mut at: u64 <- 0
     while at < paths.len {
-        path <- vec_get<[u8]>(paths, at)
+        path <- vec::get<[u8]>(paths, at)
         producer <- graph_output_producer(p, path)
         if producer.len > 0 {
-            if not str_eq(producer, owner) {
+            if not str::eq(producer, owner) {
                 graph_add_edge(<-> edges, from, producer, "generate")
             }
         }
@@ -200,20 +202,20 @@ flow graph_add_generated_edges
 
 flow graph_collect_edges
     <- p: model::Project
-    <-> edges: Vec<model::BuildDependency>
+    <-> edges: vec::Vec<model::BuildDependency>
 {
     mut at: u64 <- 0
     while at < p.targets.len {
-        target <- vec_get<model::BuildTarget>(p.targets, at)
+        target <- vec::get<model::BuildTarget>(p.targets, at)
         mut i: u64 <- 0
         while i < target.deps.len {
-            dep <- vec_get<[u8]>(target.deps, i)
+            dep <- vec::get<[u8]>(target.deps, i)
             graph_add_edge(<-> edges, target.id, dep, "target")
             i += 1
         }
         i = 0
         while i < target.tasks.len {
-            task <- vec_get<[u8]>(target.tasks, i)
+            task <- vec::get<[u8]>(target.tasks, i)
             graph_add_edge(<-> edges, target.id, task, "task")
             i += 1
         }
@@ -225,10 +227,10 @@ flow graph_collect_edges
     }
     at = 0
     while at < p.tasks.len {
-        item <- vec_get<model::BuildTask>(p.tasks, at)
+        item <- vec::get<model::BuildTask>(p.tasks, at)
         mut i: u64 <- 0
         while i < item.deps.len {
-            dep <- vec_get<[u8]>(item.deps, i)
+            dep <- vec::get<[u8]>(item.deps, i)
             graph_add_edge(<-> edges, item.id, dep, graph_dep_kind(p, dep))
             i += 1
         }
@@ -237,14 +239,14 @@ flow graph_collect_edges
     }
     at = 0
     while at < p.dependencies.len {
-        edge <- vec_get<model::BuildDependency>(p.dependencies, at)
+        edge <- vec::get<model::BuildDependency>(p.dependencies, at)
         graph_add_edge(<-> edges, edge.from, edge.to, edge.kind)
         at += 1
     }
 }
 
 flow graph_check_endpoint
-    <- nodes: Vec<[u8]>
+    <- nodes: vec::Vec<[u8]>
     <- id: [u8]
 {
     if graph_find(nodes, id) >= nodes.len {
@@ -253,13 +255,13 @@ flow graph_check_endpoint
 }
 
 flow graph_check_edges
-    <- nodes: Vec<[u8]>
-    <- edges: Vec<model::BuildDependency>
+    <- nodes: vec::Vec<[u8]>
+    <- edges: vec::Vec<model::BuildDependency>
 {
     mut at: u64 <- 0
     while at < edges.len {
-        edge <- vec_get<model::BuildDependency>(edges, at)
-        if not str_eq(edge.kind, "input") {
+        edge <- vec::get<model::BuildDependency>(edges, at)
+        if not str::eq(edge.kind, "input") {
             graph_check_endpoint(nodes, edge.from)
             graph_check_endpoint(nodes, edge.to)
         }
@@ -274,24 +276,24 @@ open flow build_graph
     -> g: BuildGraph
 {
     validate::validate_project(p)
-    vec_new<[u8]>(-> g.nodes)
-    vec_new<model::BuildDependency>(-> g.edges)
+    vec::new<[u8]>(-> g.nodes)
+    vec::new<model::BuildDependency>(-> g.edges)
     mut at: u64 <- 0
     while at < p.targets.len {
-        target <- vec_get<model::BuildTarget>(p.targets, at)
-        vec_push<[u8]>(<-> g.nodes, target.id)
+        target <- vec::get<model::BuildTarget>(p.targets, at)
+        vec::push<[u8]>(<-> g.nodes, target.id)
         at += 1
     }
     at = 0
     while at < p.tasks.len {
-        item <- vec_get<model::BuildTask>(p.tasks, at)
-        vec_push<[u8]>(<-> g.nodes, item.id)
+        item <- vec::get<model::BuildTask>(p.tasks, at)
+        vec::push<[u8]>(<-> g.nodes, item.id)
         at += 1
     }
     at = 0
     while at < p.artifacts.len {
-        item <- vec_get<model::Artifact>(p.artifacts, at)
-        vec_push<[u8]>(<-> g.nodes, item.id)
+        item <- vec::get<model::Artifact>(p.artifacts, at)
+        vec::push<[u8]>(<-> g.nodes, item.id)
         at += 1
     }
     graph_check_node_ids(g.nodes)
@@ -319,19 +321,19 @@ open flow node_count
 open flow target_sources
     <- p: model::Project
     <- id: [u8]
-    -> paths: Vec<[u8]>
+    -> paths: vec::Vec<[u8]>
 {
     index <- graph_find_target(p.targets, id)
     if index >= p.targets.len {
         panic(fmt::("unknown target '{}'\n", id))
     }
-    target <- vec_get<model::BuildTarget>(p.targets, index)
-    vec_new<[u8]>(-> paths)
+    target <- vec::get<model::BuildTarget>(p.targets, index)
+    vec::new<[u8]>(-> paths)
     mut at: u64 <- 0
     while at < target.sources.len {
-        path <- vec_get<[u8]>(target.sources, at)
+        path <- vec::get<[u8]>(target.sources, at)
         if graph_find(paths, path) >= paths.len {
-            vec_push<[u8]>(<-> paths, path)
+            vec::push<[u8]>(<-> paths, path)
         }
         at += 1
     }

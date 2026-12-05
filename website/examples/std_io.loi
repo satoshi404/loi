@@ -29,11 +29,11 @@ open flow main
         log_path: [u8] <- "/tmp/loi-std-io.log"
         log_cstr: cstr <- "/tmp/loi-std-io.log"
 
-        guard out <- file_open_write(log_cstr) {
+        guard out <- os::open_write(log_cstr) {
             if out.fd < 0 {
                 => 1
             }
-            written <- file_write(out, payload)
+            written <- os::write(out, payload)
             if written != payload.len as i64 {
                 => 2
             }
@@ -54,10 +54,10 @@ open flow main
             => 4
         }
 
-        guard input <- file_open_read(log_cstr) {
+        guard input <- os::open_read(log_cstr) {
             mut buffer: [u8]
             alloc(-> buffer, u8, stored.len)
-            got <- file_read(input, <-> buffer)
+            got <- os::read(input, <-> buffer)
             if got != stored.len as i64 {
                 => 5
             }

@@ -3,7 +3,7 @@
 //! Import through the package root or directly:
 //!
 //! ```loi
-//! import "stdlib/net.loi"        // net::tcp_stream_connect
+//! import "stdlib/net.loi"        // net::stream_connect
 //! import "stdlib/net/tcp.loi"    // fine-grained import
 //! ```
 //!
@@ -32,26 +32,26 @@ open flow tcp_stream_release
     <-> stream: TcpStream
 {
     if stream.fd >= 0 {
-        net_close(stream.fd)
+        socket::close(stream.fd)
         stream.fd = -1
     }
 }
 
 /// Connect to a numeric IPv4 host. Invalid ports and connection failures
 /// produce a handle with `fd` -1, which is still safe to guard.
-open flow tcp_stream_connect
+open flow stream_connect
     <- host: cstr
     <- port: u32
     => TcpStream
 {
-    if not net_port_is_valid(port) {
+    if not address::port_is_valid(port) {
         => TcpStream { fd: -1 }
     }
-    => TcpStream { fd: net_tcp_connect(host, port) }
+    => TcpStream { fd: socket::tcp_connect(host, port) }
 }
 
 /// Send every byte of `data`; returns false on a short write or error.
-open flow tcp_stream_send
+open flow stream_send
     <- stream: TcpStream
     <- data: [u8]
     => bool
@@ -59,12 +59,12 @@ open flow tcp_stream_send
     if stream.fd < 0 {
         => false
     }
-    => net_send(stream.fd, data)
+    => socket::send(stream.fd, data)
 }
 
 /// Read into the caller's buffer. A negative descriptor yields 0 without
 /// calling C; the buffer must be owned by an active `protect` region.
-open flow tcp_stream_recv
+open flow stream_recv
     <- stream: TcpStream
     <-> data: [u8]
     => i64
@@ -72,42 +72,5 @@ open flow tcp_stream_recv
     if stream.fd < 0 {
         => 0
     }
-    => net_recv(stream.fd, <-> data)
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `tcp_stream_release`.
-open flow stream_release
-<-> stream: TcpStream
-{
-    tcp_stream_release(<-> stream)
-}
-
-/// Short alias of `tcp_stream_connect`.
-open flow stream_connect
-<- host: cstr
-<- port: u32
-=> TcpStream
-{
-    => tcp_stream_connect(host, port)
-}
-
-/// Short alias of `tcp_stream_send`.
-open flow stream_send
-<- stream: TcpStream
-<- data: [u8]
-=> bool
-{
-    => tcp_stream_send(stream, data)
-}
-
-/// Short alias of `tcp_stream_recv`.
-open flow stream_recv
-<- stream: TcpStream
-<-> data: [u8]
-=> i64
-{
-    => tcp_stream_recv(stream, <-> data)
+    => socket::recv(stream.fd, <-> data)
 }

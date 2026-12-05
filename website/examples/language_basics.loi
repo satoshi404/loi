@@ -1,6 +1,6 @@
 // Language basics added in the P0-P2 pass: string and slice literals,
 // `len`/`.len`, top-level globals, imports and the minimal standard library.
-import "../stdlib/std.loi"
+open import "../stdlib/std.loi"
 
 GREETING: [u8] <- "Loi language basics\n"
 
@@ -31,7 +31,7 @@ open flow main
         => 2
     }
     print("j")
-    if not str_eq("loi", "loi") {
+    if not eq("loi", "loi") {
         => 3
     }
     if str_find("hello", "ll") != 2 {

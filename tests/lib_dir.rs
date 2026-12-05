@@ -59,11 +59,11 @@ fn assert_error(output: &Output, message: &str) {
     );
 }
 
-const MAIN_FMT: &str = "import std::fmt\n\
+const MAIN_FMT: &str = "open import std::fmt\n\
                         open flow main\n\
                         {\n\
                             protect {\n\
-                                print(fmt::fmt_line(\"ola\"))\n\
+                                print(fmt::line(\"ola\"))\n\
                             }\n\
                         }\n";
 
@@ -105,7 +105,7 @@ fn toolchain_library_is_the_fallback_for_standalone_projects() {
         &dir,
         "build.loi",
         "import build as loi_build\n\
-         import std\n\
+         open import std\n\
          \n\
          open flow main\n\
              => i32\n\

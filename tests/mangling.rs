@@ -44,7 +44,7 @@ fn fixture(dir: &Path, main_body: &str) -> PathBuf {
         dir,
         "main.loi",
         &format!(
-            "import \"a.loi\" as a\nimport \"b.loi\" as b\nopen flow main\n    => i32\n{{\n    {main_body}\n}}\n"
+            "open import \"a.loi\" as a\nopen import \"b.loi\" as b\nopen flow main\n    => i32\n{{\n    {main_body}\n}}\n"
         ),
     )
 }
@@ -146,7 +146,7 @@ fn multi_file_build_links_duplicate_names() {
     let second = write(
         &dir,
         "second.loi",
-        "import \"b.loi\" as b\nopen flow second\n    => i32\n{\n    => b::helper()\n}\n",
+        "open import \"b.loi\" as b\nopen flow second\n    => i32\n{\n    => b::helper()\n}\n",
     );
     let out = dir.join("program");
     let output = Command::new(loi())
@@ -181,7 +181,7 @@ fn all_declaration_kinds_get_distinct_module_qualified_c_symbols() {
     let main = write(
         &dir,
         "main.loi",
-        "import \"a.loi\" as a\nimport \"b.loi\" as b\nopen flow main\n    => i32\n{\n    p <- a::Point[ x: 1 ]\n    q <- b::Point[ x: 2 ]\n    if a::Color.Red == a::Color.Red { }\n    if b::Color.Blue == b::Color.Blue { }\n    x <- a::boxed()\n    y <- b::boxed()\n    => p.x + q.x + a::LIMIT + b::LIMIT + x.value + y.value\n}\n",
+        "open import \"a.loi\" as a\nopen import \"b.loi\" as b\nopen flow main\n    => i32\n{\n    p <- a::Point[ x: 1 ]\n    q <- b::Point[ x: 2 ]\n    if a::Color.Red == a::Color.Red { }\n    if b::Color.Blue == b::Color.Blue { }\n    x <- a::boxed()\n    y <- b::boxed()\n    => p.x + q.x + a::LIMIT + b::LIMIT + x.value + y.value\n}\n",
     );
     let output = Command::new(loi())
         .arg("gen")
@@ -230,7 +230,7 @@ fn sanitized_symbols_that_collide_with_a_user_name_are_rejected() {
     let main = write(
         &dir,
         "main.loi",
-        "import \"a.loi\" as a\nimport \"b.loi\" as b\nopen flow a__helper\n    => i32\n{\n    => 99\n}\nopen flow main\n    => i32\n{\n    => a::helper() + a__helper()\n}\n",
+        "open import \"a.loi\" as a\nopen import \"b.loi\" as b\nopen flow a__helper\n    => i32\n{\n    => 99\n}\nopen flow main\n    => i32\n{\n    => a::helper() + a__helper()\n}\n",
     );
     let output = run(&[Path::new("gen"), &main]);
     let message = text(&output);
@@ -251,7 +251,7 @@ fn several_modules_may_share_an_explicit_c_link_name() {
     let main = write(
         &dir,
         "main.loi",
-        "import \"a.loi\" as a\nimport \"b.loi\" as b\nopen flow main\n    => i32\n{\n    => a::add_one() + b::add_one()\n}\n",
+        "open import \"a.loi\" as a\nopen import \"b.loi\" as b\nopen flow main\n    => i32\n{\n    => a::add_one() + b::add_one()\n}\n",
     );
     let output = run(&[Path::new("gen"), &main]);
     let c = text(&output);

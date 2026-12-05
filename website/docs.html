@@ -372,8 +372,8 @@ flow find&lt;T: Clone + Eq&gt;
             satisfied by numbers, <code>bool</code>, marks, <code>cstr</code>, opaque handles,
             shapes, choices and slices whose parts support equality. <code>Ord</code> covers
             the same types except opaque handles and callbacks, and guarantees the ordering
-            operators. For example, <code>vec_find&lt;T&gt;</code> declares <code>T: Eq</code>
-            and <code>vec_sort&lt;T&gt;</code> declares <code>T: Clone + Ord</code>, so both
+            operators. For example, <code>find&lt;T&gt;</code> declares <code>T: Eq</code>
+            and <code>sort&lt;T&gt;</code> declares <code>T: Clone + Ord</code>, so both
             work on whole composite values; see <code>examples/ordering.loi</code>.
           </p>
           <p>
@@ -381,7 +381,7 @@ flow find&lt;T: Clone + Eq&gt;
             error points at the call or type use and shows the source spelling, such as
             <code>Vec&lt;i32&gt;</code>. Unknown constraint names are parse errors. Bounds do not
             change generated names, C code or the ABI. Arithmetic helpers such as
-            <code>math_min&lt;T&gt;</code> still require numeric <code>T</code> because they
+            <code>min&lt;T&gt;</code> still require numeric <code>T</code> because they
             compute, not because ordering is unavailable.
           </p>
           <p>
@@ -726,7 +726,7 @@ open flow main
     => i32
 {
     print(GREETING)
-    if not str_starts_with(GREETING, "hello") {
+    if not starts_with(GREETING, "hello") {
         => 1
     }
     => 0
@@ -769,6 +769,18 @@ open flow main
             surface. It does not create submodule aliases, so <code>std::fmt</code>
             still needs its own import.
           </p>
+          <p>
+            Imports bind namespaces, not bare names. After <code>import os</code>
+            the package is reachable as <code>os::env("HOME")</code>;
+            <code>env("HOME")</code> is rejected as out of scope.
+            <code>import os as o</code> renames the namespace,
+            <code>open import os</code> brings its public items into unqualified
+            scope, and <code>import os::env</code> binds a single public item
+            (with <code>as</code> to rename it). An item import only applies when
+            no module file with that path exists, so the file form always wins.
+            Files listed together on the command line are one compilation unit
+            and see each other without imports.
+          </p>
 
           <div class="doc-code">
             <div class="doc-code-bar"><span>main.loi</span><button type="button" data-copy>copy</button></div>
@@ -779,7 +791,7 @@ open flow main
     &lt;- p: m::Point
     => i32
 {
-    total &lt;- m::math_sum&lt;i32&gt;([i32: 1, 2, 3])
+    total &lt;- m::sum&lt;i32&gt;([i32: 1, 2, 3])
     q &lt;- m::Point { x: p.x }
     if q.x != geo::origin.x { => 1 }
     => total
@@ -937,7 +949,7 @@ protect {
               cannot be stored in a variable that outlives that block.</li>
             <li><code>stdlib/slice.loi</code> exposes <code>slice_view&lt;T&gt;</code> and
               <code>stdlib/vec.loi</code> exposes <code>vec_view&lt;T&gt;</code> for the same
-              zero-copy operation. <code>vec_as_slice&lt;T&gt;</code> remains the detached,
+              zero-copy operation. <code>as_slice&lt;T&gt;</code> remains the detached,
               allocating copy.</li>
           </ul>
           <p>
@@ -1051,9 +1063,9 @@ flow exchange
             library also provides linear <code>File</code> and <code>TcpStream</code>
             handles, process/environment helpers, and <code>stdlib/stdio.loi</code>
             for incremental byte I/O on framed protocols.
-            <code>os_path_exists</code> / <code>path_exists</code> in
-            <code>stdlib/os/file.loi</code> checks a runtime byte-slice path through
-            <code>os_shim.c</code>; a missing path returns <code>false</code>.
+            <code>path_exists</code> in <code>stdlib/os/file.loi</code> checks a
+            runtime byte-slice path through <code>os_shim.c</code>; a missing path
+            returns <code>false</code>.
             Block L5 adds <code>stdlib/process.loi</code> for spawning children with
             captured output. There is still no directory or seek API, and no
             process-spawn intrinsic: spawning lives in the library.
@@ -1128,7 +1140,7 @@ flow exchange
             <li><code>std::math</code> — generic and <code>comptime</code> math helpers</li>
             <li><code>std::vec</code> — <code>Vec&lt;T&gt;</code> with <code>push</code>, <code>pop</code>, <code>sort</code>, <code>find</code></li>
             <li><code>std::slice</code> — slice manipulation: <code>slice_view</code>, <code>slice_concat</code>, <code>slice_repeat</code></li>
-            <li><code>std::str</code> — UTF-8 string helpers: <code>str_starts_with</code>, <code>str_contains</code>, <code>str_to_lower</code></li>
+            <li><code>std::str</code> — UTF-8 string helpers: <code>starts_with</code>, <code>contains</code>, <code>str_to_lower</code></li>
             <li><code>std::ctype</code> — ASCII byte classification</li>
             <li><code>std::option</code> and <code>std::result</code> — <code>Option&lt;T&gt;</code> and <code>Result&lt;T, E&gt;</code></li>
             <li><code>std::encoding</code> — <code>base64</code>, <code>json</code>, <code>jsonrpc</code></li>
@@ -1136,7 +1148,7 @@ flow exchange
             <li><code>std::process</code> — process spawning with captured output</li>
             <li><code>std::os</code> and <code>std::net</code> — POSIX bindings with C shims</li>
             <li><code>std::stdio</code> — deterministic byte I/O on standard streams</li>
-            <li><code>std::color</code> — <code>color_wrap</code>, <code>color_rgb</code>, named colors and styles</li>
+            <li><code>std::color</code> — <code>paint</code>, <code>rgb</code>, named colors and styles</li>
           </ul>
           <p>
             Every module is pure Loi except <code>os</code>, <code>net</code>, <code>stdio</code>,

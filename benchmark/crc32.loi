@@ -1,4 +1,4 @@
-import "../stdlib/crc32.loi"
+open import "../stdlib/crc32.loi" as crc32_api
 
 // Reflected nibble CRC-32 over a fixed 64 KiB buffer, repeated 1024 times.
 open flow main
@@ -13,7 +13,7 @@ open flow main
         mut state: u32 <- CRC32_INIT
         mut round: u64 <- 0
         while round < 1024 {
-            state = crc32_update(state, data)
+            state = update(state, data)
             round += 1
         }
         result <- state ^ CRC32_XOROUT

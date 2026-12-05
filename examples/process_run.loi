@@ -1,37 +1,37 @@
 // Run an external program from Loi and report its output and exit status.
 // The program is taken from LOI_PROGRAM so the same binary can drive different
 // tools; it defaults to /bin/echo. Arguments are passed as explicit byte
-// strings, and process_spawn_args quotes them safely for the shell.
+// strings, and spawn_args quotes them safely for the shell.
 //
 // Build:
 //   loi build examples/process_run.loi -o process_run \
 //       --c-source stdlib/process_shim.c --c-source stdlib/os_shim.c
 // Run:
 //   LOI_PROGRAM=/bin/echo ./process_run
-import "../stdlib/os.loi"
+open import "../stdlib/os.loi"
 
-import "../stdlib/process.loi"
+open import "../stdlib/process.loi"
 
-import "../stdlib/vec.loi"
+open import "../stdlib/vec.loi"
 
 open flow main
     => i32
 {
     protect {
-        mut program: [u8] <- os_env("LOI_PROGRAM")
+        mut program: [u8] <- env("LOI_PROGRAM")
         if program.len == 0 {
             program = "/bin/echo"
         }
         mut args: Vec<[u8]>
-        vec_new<[u8]>(-> args)
-        vec_push<[u8]>(<-> args, "hello")
-        vec_push<[u8]>(<-> args, "from Loi")
-        guard child <- process_spawn_args(program, vec_view<[u8]>(args, 0, args.len)) {
-            if not process_ok(child) {
+        new<[u8]>(-> args)
+        push<[u8]>(<-> args, "hello")
+        push<[u8]>(<-> args, "from Loi")
+        guard child <- spawn_args(program, vec_view<[u8]>(args, 0, args.len)) {
+            if not ok(child) {
                 => 1
             }
-            print(process_stdout(child))
-            print_int(process_exit_code(child))
+            print(stdout(child))
+            print_int(exit_code(child))
             print("\n")
         }
     }

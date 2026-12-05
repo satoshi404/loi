@@ -33,12 +33,30 @@ pub struct ModuleExport {
     pub return_type: Option<String>,
 }
 
+/// One item bound by `import module::item [as name]`.
+#[derive(Debug, Clone)]
+pub struct ItemBinding {
+    /// Module whose export table contains the item (the imported parent).
+    pub module: usize,
+    /// Source name of the item in that module.
+    pub item: String,
+    /// Span of the item or alias lexeme, for diagnostics.
+    pub span: Span,
+}
+
 /// The names a module can use in qualified references. Every module can refer
 /// to itself by its own name; imports add the aliases written in that file.
+///
+/// `open` holds the modules whose public items are visible without
+/// qualification: the module itself plus every `open import` reachable through
+/// `open import`s. `items` holds the names bound by explicit item imports, which
+/// are visible without qualification but expose no namespace.
 #[derive(Debug, Clone)]
 pub struct ModuleView {
     pub name: String,
     pub aliases: HashMap<String, usize>,
+    pub open: HashSet<usize>,
+    pub items: HashMap<String, ItemBinding>,
 }
 
 /// All declarations, keyed by their source name. Several modules may contribute
@@ -54,6 +72,10 @@ struct Resolver<'a> {
     views: &'a [ModuleView],
     context: &'a ResolutionContext,
     diagnostics: Vec<Diagnostic>,
+    /// Local bindings, innermost scope last. A parameter or `let` shadows a
+    /// declaration with the same name, so it must never be resolved (or
+    /// mangled) as a module export.
+    scopes: Vec<HashSet<String>>,
 }
 
 impl Resolver<'_> {
@@ -80,6 +102,48 @@ impl Resolver<'_> {
         } else {
             name.to_string()
         }
+    }
+
+    fn is_local(&self, name: &str) -> bool {
+        self.scopes.iter().rev().any(|scope| scope.contains(name))
+    }
+
+    /// Report an exported name that the importing module did not import. The
+    /// help spells out the qualified form and the `open import` escape, so the
+    /// fix is mechanical rather than a search through the other module.
+    fn not_in_scope(&mut self, name: &str, span: Span, entries: &[ModuleExport]) {
+        let mut suggestions = Vec::new();
+        for entry in entries {
+            if entry.visibility != Visibility::Visible {
+                continue;
+            }
+            for (alias, target) in &self.views[self.module].aliases {
+                if *target == entry.module && alias != &self.views[self.module].name {
+                    suggestions.push(format!("{alias}::{name}"));
+                }
+            }
+        }
+        suggestions.sort();
+        suggestions.dedup();
+        let mut diagnostic = Diagnostic::from_error(
+            format!(
+                "'{name}' is not in scope in module '{}'",
+                self.views[self.module].name
+            ),
+            span,
+        )
+        .with_label("name declared elsewhere but not imported here");
+        if suggestions.is_empty() {
+            diagnostic = diagnostic.with_help(
+                "import the module that declares it, or bind it with `import module::name`",
+            );
+        } else {
+            diagnostic = diagnostic.with_help(format!(
+                "qualify it as {} (or `open import` the module to use it unqualified)",
+                suggestions.join(" or ")
+            ));
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     fn check_sealed(&mut self, declaration: &ModuleExport, alias: Option<&str>, span: Span) {
@@ -125,6 +189,20 @@ impl Resolver<'_> {
                 );
                 return item.rsplit("::").next().unwrap_or(item).to_string();
             }
+            if let Some(binding) = self.views[self.module].items.get(alias).cloned() {
+                self.diagnostics.push(
+                    Diagnostic::from_error(
+                        format!("'{alias}' is an imported item, not a module namespace"),
+                        span,
+                    )
+                    .with_label("item import used in a qualified reference")
+                    .with_help(format!(
+                        "call '{alias}' directly, or import the module '{}' to write '{}::{item}'",
+                        self.views[binding.module].name, self.views[binding.module].name
+                    )),
+                );
+                return item.to_string();
+            }
             let Some(&target) = self.views[self.module].aliases.get(alias) else {
                 self.diagnostics.push(
                     Diagnostic::from_error(format!("unknown module '{alias}'"), span)
@@ -166,35 +244,66 @@ impl Resolver<'_> {
             return self.declared_name(item, declaration.owner);
         }
 
+        // A local parameter or `let` shadows any declaration with this name.
+        if self.is_local(name) {
+            return name.to_string();
+        }
+        // Explicit `import module::name [as alias]` binds exactly this name.
+        // The local name is not an export of any module, so this lookup cannot
+        // go through `exports[name]`.
+        if let Some(binding) = self.views[self.module].items.get(name).cloned()
+            && let Some(entries) = self.context.exports.get(&binding.item)
+        {
+            let visible = entries
+                .iter()
+                .filter(|entry| {
+                    entry.module == binding.module && entry.visibility == Visibility::Visible
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            if let Some(declaration) = visible.first() {
+                self.check_sealed(declaration, None, span);
+                return self.declared_name(&binding.item, declaration.owner);
+            }
+        }
         let Some(entries) = self.context.exports.get(name) else {
             return name.to_string();
         };
         if entries.iter().any(|entry| entry.owner == self.module) {
             return self.declared_name(name, self.module);
         }
-        let owners = entries
+        // Only modules the file opened contribute unqualified names.
+        let open = self.views[self.module].open.clone();
+        let mut candidates = entries
             .iter()
-            .map(|entry| entry.owner)
-            .collect::<HashSet<_>>();
-        if owners.len() == 1 {
-            let declaration = entries[0].clone();
+            .filter(|entry| open.contains(&entry.module))
+            .cloned()
+            .collect::<Vec<_>>();
+        candidates.sort_by_key(|entry| entry.owner);
+        candidates.dedup_by_key(|entry| entry.owner);
+        if candidates.len() == 1 {
+            let declaration = candidates[0].clone();
             self.check_sealed(&declaration, None, span);
             return self.declared_name(name, declaration.owner);
         }
-        let candidates = entries
-            .iter()
-            .map(|entry| format!("{}::{}", self.views[entry.owner].name, name))
-            .collect::<Vec<_>>()
-            .join(", ");
-        self.diagnostics.push(
-            Diagnostic::from_error(
-                format!("ambiguous name '{name}'; qualify it as one of {candidates}"),
-                span,
-            )
-            .with_label("name declared in several modules")
-            .with_help("write module::item to choose a declaration"),
-        );
-        self.declared_name(name, entries[0].owner)
+        if candidates.len() > 1 {
+            let names = candidates
+                .iter()
+                .map(|entry| format!("{}::{}", self.views[entry.owner].name, name))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.diagnostics.push(
+                Diagnostic::from_error(
+                    format!("ambiguous name '{name}'; qualify it as one of {names}"),
+                    span,
+                )
+                .with_label("name declared in several imported modules")
+                .with_help("write module::item to choose a declaration"),
+            );
+            return self.declared_name(name, candidates[0].owner);
+        }
+        self.not_in_scope(name, span, entries);
+        name.to_string()
     }
 
     fn ty(&mut self, ty: &mut Type) {
@@ -308,19 +417,28 @@ impl Resolver<'_> {
     }
 
     fn block(&mut self, block: &mut Block) {
+        self.scopes.push(HashSet::new());
         for statement in &mut block.statements {
             self.stmt(statement);
         }
+        self.scopes.pop();
     }
 
     fn stmt(&mut self, statement: &mut Stmt) {
         match &mut statement.kind {
-            StmtKind::Let { ty, value, .. } => {
+            StmtKind::Let {
+                name, ty, value, ..
+            } => {
                 if let Some(ty) = ty {
                     self.ty(ty);
                 }
                 if let Some(value) = value {
                     self.expr(value);
+                }
+                // Bind after the initializer, so `x <- x` still reads the outer x.
+                let name = name.clone();
+                if let Some(scope) = self.scopes.last_mut() {
+                    scope.insert(name);
                 }
             }
             StmtKind::Assign { target, value, .. } => {
@@ -346,40 +464,78 @@ impl Resolver<'_> {
                 self.block(body);
             }
             StmtKind::ForRange {
-                start, end, body, ..
+                variable,
+                start,
+                end,
+                body,
             } => {
                 self.expr(start);
                 self.expr(end);
+                self.scopes.push(HashSet::from([variable.clone()]));
                 self.block(body);
+                self.scopes.pop();
             }
-            StmtKind::ForEach { iterable, body, .. } => {
+            StmtKind::ForEach {
+                variable,
+                iterable,
+                body,
+                ..
+            } => {
                 self.expr(iterable);
+                self.scopes.push(HashSet::from([variable.clone()]));
                 self.block(body);
+                self.scopes.pop();
             }
             StmtKind::Protect(block) => self.block(block),
             StmtKind::Guard {
-                ty, value, body, ..
+                name,
+                ty,
+                value,
+                body,
             } => {
                 if let Some(ty) = ty {
                     self.ty(ty);
                 }
+                // The release flow inherits the namespace written on the
+                // constructor, so capture that spelling before resolution
+                // rewrites `process::spawn` into the internal item name.
+                let called = match &value.kind {
+                    ExprKind::Call { callee, .. } => match &callee.kind {
+                        ExprKind::Ident(name) => Some(name.clone()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
                 self.expr(value);
+                let guarded = name.clone();
                 // `guard` inserts a call to the convention-named release flow.
                 // Resolve that implicit name too, so a sealed flow in another
-                // module cannot be called through a guard.
+                // module cannot be called through a guard. A qualified
+                // constructor (`process::spawn_args`) synthesizes a qualified
+                // release (`process::spawn_args_release`-style name), so the
+                // implicit call obeys the same namespace as the explicit one.
                 let release = if let Some(Type::Named(shape, span)) = ty.as_ref() {
                     Some((release_flow_name_for(shape), *span))
                 } else if let ExprKind::InterfaceLiteral { name, .. } = &value.kind {
                     Some((release_flow_name_for(name), value.span))
-                } else if let ExprKind::Call { callee, .. } = &value.kind
-                    && let ExprKind::Ident(callee) = &callee.kind
+                } else if let Some(callee) = called
+                    && let ExprKind::Call { .. } = &value.kind
                 {
-                    self.context.exports.get(callee).and_then(|entries| {
+                    let (qualifier, base) = match callee.rsplit_once("::") {
+                        Some((qualifier, base)) => (Some(qualifier), base),
+                        None => (None, callee.as_str()),
+                    };
+                    let base = base.to_string();
+                    self.context.exports.get(&base).and_then(|entries| {
                         entries.iter().find_map(|entry| {
-                            entry
-                                .return_type
-                                .as_ref()
-                                .map(|shape| (release_flow_name_for(shape), value.span))
+                            entry.return_type.as_ref().map(|shape| {
+                                let release = release_flow_name_for(shape);
+                                let name = match qualifier {
+                                    Some(qualifier) => format!("{qualifier}::{release}"),
+                                    None => release,
+                                };
+                                (name, value.span)
+                            })
                         })
                     })
                 } else {
@@ -388,7 +544,9 @@ impl Resolver<'_> {
                 if let Some((release, span)) = release {
                     self.name(&release, span);
                 }
+                self.scopes.push(HashSet::from([guarded]));
                 self.block(body);
+                self.scopes.pop();
             }
             StmtKind::Return(value) => {
                 if let Some(value) = value {
@@ -433,13 +591,20 @@ impl Resolver<'_> {
                 decl.name = self.declared_name(&source_name, self.module);
             }
             Item::Function(decl) => {
+                self.scopes.push(HashSet::new());
                 for param in &mut decl.params {
                     self.ty(&mut param.ty);
+                }
+                if let Some(scope) = self.scopes.last_mut() {
+                    for param in &decl.params {
+                        scope.insert(param.name.clone());
+                    }
                 }
                 if let Some(return_type) = &mut decl.return_type {
                     self.ty(return_type);
                 }
                 self.block(&mut decl.body);
+                self.scopes.pop();
                 decl.name = self.declared_name(&source_name, self.module);
             }
         }
@@ -459,7 +624,10 @@ pub fn resolve_items(
         views,
         context,
         diagnostics: Vec::new(),
+        scopes: vec![HashSet::new()],
     };
+    // Validated by the driver, which knows the module path and can name the
+    // file it expected (see `resolve_and_flatten`).
     for item in items {
         resolver.item(item);
     }

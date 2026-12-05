@@ -5,7 +5,7 @@
 //!
 //! protect {
 //!     mut bytes: [u8]
-//!     runtime::arena_filled_bytes(-> bytes, 4, 7)
+//!     runtime::filled_bytes(-> bytes, 4, 7)
 //! }
 //! ```
 //!

@@ -14,36 +14,36 @@ open flow main
         // decodes `\u00e3` and the `\ud83d\ude00` surrogate pair into UTF-8.
         source: [u8] <- "{\"city\":\"S\\u00e3o Paulo\",\"emoji\":\"\\ud83d\\ude00\",\"n\":7}"
         mut parsed: json::JsonDoc
-        if not json::json_parse(source, -> parsed) {
+        if not json::parse(source, -> parsed) {
             => 1
         }
         root <- json::json_root(parsed)
-        city_node <- json::json_object_get(parsed, root, "city")
+        city_node <- json::object_get(parsed, root, "city")
         city <- json::json_string(parsed, city_node)
         if city.len != 10 or city[1] != 0xc3 or city[2] != 0xa3 {
             => 2
         }
-        emoji_node <- json::json_object_get(parsed, root, "emoji")
+        emoji_node <- json::object_get(parsed, root, "emoji")
         emoji <- json::json_string(parsed, emoji_node)
         if emoji.len != 4 or emoji[0] != 0xf0 or emoji[3] != 0x80 {
             => 3
         }
-        number_node <- json::json_object_get(parsed, root, "n")
-        if json::json_number_i64(parsed, number_node) != 7 {
+        number_node <- json::object_get(parsed, root, "n")
+        if json::number_i64(parsed, number_node) != 7 {
             => 4
         }
 
         // Build the same document from values; no escaping or decimal digits
         // are written by hand.
         mut built: json::JsonDoc
-        json::json_new(-> built)
-        object <- json::json_new_object(<-> built)
-        name <- json::json_new_string(<-> built, "São Paulo")
-        json::json_object_set(<-> built, object, "city", name)
-        count <- json::json_new_i64(<-> built, 7)
-        json::json_object_set(<-> built, object, "n", count)
-        json::json_set_root(<-> built, object)
-        compact <- json::json_stringify(built)
+        json::new(-> built)
+        object <- json::new_object(<-> built)
+        name <- json::new_string(<-> built, "São Paulo")
+        json::object_set(<-> built, object, "city", name)
+        count <- json::new_i64(<-> built, 7)
+        json::object_set(<-> built, object, "n", count)
+        json::set_root(<-> built, object)
+        compact <- json::stringify(built)
         if compact != "{\"city\":\"São Paulo\",\"n\":7}" {
             => 5
         }

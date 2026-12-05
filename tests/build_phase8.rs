@@ -74,7 +74,7 @@ fn optional_graph_api_compiles_without_breaking_legacy_build() {
         "src/main.loi",
         "open flow main\n    => i32\n{\n    => 0\n}\n",
     );
-    let legacy_script = "import build\n\nopen flow main\n    => i32\n{\n    protect {\n        mut plan: build::BuildPlan\n        build::new(\"demo\", -> plan)\n        build::source(<-> plan, \"src/main.loi\")\n        => build::run(plan)\n    }\n}\n";
+    let legacy_script = "open import build\n\nopen flow main\n    => i32\n{\n    protect {\n        mut plan: build::BuildPlan\n        build::new(\"demo\", -> plan)\n        build::source(<-> plan, \"src/main.loi\")\n        => build::run(plan)\n    }\n}\n";
     write(&dir, "build.loi", legacy_script);
     fs::create_dir_all(dir.join("output")).expect("output directory should be creatable");
     let legacy = compile_runner(&dir, legacy_script);
@@ -98,7 +98,7 @@ fn optional_graph_api_compiles_without_breaking_legacy_build() {
         "open flow main\n    => i32\n{\n    => 0\n}\n",
     );
     let modern_script = format!(
-        "import build::model\nimport build::config\nimport build::exec\n\n\
+        "open import build::model\nopen import build::config\nopen import build::exec\n\n\
          open flow main\n    => i32\n{{\n    protect {{\n        \
          mut project: model::Project\n        model::project(\"demo\", -> project)\n        \
          config::apply_profile(<-> project, \"release\")\n        mut app: u64\n        \

@@ -233,9 +233,8 @@ cargo test --all-targets
 - Operands, arguments and assignment are evaluated strictly left to right;
   `and` and `or` short-circuit. See `SINTAXE.md` under "Evaluation order".
 - `read_file`, `write_file`, `read_stdin` and `read_line` cover whole-file and
-  stdin I/O. `os_path_exists` / `path_exists` in `stdlib/os/file.loi` check a
-  runtime byte-slice path through `os_shim.c`; a missing path is `false`, not a
-  trap. `print_int`, `print_float` and `printf` print numbers and formatted
+  stdin I/O. `path_exists` in `stdlib/os/file.loi` checks a runtime byte-slice
+  path through `os_shim.c`; a missing path is `false`, not a trap. `print_int`, `print_float` and `printf` print numbers and formatted
   text without building strings by hand; `printf` checks its varargs against a
   literal format string. `format` builds a string from `{}` placeholders; a
   `[u8]` argument prints its bytes, not its slice header. Reads and `format`
@@ -246,6 +245,10 @@ cargo test --all-targets
 - The explicit library is modular: `stdlib/std.loi`, `stdlib/math.loi` and
   `stdlib/ctype.loi` are pure Loi; `stdlib/os.loi` and `stdlib/net.loi` are thin bindings
   with POSIX shims.
+- Every file is a module and `import` binds a namespace: `import os` exposes
+  `os::env`, `import os as o` exposes `o::env`, `open import os` is the explicit
+  way to use names unqualified, and `import os::env` binds one public item.
+  See `SINTAXE.md` §13.
 
 Start with [`SINTAXE.md`](SINTAXE.md) for the canonical surface and
 [`examples/flow_syntax.loi`](examples/flow_syntax.loi) for a complete tour.

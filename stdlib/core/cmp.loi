@@ -4,7 +4,7 @@
 //! dependency. No I/O and no allocation live in `core`.
 
 /// Structural equality. `T: Eq` comes from the language, not from this module.
-open flow cmp_eq<T: Eq>
+open flow eq<T: Eq>
     <- left: T
     <- right: T
     => bool
@@ -13,7 +13,7 @@ open flow cmp_eq<T: Eq>
 }
 
 /// Strict ordering. `T: Ord` is the language's ordering constraint.
-open flow cmp_lt<T: Ord>
+open flow lt<T: Ord>
     <- left: T
     <- right: T
     => bool
@@ -22,7 +22,7 @@ open flow cmp_lt<T: Ord>
 }
 
 /// Clamp an unsigned value without wrapping at the bounds.
-open flow cmp_clamp_u64
+open flow clamp_u64
     <- value: u64
     <- low: u64
     <- high: u64
@@ -37,7 +37,7 @@ open flow cmp_clamp_u64
     => value
 }
 
-open flow cmp_max_u64
+open flow max_u64
     <- left: u64
     <- right: u64
     => u64
@@ -46,44 +46,4 @@ open flow cmp_max_u64
         => left
     }
     => right
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `cmp_eq`.
-open flow eq<T: Eq>
-<- left: T
-<- right: T
-=> bool
-{
-    => cmp_eq<T>(left, right)
-}
-
-/// Short alias of `cmp_lt`.
-open flow lt<T: Ord>
-<- left: T
-<- right: T
-=> bool
-{
-    => cmp_lt<T>(left, right)
-}
-
-/// Short alias of `cmp_clamp_u64`.
-open flow clamp_u64
-<- value: u64
-<- low: u64
-<- high: u64
-=> u64
-{
-    => cmp_clamp_u64(value, low, high)
-}
-
-/// Short alias of `cmp_max_u64`.
-open flow max_u64
-<- left: u64
-<- right: u64
-=> u64
-{
-    => cmp_max_u64(left, right)
 }

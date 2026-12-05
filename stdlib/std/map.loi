@@ -29,7 +29,7 @@ open shape IntMap<V> {
     cap: u64
 }
 
-open flow map_int_new<V>
+open flow int_new<V>
     -> m: IntMap<V>
 {
     alloc(-> m.keys, u64, MAP_INITIAL_CAP)
@@ -38,14 +38,14 @@ open flow map_int_new<V>
     m.cap = MAP_INITIAL_CAP
 }
 
-open flow map_int_len<V>
+open flow int_len<V>
     <- m: IntMap<V>
     => u64
 {
     => m.len
 }
 
-open flow map_int_capacity<V>
+open flow int_capacity<V>
     <- m: IntMap<V>
     => u64
 {
@@ -65,7 +65,7 @@ flow map_int_find<V>
     => -1
 }
 
-open flow map_int_contains<V>
+open flow int_contains<V>
     <- m: IntMap<V>
     <- key: u64
     => bool
@@ -73,20 +73,20 @@ open flow map_int_contains<V>
     => map_int_find<V>(m, key) >= 0
 }
 
-open flow map_int_get<V: Clone>
+open flow int_get<V: Clone>
     <- m: IntMap<V>
     <- key: u64
     => V
 {
     at <- map_int_find<V>(m, key)
     if at < 0 {
-        panic("map_int_get: missing key\n")
+        panic("int_get: missing key\n")
     }
     => clone(m.values[at as u64])
 }
 
 /// Return the stored value or `fallback` after a single scan.
-open flow map_int_get_or<V: Clone>
+open flow int_get_or<V: Clone>
     <- m: IntMap<V>
     <- key: u64
     <- fallback: V
@@ -101,7 +101,7 @@ open flow map_int_get_or<V: Clone>
 
 /// Return presence and a value in one scan. Both outputs are always written:
 /// on a miss, `value` receives `fallback` and `found` is `false`.
-open flow map_int_lookup<V: Clone>
+open flow int_lookup<V: Clone>
     <- m: IntMap<V>
     <- key: u64
     <- fallback: V
@@ -135,7 +135,7 @@ flow map_int_grow<V: Clone>
     m.cap = new_cap
 }
 
-open flow map_int_set<V: Clone>
+open flow int_set<V: Clone>
     <-> m: IntMap<V>
     <- key: u64
     <- value: V
@@ -153,7 +153,7 @@ open flow map_int_set<V: Clone>
     m.len += 1
 }
 
-open flow map_int_remove<V: Clone>
+open flow int_remove<V: Clone>
     <-> m: IntMap<V>
     <- key: u64
     => bool
@@ -173,7 +173,7 @@ open flow map_int_remove<V: Clone>
     => true
 }
 
-open flow map_int_clear<V>
+open flow int_clear<V>
     <-> m: IntMap<V>
 {
     m.len = 0
@@ -193,7 +193,7 @@ open shape StrMap<V> {
     key_cap: u64
 }
 
-open flow map_str_new<V>
+open flow str_new<V>
     -> m: StrMap<V>
 {
     alloc(-> m.keys, u8, MAP_INITIAL_KEY_BYTES)
@@ -213,7 +213,7 @@ open flow map_str_len<V>
     => m.len
 }
 
-open flow map_str_capacity<V>
+open flow str_capacity<V>
     <- m: StrMap<V>
     => u64
 {
@@ -244,7 +244,7 @@ flow map_str_find<V>
     => -1
 }
 
-open flow map_str_contains<V>
+open flow str_contains<V>
     <- m: StrMap<V>
     <- key: [u8]
     => bool
@@ -252,20 +252,20 @@ open flow map_str_contains<V>
     => map_str_find<V>(m, key) >= 0
 }
 
-open flow map_str_get<V: Clone>
+open flow str_get<V: Clone>
     <- m: StrMap<V>
     <- key: [u8]
     => V
 {
     at <- map_str_find<V>(m, key)
     if at < 0 {
-        panic("map_str_get: missing key\n")
+        panic("str_get: missing key\n")
     }
     => clone(m.values[at as u64])
 }
 
 /// Return the stored value or `fallback` after a single scan.
-open flow map_str_get_or<V: Clone>
+open flow str_get_or<V: Clone>
     <- m: StrMap<V>
     <- key: [u8]
     <- fallback: V
@@ -280,7 +280,7 @@ open flow map_str_get_or<V: Clone>
 
 /// Return presence and a value in one scan. Both outputs are always written:
 /// on a miss, `value` receives `fallback` and `found` is `false`.
-open flow map_str_lookup<V: Clone>
+open flow str_lookup<V: Clone>
     <- m: StrMap<V>
     <- key: [u8]
     <- fallback: V
@@ -336,7 +336,7 @@ flow map_str_reserve_key<V>
     m.key_cap = new_cap
 }
 
-open flow map_str_set<V: Clone>
+open flow str_set<V: Clone>
     <-> m: StrMap<V>
     <- key: [u8]
     <- value: V
@@ -363,7 +363,7 @@ open flow map_str_set<V: Clone>
     m.key_bytes += key.len
 }
 
-open flow map_str_remove<V: Clone>
+open flow str_remove<V: Clone>
     <-> m: StrMap<V>
     <- key: [u8]
     => bool
@@ -384,169 +384,9 @@ open flow map_str_remove<V: Clone>
     => true
 }
 
-open flow map_str_clear<V>
+open flow str_clear<V>
     <-> m: StrMap<V>
 {
     m.len = 0
     m.key_bytes = 0
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `map_int_new`.
-open flow int_new<V>
--> m: IntMap<V>
-{
-    map_int_new<V>(-> m)
-}
-
-/// Short alias of `map_int_len`.
-open flow int_len<V>
-<- m: IntMap<V>
-=> u64
-{
-    => map_int_len<V>(m)
-}
-
-/// Short alias of `map_int_capacity`.
-open flow int_capacity<V>
-<- m: IntMap<V>
-=> u64
-{
-    => map_int_capacity<V>(m)
-}
-
-/// Short alias of `map_int_contains`.
-open flow int_contains<V>
-<- m: IntMap<V>
-<- key: u64
-=> bool
-{
-    => map_int_contains<V>(m, key)
-}
-
-/// Short alias of `map_int_get`.
-open flow int_get<V: Clone>
-<- m: IntMap<V>
-<- key: u64
-=> V
-{
-    => map_int_get<V>(m, key)
-}
-
-/// Short alias of `map_int_get_or`.
-open flow int_get_or<V: Clone>
-<- m: IntMap<V>
-<- key: u64
-<- fallback: V
-=> V
-{
-    => map_int_get_or<V>(m, key, fallback)
-}
-
-/// Short alias of `map_int_lookup`.
-open flow int_lookup<V: Clone>
-<- m: IntMap<V>
-<- key: u64
-<- fallback: V
--> found: bool
--> value: V
-{
-    map_int_lookup<V>(m, key, fallback, -> found, -> value)
-}
-
-/// Short alias of `map_int_set`.
-open flow int_set<V: Clone>
-<-> m: IntMap<V>
-<- key: u64
-<- value: V
-{
-    map_int_set<V>(<-> m, key, value)
-}
-
-/// Short alias of `map_int_remove`.
-open flow int_remove<V: Clone>
-<-> m: IntMap<V>
-<- key: u64
-=> bool
-{
-    => map_int_remove<V>(<-> m, key)
-}
-
-/// Short alias of `map_int_clear`.
-open flow int_clear<V>
-<-> m: IntMap<V>
-{
-    map_int_clear<V>(<-> m)
-}
-
-/// Short alias of `map_str_new`.
-open flow str_new<V>
--> m: StrMap<V>
-{
-    map_str_new<V>(-> m)
-}
-
-/// Short alias of `map_str_capacity`.
-open flow str_capacity<V>
-<- m: StrMap<V>
-=> u64
-{
-    => map_str_capacity<V>(m)
-}
-
-/// Short alias of `map_str_get`.
-open flow str_get<V: Clone>
-<- m: StrMap<V>
-<- key: [u8]
-=> V
-{
-    => map_str_get<V>(m, key)
-}
-
-/// Short alias of `map_str_get_or`.
-open flow str_get_or<V: Clone>
-<- m: StrMap<V>
-<- key: [u8]
-<- fallback: V
-=> V
-{
-    => map_str_get_or<V>(m, key, fallback)
-}
-
-/// Short alias of `map_str_lookup`.
-open flow str_lookup<V: Clone>
-<- m: StrMap<V>
-<- key: [u8]
-<- fallback: V
--> found: bool
--> value: V
-{
-    map_str_lookup<V>(m, key, fallback, -> found, -> value)
-}
-
-/// Short alias of `map_str_set`.
-open flow str_set<V: Clone>
-<-> m: StrMap<V>
-<- key: [u8]
-<- value: V
-{
-    map_str_set<V>(<-> m, key, value)
-}
-
-/// Short alias of `map_str_remove`.
-open flow str_remove<V: Clone>
-<-> m: StrMap<V>
-<- key: [u8]
-=> bool
-{
-    => map_str_remove<V>(<-> m, key)
-}
-
-/// Short alias of `map_str_clear`.
-open flow str_clear<V>
-<-> m: StrMap<V>
-{
-    map_str_clear<V>(<-> m)
 }

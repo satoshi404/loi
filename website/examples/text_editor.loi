@@ -9,7 +9,7 @@
 //       --c-source vendor/raylib/raylib_shim.c \
 //       --cc-flag -Ivendor/raylib/include \
 //       --cc-flag -lraylib --cc-flag -lm
-import "../vendor/raylib/raylib.loi"
+open import "../vendor/raylib/raylib.loi"
 
 // O shim converte o buffer em uma string C temporaria para DrawText.
 extern flow loi_draw_text_slice

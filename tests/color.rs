@@ -42,7 +42,7 @@ fn check(dir: &Path, source: &str) {
 #[test]
 fn color_helpers_build_and_emit_sgr_sequences() {
     let dir = test_dir("build");
-    let source = "import std::color\n\
+    let source = "open import std::color\n\
                   \n\
                   open flow main => i32 {\n\
                       protect {\n\
@@ -85,9 +85,9 @@ fn color_helpers_build_and_emit_sgr_sequences() {
 }
 
 #[test]
-fn every_short_alias_resolves_through_a_logical_import() {
-    let dir = test_dir("aliases");
-    let source = "import std::color\n\
+fn every_short_name_resolves_through_a_logical_import() {
+    let dir = test_dir("names");
+    let source = "open import std::color\n\
                   \n\
                   open flow main {\n\
                       protect {\n\
@@ -117,13 +117,13 @@ fn broad_std_import_exposes_the_color_helpers() {
     let std = repo_lib().join("std.loi");
     let std = std.display().to_string().replace('\\', "/");
     let source = format!(
-        "import \"{}\"\n\
+        "open import \"{}\"\n\
          \n\
          open flow main {{\n\
              protect {{\n\
                  print(std::red(\"a\"))\n\
-                 print(std::color_bold(\"b\"))\n\
-                 print(std::color_rgb(\"c\", 7, 8, 9))\n\
+                 print(std::bold(\"b\"))\n\
+                 print(std::rgb(\"c\", 7, 8, 9))\n\
              }}\n\
          }}\n",
         std

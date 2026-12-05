@@ -1579,7 +1579,7 @@ fn build_imports_another_source_file() {
     let main_path = dir.join("main.loi");
     fs::write(
         &main_path,
-        "import \"add.loi\"\n\nflow main\n    => i32\n{\n    => add(2, 3)\n}\n",
+        "open import \"add.loi\"\n\nflow main\n    => i32\n{\n    => add(2, 3)\n}\n",
     )
     .expect("main should be writable");
 
@@ -1593,7 +1593,7 @@ fn build_imports_another_source_file() {
         .expect("loi should run");
     assert!(
         build.status.success(),
-        "import build failed: {}",
+        "open import build failed: {}",
         String::from_utf8_lossy(&build.stderr)
     );
 
@@ -1619,7 +1619,7 @@ fn build_imports_the_standard_library() {
     fs::write(
         &main_path,
         format!(
-            "import \"{}\"\n\
+            "open import \"{}\"\n\
              flow main\n\
                  => i32\n\
              {{\n\
@@ -1629,10 +1629,10 @@ fn build_imports_the_standard_library() {
                  if clamp_i32(10, 0, 8) != 8 {{\n\
                      => 2\n\
                  }}\n\
-                 if not str_eq(\"loi\", \"loi\") {{\n\
+                 if not eq(\"loi\", \"loi\") {{\n\
                      => 3\n\
                  }}\n\
-                 if not str_starts_with(\"hello\", \"he\") {{\n\
+                 if not starts_with(\"hello\", \"he\") {{\n\
                      => 4\n\
                  }}\n\
                  if str_find(\"hello\", \"ll\") != 2 {{\n\
@@ -2324,7 +2324,7 @@ fn linker_error_dir(name: &str, include_shim: bool) -> PathBuf {
     }
     fs::write(
         dir.join("main.loi"),
-        "import \"stdlib/os.loi\"\nflow main {\n    _ <- os_path_exists(\"x\")\n}\n",
+        "open import \"stdlib/os.loi\"\nflow main {\n    _ <- path_exists(\"x\")\n}\n",
     )
     .expect("main.loi should be writable");
     dir
@@ -2936,7 +2936,7 @@ fn multi_object_build_defines_generic_instances_from_imported_modules() {
     let main_path = dir.join("main.loi");
     fs::write(
         &main_path,
-        "import \"helper.loi\"\n\nopen flow main\n    => i32\n{\n    protect {\n        value <- ident<i32>(7)\n        if value != 7 { => 1 }\n    }\n    => 0\n}\n",
+        "open import \"helper.loi\"\n\nopen flow main\n    => i32\n{\n    protect {\n        value <- ident<i32>(7)\n        if value != 7 { => 1 }\n    }\n    => 0\n}\n",
     )
     .expect("main should be writable");
     let objects = dir.join("objects");
@@ -3258,7 +3258,7 @@ fn semantic_info_completes_the_std_package_root() {
     let json = String::from_utf8(output.stdout).expect("completion should be UTF-8");
     // `std` is a package root: its re-exported symbols come from the theme
     // files under stdlib/std and must be visible through the `std::` alias.
-    for label in ["str_concat", "vec_new", "fmt_label"] {
+    for label in ["concat", "new", "label"] {
         assert!(
             json.contains(&format!("\"label\":\"{label}\"")),
             "missing {label}: {json}"
@@ -3294,10 +3294,7 @@ fn semantic_info_completes_import_paths_and_modules() {
     assert!(std_json.contains("\"label\":\"convert\""), "{std_json}");
     assert!(std_json.contains("\"label\":\"slice\""), "{std_json}");
     let module_json = String::from_utf8_lossy(&module_output.stdout);
-    assert!(
-        module_json.contains("\"label\":\"fmt_label\""),
-        "{module_json}"
-    );
+    assert!(module_json.contains("\"label\":\"label\""), "{module_json}");
 }
 
 #[test]
@@ -3359,7 +3356,7 @@ fn semantic_info_hides_sealed_exports() {
     )
     .expect("module should be writable");
     let input = dir.join("main.loi");
-    fs::write(&input, "import \"mod.loi\" as m\nm::\n").expect("input should be writable");
+    fs::write(&input, "open import \"mod.loi\" as m\nm::\n").expect("input should be writable");
 
     let output = Command::new(loi())
         .arg("semantic-info")

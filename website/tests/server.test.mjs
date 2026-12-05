@@ -141,7 +141,7 @@ test("browser-submitted programs cannot link the process shim", async () => {
     source:
       'import "../stdlib/process.loi"\n\n' +
       "open flow main\n    => i32\n{\n" +
-      '    guard child <- process_spawn("printf should-not-run") {\n' +
+      '    guard child <- spawn("printf should-not-run") {\n' +
       "    }\n    => 0\n}\n",
   });
   assert.equal(result.ok, false);

@@ -4,7 +4,7 @@
 //! import "stdlib/core.loi"           // broad package import
 //! import "stdlib/core/option.loi"    // narrow import
 //!
-//! maybe <- core::option_some<i32>(42)
+//! maybe <- core::some<i32>(42)
 //! ```
 //!
 //! `open import` re-exports only `open` declarations from the internal files.

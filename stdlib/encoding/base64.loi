@@ -2,8 +2,8 @@
 //!
 //! Both flows allocate their result in the caller's `protect` region. Decoding
 //! rejects non-alphabet bytes, misplaced padding and lengths that are not a
-//! multiple of four. Short aliases (`encode`, `decode`) are exported for the
-//! `base64::` namespace; the `base64_` spellings remain for broad imports.
+//! multiple of four. The public names are `encode` and `decode`; the module
+//! already supplies the `base64::` namespace.
 
 /// The 64 alphabet bytes, indexed by a six-bit value.
 flow base64_alphabet
@@ -49,7 +49,7 @@ flow base64_value
 }
 
 /// Encode `input` as RFC 4648 Base64. Allocates in the caller's `protect`.
-open flow base64_encode
+open flow encode
     <- input: [u8]
     => [u8]
 {
@@ -92,12 +92,12 @@ open flow base64_encode
 
 /// Decode RFC 4648 Base64. Invalid input panics with a source position.
 /// Allocates in the caller's `protect`.
-open flow base64_decode
+open flow decode
     <- input: [u8]
     => [u8]
 {
     if input.len % 4 != 0 {
-        panic("base64_decode: input length is not a multiple of four\n")
+        panic("decode: input length is not a multiple of four\n")
     }
     if input.len == 0 {
         => [u8:]
@@ -109,11 +109,11 @@ open flow base64_decode
             padding = 2
         }
     } else if input[input.len - 2] == 61 {
-        panic("base64_decode: misplaced padding\n")
+        panic("decode: misplaced padding\n")
     }
     for i in 0..input.len - 2 {
         if input[i] == 61 {
-            panic("base64_decode: misplaced padding\n")
+            panic("decode: misplaced padding\n")
         }
     }
     mut count: u64 <- (input.len / 4) * 3 - padding
@@ -128,21 +128,21 @@ open flow base64_decode
         c0 <- base64_value(input[i])
         c1 <- base64_value(input[i + 1])
         if c0 < 0 or c1 < 0 {
-            panic("base64_decode: invalid alphabet byte\n")
+            panic("decode: invalid alphabet byte\n")
         }
         out[at] = ((c0 << 2) | (c1 >> 4)) as u8
         at += 1
         if input[i + 2] != 61 {
             c2 <- base64_value(input[i + 2])
             if c2 < 0 {
-                panic("base64_decode: invalid alphabet byte\n")
+                panic("decode: invalid alphabet byte\n")
             }
             out[at] = (((c1 & 15) << 4) | (c2 >> 2)) as u8
             at += 1
             if input[i + 3] != 61 {
                 c3 <- base64_value(input[i + 3])
                 if c3 < 0 {
-                    panic("base64_decode: invalid alphabet byte\n")
+                    panic("decode: invalid alphabet byte\n")
                 }
                 out[at] = (((c2 & 3) << 6) | c3) as u8
                 at += 1
@@ -151,20 +151,4 @@ open flow base64_decode
         i += 4
     }
     => give(out)
-}
-
-/// Short alias of `base64_encode` for the `base64::` namespace.
-open flow encode
-    <- input: [u8]
-    => [u8]
-{
-    => base64_encode(input)
-}
-
-/// Short alias of `base64_decode` for the `base64::` namespace.
-open flow decode
-    <- input: [u8]
-    => [u8]
-{
-    => base64_decode(input)
 }

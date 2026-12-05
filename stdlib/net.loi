@@ -4,7 +4,7 @@
 //! import "stdlib/net.loi"            // broad package import
 //! import "stdlib/net/address.loi"    // fine-grained import
 //!
-//! parsed <- net::net_parse_ipv4("127.0.0.1")
+//! parsed <- net::parse_ipv4("127.0.0.1")
 //! ```
 //!
 //! The byte-level and endpoint code is pure Loi. `net_shim.c` is the only C

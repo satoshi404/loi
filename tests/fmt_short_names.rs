@@ -42,7 +42,7 @@ fn assert_checks(dir: &Path, source: &str) {
     );
 }
 
-const MAIN_SHORT: &str = "import std::fmt\n\
+const MAIN_SHORT: &str = "open import std::fmt\n\
                           open flow main\n\
                           {\n\
                               protect {\n\
@@ -51,20 +51,11 @@ const MAIN_SHORT: &str = "import std::fmt\n\
                               }\n\
                           }\n";
 
-const MAIN_LONG: &str = "import std::fmt\n\
-                         open flow main\n\
-                         {\n\
-                             protect {\n\
-                                 print(fmt::fmt_line(fmt::fmt_label(\"total\", \"16\")))\n\
-                                 print(fmt::fmt_parens(\"ok\"))\n\
-                             }\n\
-                         }\n";
-
 #[test]
 fn short_names_resolve_through_a_logical_import() {
     let dir = test_dir("logical");
     let lib = repo_lib();
-    let source = "import std::fmt\n\
+    let source = "open import std::fmt\n\
                   open flow main\n\
                   {\n\
                       protect {\n\
@@ -116,29 +107,11 @@ fn short_names_build_and_run() {
 }
 
 #[test]
-fn long_names_still_work_after_the_aliases_are_added() {
-    let dir = test_dir("compat");
-    let lib = repo_lib();
-    fs::write(dir.join("main.loi"), MAIN_LONG).expect("source should be writable");
-    let output = Command::new(loi())
-        .args(["check", "main.loi", "--lib-dir", lib.to_str().unwrap()])
-        .current_dir(&dir)
-        .output()
-        .expect("loi should run");
-    assert!(
-        output.status.success(),
-        "check failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn short_names_do_not_break_the_broad_std_import() {
     let dir = test_dir("broad");
     let std = repo_lib().join("std.loi");
     let source = format!(
-        "import \"{}\"\n\
+        "open import \"{}\"\n\
          open flow main\n\
          {{\n\
              protect {{\n\

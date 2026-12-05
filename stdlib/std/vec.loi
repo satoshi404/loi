@@ -9,11 +9,11 @@
 //! Every flow that allocates must be called from inside a `protect` block;
 //! the storage lives until that block ends. Flows that copy elements declare
 //! `T: Clone`; every Loi type satisfies it because `clone` is recursive, but
-//! cloning a value containing slices still allocates. `vec_find<T>` declares
+//! cloning a value containing slices still allocates. `find<T>` declares
 //! `T: Eq`, so equality search is structural for shapes, choices and slices.
 //! Ordering flows declare `T: Ord`, which gives every comparable field a
 //! lexicographic order; opaque handles and callbacks have no order. The arena keeps older growth
-//! blocks until the enclosing `protect` ends, so call `vec_reserve<T>` when the
+//! blocks until the enclosing `protect` ends, so call `reserve<T>` when the
 //! final size is known: pre-reserving once avoids the peak memory of repeated
 //! geometric growth.
 // ---------------------------------------------------------------------------
@@ -119,7 +119,7 @@ open shape Vec<T> {
     cap: u64
 }
 
-open flow vec_new<T>
+open flow new<T>
     -> v: Vec<T>
 {
     // An empty slice needs no backing storage, so constructing an empty
@@ -141,28 +141,28 @@ open flow vec_view<T>
     => view(v.data, start, end)
 }
 
-open flow vec_len<T>
+open flow size<T>
     <- v: Vec<T>
     => u64
 {
     => v.len
 }
 
-open flow vec_capacity<T>
+open flow capacity<T>
     <- v: Vec<T>
     => u64
 {
     => v.cap
 }
 
-open flow vec_is_empty<T>
+open flow is_empty<T>
     <- v: Vec<T>
     => bool
 {
     => v.len == 0
 }
 
-open flow vec_reserve<T: Clone>
+open flow reserve<T: Clone>
     <-> v: Vec<T>
     <- capacity: u64
 {
@@ -185,7 +185,7 @@ open flow vec_reserve<T: Clone>
     v.cap = new_cap
 }
 
-open flow vec_clear<T>
+open flow clear<T>
     <-> v: Vec<T>
 {
     v.len = 0
@@ -194,30 +194,30 @@ open flow vec_clear<T>
 // ---------------------------------------------------------------------------
 // Element access
 // ---------------------------------------------------------------------------
-open flow vec_get<T: Clone>
+open flow get<T: Clone>
     <- v: Vec<T>
     <- index: u64
     => T
 {
     if index >= v.len {
-        vec_fail_range("vec_get", index, v.len)
+        vec_fail_range("get", index, v.len)
     }
     => clone(v.data[index])
 }
 
-open flow vec_set<T: Clone>
+open flow set<T: Clone>
     <-> v: Vec<T>
     <- index: u64
     <- value: T
 {
     if index >= v.len {
-        vec_fail_range("vec_set", index, v.len)
+        vec_fail_range("set", index, v.len)
         =>
     }
     v.data[index] = clone(value)
 }
 
-open flow vec_push<T: Clone>
+open flow push<T: Clone>
     <-> v: Vec<T>
     <- value: T
 {
@@ -226,24 +226,24 @@ open flow vec_push<T: Clone>
         if needed == 0 {
             needed = 1
         }
-        vec_reserve<T>(<-> v, needed)
+        reserve<T>(<-> v, needed)
     }
     v.data[v.len] = clone(value)
     v.len += 1
 }
 
-open flow vec_pop<T: Clone>
+open flow pop<T: Clone>
     <-> v: Vec<T>
     => T
 {
     if v.len == 0 {
-        vec_fail_empty("vec_pop", v.len)
+        vec_fail_empty("pop", v.len)
     }
     v.len -= 1
     => clone(v.data[v.len])
 }
 
-open flow vec_find<T: Eq>
+open flow find<T: Eq>
     <- v: Vec<T>
     <- value: T
     => i64
@@ -256,7 +256,7 @@ open flow vec_find<T: Eq>
     => -1
 }
 
-open flow vec_from_slice<T: Clone>
+open flow from_slice<T: Clone>
     <- values: [T]
     -> v: Vec<T>
 {
@@ -268,7 +268,7 @@ open flow vec_from_slice<T: Clone>
     v.cap = values.len
 }
 
-open flow vec_as_slice<T: Clone>
+open flow as_slice<T: Clone>
     <- v: Vec<T>
     => [T]
 {
@@ -293,7 +293,7 @@ flow vec_swap<T: Clone>
     v.data[j] = clone(saved)
 }
 
-open flow vec_reverse<T: Clone>
+open flow reverse<T: Clone>
     <-> v: Vec<T>
 {
     half <- v.len / 2
@@ -328,7 +328,7 @@ flow vec_sift_down<T: Clone + Ord>
     }
 }
 
-open flow vec_sort<T: Clone + Ord>
+open flow sort<T: Clone + Ord>
     <-> v: Vec<T>
 {
     if v.len >= 2 {
@@ -347,7 +347,7 @@ open flow vec_sort<T: Clone + Ord>
     }
 }
 
-open flow vec_binary_search<T: Clone + Ord>
+open flow binary_search<T: Clone + Ord>
     <- v: Vec<T>
     <- value: T
     => i64
@@ -368,137 +368,5 @@ open flow vec_binary_search<T: Clone + Ord>
     => -1
 }
 
-// Short aliases: `std::vec` is already the namespace, so the `vec_` prefix
-// is redundant here. The original names remain public for broad imports and
-// existing programs.
-/// Short alias of `vec_new`.
-open flow new<T>
--> v: Vec<T>
-{
-    vec_new<T>(-> v)
-}
-
-// `view` is a built-in flow, so `vec_view` has no unprefixed alias: adding one
-// would shadow the built-in call used by this module.
-
-/// Short alias of `vec_len`. `len` itself is a compiler intrinsic, so the
-/// unprefixed spelling here is `size` to keep `len(slice)` working everywhere.
-open flow size<T>
-<- v: Vec<T>
-=> u64
-{
-    => vec_len<T>(v)
-}
-
-/// Short alias of `vec_capacity`.
-open flow capacity<T>
-<- v: Vec<T>
-=> u64
-{
-    => vec_capacity<T>(v)
-}
-
-/// Short alias of `vec_is_empty`.
-open flow is_empty<T>
-<- v: Vec<T>
-=> bool
-{
-    => vec_is_empty<T>(v)
-}
-
-/// Short alias of `vec_reserve`.
-open flow reserve<T: Clone>
-<-> v: Vec<T>
-<- capacity: u64
-{
-    vec_reserve<T>(<-> v, capacity)
-}
-
-/// Short alias of `vec_clear`.
-open flow clear<T>
-<-> v: Vec<T>
-{
-    vec_clear<T>(<-> v)
-}
-
-/// Short alias of `vec_get`.
-open flow get<T: Clone>
-<- v: Vec<T>
-<- index: u64
-=> T
-{
-    => vec_get<T>(v, index)
-}
-
-/// Short alias of `vec_set`.
-open flow set<T: Clone>
-<-> v: Vec<T>
-<- index: u64
-<- value: T
-{
-    vec_set<T>(<-> v, index, value)
-}
-
-/// Short alias of `vec_push`.
-open flow push<T: Clone>
-<-> v: Vec<T>
-<- value: T
-{
-    vec_push<T>(<-> v, value)
-}
-
-/// Short alias of `vec_pop`.
-open flow pop<T: Clone>
-<-> v: Vec<T>
-=> T
-{
-    => vec_pop<T>(<-> v)
-}
-
-/// Short alias of `vec_find`.
-open flow find<T: Eq>
-<- v: Vec<T>
-<- value: T
-=> i64
-{
-    => vec_find<T>(v, value)
-}
-
-/// Short alias of `vec_from_slice`.
-open flow from_slice<T: Clone>
-<- values: [T]
--> v: Vec<T>
-{
-    vec_from_slice<T>(values, -> v)
-}
-
-/// Short alias of `vec_as_slice`.
-open flow as_slice<T: Clone>
-<- v: Vec<T>
-=> [T]
-{
-    => vec_as_slice<T>(v)
-}
-
-/// Short alias of `vec_reverse`.
-open flow reverse<T: Clone>
-<-> v: Vec<T>
-{
-    vec_reverse<T>(<-> v)
-}
-
-/// Short alias of `vec_sort`.
-open flow sort<T: Clone + Ord>
-<-> v: Vec<T>
-{
-    vec_sort<T>(<-> v)
-}
-
-/// Short alias of `vec_binary_search`.
-open flow binary_search<T: Clone + Ord>
-<- v: Vec<T>
-<- value: T
-=> i64
-{
-    => vec_binary_search<T>(v, value)
-}
+// `view` is a built-in flow, so `vec_view` keeps its prefix: an unprefixed
+// `view` would shadow the built-in call used by this module.

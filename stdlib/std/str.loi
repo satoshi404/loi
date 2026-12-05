@@ -12,23 +12,23 @@
 //! `stdlib/ctype.loi`.
 open STRING_MAX_LEN: u64 <- 18446744073709551615
 
-open flow str_is_ascii_space
+open flow is_ascii_space
     <- byte: u8
     => bool
 {
     => byte == 32 or byte == 9 or byte == 10 or byte == 13
 }
 
-open flow str_trim
+open flow trim
     <- text: [u8]
     => [u8]
 {
     mut start: u64 <- 0
-    while start < text.len and str_is_ascii_space(text[start]) {
+    while start < text.len and is_ascii_space(text[start]) {
         start += 1
     }
     mut end: u64 <- text.len
-    while end > start and str_is_ascii_space(text[end - 1]) {
+    while end > start and is_ascii_space(text[end - 1]) {
         end -= 1
     }
     count <- end - start
@@ -40,13 +40,13 @@ open flow str_trim
     => give(out)
 }
 
-open flow str_concat
+open flow concat
     <- left: [u8]
     <- right: [u8]
     => [u8]
 {
     if left.len > STRING_MAX_LEN - right.len {
-        panic("str_concat: inputs are too large\n")
+        panic("concat: inputs are too large\n")
     }
     total <- left.len + right.len
     mut out: [u8]
@@ -72,7 +72,7 @@ open flow str_reverse
     => give(out)
 }
 
-open flow str_repeat
+open flow repeat
     <- text: [u8]
     <- count: u64
     => [u8]
@@ -84,7 +84,7 @@ open flow str_repeat
     }
     limit <- STRING_MAX_LEN / count
     if text.len > limit {
-        panic("str_repeat: count is too large\n")
+        panic("repeat: count is too large\n")
     }
     total <- text.len * count
     mut out: [u8]
@@ -101,7 +101,7 @@ open flow str_repeat
     => give(out)
 }
 
-open flow str_count
+open flow count
     <- text: [u8]
     <- byte: u8
     => u64
@@ -115,7 +115,7 @@ open flow str_count
     => total
 }
 
-open flow str_index_of
+open flow index_of
     <- text: [u8]
     <- needle: [u8]
     => i64
@@ -141,12 +141,12 @@ open flow str_index_of
     => -1
 }
 
-open flow str_contains
+open flow contains
     <- text: [u8]
     <- needle: [u8]
     => bool
 {
-    => str_index_of(text, needle) >= 0
+    => index_of(text, needle) >= 0
 }
 
 // ---------------------------------------------------------------------------
@@ -162,7 +162,7 @@ open flow str_len
     => text.len
 }
 
-open flow str_eq
+open flow eq
     <- left: [u8]
     <- right: [u8]
     => bool
@@ -170,7 +170,7 @@ open flow str_eq
     => left == right
 }
 
-open flow str_starts_with
+open flow starts_with
     <- text: [u8]
     <- prefix: [u8]
     => bool
@@ -211,86 +211,4 @@ open flow str_find
         }
     }
     => -1
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `str_is_ascii_space`.
-open flow is_ascii_space
-<- byte: u8
-=> bool
-{
-    => str_is_ascii_space(byte)
-}
-
-/// Short alias of `str_trim`.
-open flow trim
-<- text: [u8]
-=> [u8]
-{
-    => str_trim(text)
-}
-
-/// Short alias of `str_concat`.
-open flow concat
-<- left: [u8]
-<- right: [u8]
-=> [u8]
-{
-    => str_concat(left, right)
-}
-
-/// Short alias of `str_repeat`.
-open flow repeat
-<- text: [u8]
-<- count: u64
-=> [u8]
-{
-    => str_repeat(text, count)
-}
-
-/// Short alias of `str_count`.
-open flow count
-<- text: [u8]
-<- byte: u8
-=> u64
-{
-    => str_count(text, byte)
-}
-
-/// Short alias of `str_index_of`.
-open flow index_of
-<- text: [u8]
-<- needle: [u8]
-=> i64
-{
-    => str_index_of(text, needle)
-}
-
-/// Short alias of `str_contains`.
-open flow contains
-<- text: [u8]
-<- needle: [u8]
-=> bool
-{
-    => str_contains(text, needle)
-}
-
-/// Short alias of `str_eq`.
-open flow eq
-<- left: [u8]
-<- right: [u8]
-=> bool
-{
-    => str_eq(left, right)
-}
-
-/// Short alias of `str_starts_with`.
-open flow starts_with
-<- text: [u8]
-<- prefix: [u8]
-=> bool
-{
-    => str_starts_with(text, prefix)
 }

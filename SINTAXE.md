@@ -449,7 +449,7 @@ index <- find<i32>([i32: 1, 2], 2)
   names, generated C or the ABI. `Clone` is satisfied by every Loi type,
   but cloning a value with slices still allocates and needs `protect`.
 - `Ord` guarantees `<`, `<=`, `>` and `>=` for the instantiated type;
-  `vec_sort<T>` and `vec_binary_search<T>` declare it. Opaque handles and
+  `sort<T>` and `binary_search<T>` declare it. Opaque handles and
   callbacks have no order.
 
 ### 5.5 `comptime`
@@ -852,7 +852,7 @@ Loans follow the value, not the flow boundary:
 - The source's storage region still applies. A view of a block-local slice
   literal cannot be stored in a variable that outlives that block.
 - `stdlib/slice.loi` exposes `slice_view<T>` and `stdlib/vec.loi` exposes
-  `vec_view<T>` for the same zero-copy operation. `vec_as_slice<T>` remains the
+  `vec_view<T>` for the same zero-copy operation. `as_slice<T>` remains the
   detached, allocating copy.
 
 ### Linear resources and `guard`
@@ -960,7 +960,7 @@ bounds-checked at runtime, so it aborts rather than dereferencing null.
 import "stdlib/std.loi"              // binds module `std`
 import "stdlib/math.loi" as m        // binds module `m`
 
-sum <- m::math_sum<u8>([u8: 1, 2, 3])
+sum <- m::sum<u8>([u8: 1, 2, 3])
 p   <- m::Point { x: 1, y: 2 }
 ```
 
@@ -1011,6 +1011,25 @@ p   <- m::Point { x: 1, y: 2 }
   alias; its `open import` declarations define the exposed surface. No submodule
   aliases are created, so `std::fmt` still needs its own import. Explicit
   `import "path.loi"` stays supported with the rules above.
+- **Namespaces and scope:** every file is a module, and `import` binds a
+  namespace, never bare names. After `import os` the only way to reach the
+  package is `os::env("HOME")`; `env("HOME")` is rejected with `'env' is
+  not in scope in module 'main'`. `import os as o` renames the namespace,
+  `open import os` (or `open import "path.loi"`) brings the module's public items
+  into unqualified scope, and `import os::env [as name]` binds one public item.
+  `sealed` declarations never cross a module boundary, and a local `let`,
+  parameter or loop variable shadows an imported name.
+- **Item imports:** `import std::str::trim` binds `trim` only when no module file
+  `stdlib/std/str/trim.loi` exists. The file form always wins, so adding a module
+  never silently retargets an existing import of an item with the same spelling.
+  The item must be a public declaration of the parent module
+  (`stdlib/std/str.loi`); otherwise the diagnostic is `unknown module
+  'std::str::trim'` and names the file it expected. Grouped imports apply the
+  same rule per item, an item alias replaces the local name, and `open import`
+  cannot re-export a single item because it has no module surface.
+- Files listed together on the command line (`loi build a.loi b.loi`) form one
+  compilation unit and see each other's declarations without imports; anything
+  reached through an import stays namespaced.
 - **Library roots (`--stdlib-dir DIR`):** a project outside the compiler repository
   can point directly at a library root, for example
   `loi check main.loi --stdlib-dir /path/to/loi/stdlib`. The flag is repeatable and
@@ -1062,7 +1081,7 @@ Compiler intrinsics (always available, cannot be redeclared):
 - `clock_time()` returns seconds since the Unix epoch, or `-1` when the
   platform cannot provide a clock. Both backends lower it directly.
 - `sleep_ms(<- millis)` sleeps for whole milliseconds; a negative duration is
-  a no-op. `stdlib/os/time.loi` exposes `os_unix_time`/`os_sleep` over these
+  a no-op. `stdlib/os/time.loi` exposes `unix_time`/`sleep` over these
   intrinsics and needs no `_shim.c`.
 
 ### File, stdin and numeric output
@@ -1071,8 +1090,8 @@ Compiler intrinsics (always available, cannot be redeclared):
   contents are byte slices, not C strings. A missing or unreadable file traps.
 - `write_file(<- path, <- data)` writes the exact bytes and returns whether the
   write and close succeeded. It does not trap on ordinary I/O failure.
-- `os_path_exists(<- path: [u8]) => bool` in `stdlib/os/file.loi` (short alias
-  `path_exists`, also re-exported by `stdlib/os.loi`) checks a runtime byte-slice
+- `path_exists(<- path: [u8]) => bool` in `stdlib/os/file.loi` (also
+  re-exported by `stdlib/os.loi`) checks a runtime byte-slice
   path through `loi_os_path_exists` in `stdlib/os_shim.c`. A missing path is an
   ordinary `false`, not a trap; the build runner uses it to validate its cache.
 - `read_stdin()` reads the rest of standard input, including newlines.
@@ -1156,15 +1175,15 @@ open flow echo_one_frame
     protect {
         mut body: [u8]
         alloc(-> body, u8, 5)
-        got <- stdio_read_exact(<-> body)
+        got <- read_exact(<-> body)
         if got != 5 {
             => 1
         }
-        written <- stdio_write_all(body)
+        written <- write_all(body)
         if written != got {
             => 1
         }
-        stdio_flush()
+        flush()
     }
     => 0
 }
@@ -1175,12 +1194,12 @@ loi build main.loi -o main --c-source stdlib/stdio_shim.c
 loi build main.loi --backend llvm -o main-llvm
 ```
 
-- `stdio_read_exact(<-> data) => i64` fills `data`, stopping when it is full, at
+- `read_exact(<-> data) => i64` fills `data`, stopping when it is full, at
   EOF, or on error. It returns the byte count, or `-1` on error. A short
   non-negative result means EOF arrived before the buffer was full.
-- `stdio_write_all(<- data) => i64` writes all bytes to standard output and
+- `write_all(<- data) => i64` writes all bytes to standard output and
   returns the byte count, or `-1` on error.
-- `stdio_flush()` flushes standard output. Call it before waiting for the next
+- `flush()` flushes standard output. Call it before waiting for the next
   request, because C stdio buffers output when stdout is a pipe.
 
 All three flows use the same C `FILE*` streams as `print`, `printf` and
@@ -1203,7 +1222,7 @@ open flow encode_then_decode
     => i32
 {
     protect {
-        encoded <- base64_encode("worker")
+        encoded <- encode("worker")
         decoded <- base64::decode(encoded)
         if decoded != "worker" {
             => 1
@@ -1213,7 +1232,7 @@ open flow encode_then_decode
 }
 ```
 
-`base64_encode` / `base64_decode` work from `stdlib/encoding/base64.loi` or the
+`encode` / `decode` work from `stdlib/encoding/base64.loi` or the
 `encoding` root; `base64::encode` / `base64::decode` are the short names after
 importing the facade. Both files default to the module alias `base64`, so import
 only one of them in a given module.
@@ -1233,12 +1252,12 @@ open flow request_method
 {
     protect {
         mut doc: JsonDoc
-        ok <- json_parse(request, -> doc)
+        ok <- parse(request, -> doc)
         if not ok {
             => false
         }
         root <- json_root(<- doc)
-        method <- json_object_get(<- doc, root, "method")
+        method <- object_get(<- doc, root, "method")
         print(json_string(<- doc, method))
         print("\n")
     }
@@ -1246,19 +1265,19 @@ open flow request_method
 }
 ```
 
-- `json_parse(<- text, -> doc) => bool` returns `false` on malformed input or
+- `parse(<- text, -> doc) => bool` returns `false` on malformed input or
   trailing bytes. It clones the input and allocates tables, so call it inside
   `protect`. After a failed parse, `json_root(<- doc)` is `-1`.
-- `json_kind(<- doc, <- node) => JsonKind` reports `Null`, `Bool`, `Number`,
+- `kind(<- doc, <- node) => JsonKind` reports `Null`, `Bool`, `Number`,
   `String`, `Array` or `Object`; invalid handles report `Null`.
-- `json_bool`, `json_string` and `json_number_text` read scalar nodes. Strings
+- `json_bool`, `json_string` and `number_text` read scalar nodes. Strings
   are decoded from `\"`, `\\`, `\/`, `\n`, `\r`, `\t`, `\b`, `\f` and `\uXXXX`
   (including surrogate pairs) to UTF-8; numbers keep their raw lexeme, and
-  `json_number_i64` returns the integral part truncated toward zero.
-- `json_array_len` / `json_array_get` walk arrays, and `json_object_get` finds a
+  `number_i64` returns the integral part truncated toward zero.
+- `array_len` / `array_get` walk arrays, and `object_get` finds a
   member by decoded key. Both accessors return `-1` on a miss; object order is
   preserved.
-- `json_stringify(<- doc) => [u8]` emits compact JSON with decoded strings and
+- `stringify(<- doc) => [u8]` emits compact JSON with decoded strings and
   raw numbers. Every control byte in a string or key is escaped, including
   bytes below `0x20` as `\u00XX`. It allocates, so call it inside `protect`.
 
@@ -1276,30 +1295,30 @@ open flow reply
 {
     protect {
         mut doc: JsonDoc
-        json_new(-> doc)
-        root <- json_new_object(<-> doc)
-        items <- json_new_array(<-> doc)
-        value <- json_new_i64(<-> doc, -7)
-        json_array_push(<-> doc, items, value)
-        json_object_set(<-> doc, root, "items", items)
-        json_set_root(<-> doc, root)
-        print(json_stringify(<- doc))
+        new(-> doc)
+        root <- new_object(<-> doc)
+        items <- new_array(<-> doc)
+        value <- new_i64(<-> doc, -7)
+        array_push(<-> doc, items, value)
+        object_set(<-> doc, root, "items", items)
+        set_root(<-> doc, root)
+        print(stringify(<- doc))
     }
     => 0
 }
 ```
 
-- `json_new(-> doc)` starts an empty document. `json_set_root(<-> doc, <- node)`
-  chooses the node serialized by `json_stringify`.
-- Constructors return node handles: `json_new_null`, `json_new_bool`,
-  `json_new_i64`, `json_new_u64`, `json_new_number` (a raw lexeme such as
-  `"1.25e2"`), `json_new_string`, `json_new_array` and `json_new_object`.
-- `json_array_push(<-> doc, <- array, <- value)` appends to an array;
-  `json_object_set(<-> doc, <- object, <- key, <- value)` adds or replaces a
+- `new(-> doc)` starts an empty document. `set_root(<-> doc, <- node)`
+  chooses the node serialized by `stringify`.
+- Constructors return node handles: `new_null`, `new_bool`,
+  `new_i64`, `new_u64`, `new_number` (a raw lexeme such as
+  `"1.25e2"`), `new_string`, `new_array` and `new_object`.
+- `array_push(<-> doc, <- array, <- value)` appends to an array;
+  `object_set(<-> doc, <- object, <- key, <- value)` adds or replaces a
   field. Keys and strings are copied into the document's string arena.
-- Builder numbers are stored in that arena too, so `json_number_text` and
-  `json_number_i64` work on built nodes exactly as on parsed ones.
-- `json_new_i64` / `json_new_u64` call `i64_to_bytes` / `u64_to_bytes`, so any
+- Builder numbers are stored in that arena too, so `number_text` and
+  `number_i64` work on built nodes exactly as on parsed ones.
+- `new_i64` / `new_u64` call `i64_to_bytes` / `u64_to_bytes`, so any
   flow that creates a number needs `protect`.
 
 `examples/json_builder.loi` builds a diagnostics summary with every constructor.
@@ -1318,19 +1337,19 @@ open flow serve_one
 {
     protect {
         mut body: [u8]
-        if not jsonrpc_read_frame(-> body) {
+        if not read_frame(-> body) {
             => false
         }
         mut request: JsonRpcRequest
-        if not jsonrpc_parse_request(body, -> request) {
-            jsonrpc_send_error(0, -32700, "Parse error")
+        if not parse_request(body, -> request) {
+            send_error(0, -32700, "Parse error")
             => true
         }
-        if str_eq(request.method, "shutdown") {
-            jsonrpc_send_result(request.id, "null")
+        if eq(request.method, "shutdown") {
+            send_result(request.id, "null")
             => false
         }
-        jsonrpc_send_result(
+        send_result(
             request.id,
             "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]}}}"
         )
@@ -1339,20 +1358,20 @@ open flow serve_one
 }
 ```
 
-- `jsonrpc_read_frame(-> body) => bool` reads one `Content-Length` frame. It
+- `read_frame(-> body) => bool` reads one `Content-Length` frame. It
   returns `false` on EOF, a malformed header, or a zero-length frame (the
   shutdown sentinel); `body` lives in the caller's `protect` region.
-- `jsonrpc_parse_request(<- body, -> request) => bool` fills a
+- `parse_request(<- body, -> request) => bool` fills a
   `JsonRpcRequest` with `doc: JsonDoc`, `id: i64`, a borrowed `method: [u8]` and
   `has_id: bool`. It rejects malformed JSON, a non-object root, a version other
   than `"2.0"`, and a missing or wrongly typed `method`. `id` is optional:
   notifications leave `has_id` false and `id` zero. Both `doc` and `method` stay
   live until `protect` ends.
-- `jsonrpc_send_result(<- id, <- result)` and
-  `jsonrpc_send_error(<- id, <- code, <- message)` write a framed, flushed
+- `send_result(<- id, <- result)` and
+  `send_error(<- id, <- code, <- message)` write a framed, flushed
   response. `result` is raw JSON copied verbatim; `message` must not need
   escaping.
-- `jsonrpc_send_notification(<- method, <- params)` writes a framed message
+- `send_notification(<- method, <- params)` writes a framed message
   with no `id`, so the client sends no reply. `method` must not need escaping
   and `params` must be a complete JSON value (`"{}"` when empty).
 
@@ -1371,8 +1390,8 @@ import "stdlib/lsp.loi"
 import "stdlib/process.loi"
 
 // Inside `protect`, with `uri` and `path` from the didOpen document:
-guard child <- process_spawn_args(compiler, args) {
-    lsp_publish_diagnostics(uri, process_stderr(child))
+guard child <- spawn_args(compiler, args) {
+    publish_diagnostics(uri, stderr(child))
 }
 ```
 
@@ -1382,12 +1401,12 @@ with `textDocumentSync: 1` (full-document), `publishDiagnosticsProvider: true`,
 the `completionProvider` object shown in the example above,
 `hoverProvider: true`, `definitionProvider: true` and the
 `signatureHelpProvider` object shown in `examples/lsp_server.loi`.
-`didOpen` and `didChange` call `lsp_write_document(shadow, text)` from
+`didOpen` and `didChange` call `write_document(shadow, text)` from
 `stdlib/lsp.loi` (link `--c-source stdlib/lsp_shim.c`) before checking, so diagnostics
 follow the editor buffer without overwriting the client's file. The server
 chooses `shadow` as a hidden `.loi-lsp-<hash>.loi` file in the document's own
 directory, which keeps relative imports valid, and removes it with
-`lsp_remove_document(shadow)` after the check. A `didSave` with no text only
+`remove_document(shadow)` after the check. A `didSave` with no text only
 reads the file on disk.
 
 `cargo build` ships the server as the separate `loi-lsp` executable, following
@@ -1395,11 +1414,11 @@ the `clang`/`clangd` model. It is a stdio language server; the launcher compiles
 and caches `examples/lsp_server.loi` on first use and hands `LOI_COMPILER` to
 the server so both binaries use the same compiler.
 
-`lsp_publish_diagnostics(<- uri, <- diagnostics_json)` emits
+`publish_diagnostics(<- uri, <- diagnostics_json)` emits
 `textDocument/publishDiagnostics`. Compiler spans are 1-based while LSP uses
 0-based lines and characters, so both are decremented; severity strings map
 `error` -> 1, `warning` -> 2 and `note` -> 3. The notification is assembled
-with the JSON builder, so messages and the URI are escaped by `json_stringify`;
+with the JSON builder, so messages and the URI are escaped by `stringify`;
 empty or malformed input publishes an empty `diagnostics`
 array, clearing previous markers. It allocates, so callers need `protect`.
 
@@ -1436,9 +1455,9 @@ send 0-based positions and add one. The output order is deterministic: by
 `kind`, then by `label`. Both flags are required and must be positive; misuse
 exits 2 with a message on stderr.
 
-`stdlib/lsp.loi` adds `lsp_read_document(path)` and
-`lsp_send_completion(id, completion_json)`. The first reads a buffer previously
-written with `lsp_write_document`; the second translates the compiler array into
+`stdlib/lsp.loi` adds `read_document(path)` and
+`send_completion(id, completion_json)`. The first reads a buffer previously
+written with `write_document`; the second translates the compiler array into
 `textDocument/completion` with `isIncomplete: false`. Both need `protect`.
 `examples/lsp_server.loi` caches the `didOpen` / `didChange` text separately from
 the short-lived check shadow, answers `textDocument/completion` from that cache,
@@ -1490,35 +1509,35 @@ import "stdlib/process.loi"
 open flow run
     => i32
 {
-    guard child <- process_spawn("printf hello; printf oops >&2; exit 3") {
-        print(process_stdout(child))
-        print(process_stderr(child))
-        print_int(process_exit_code(child))
+    guard child <- spawn("printf hello; printf oops >&2; exit 3") {
+        print(stdout(child))
+        print(stderr(child))
+        print_int(exit_code(child))
     }
     => 0
 }
 ```
 
-- `process_spawn(<- command: [u8]) => Process` runs a raw shell command. Prefer
-  `process_spawn_args(<- program: [u8], <- args: [[u8]]) => Process` when any
+- `spawn(<- command: [u8]) => Process` runs a raw shell command. Prefer
+  `spawn_args(<- program: [u8], <- args: [[u8]]) => Process` when any
   part comes from user input: it single-quotes the program and every argument,
   escaping embedded `'` as the shell's `'\''` sequence.
-- `process_ok(<- process) => bool` reports whether a handle is valid. A missing
+- `ok(<- process) => bool` reports whether a handle is valid. A missing
   program is not a handle failure: `/bin/sh` starts and reports the usual exit
   status 127 or 126.
-- `process_stdout_len` / `process_stderr_len` return the captured byte counts.
-  `process_read_stdout(process, <-> data)` and `process_read_stderr` copy into a
-  caller-owned buffer and return the full length; `process_stdout(process)` and
-  `process_stderr(process)` allocate that buffer in the caller's `protect`
+- `stdout_len` / `stderr_len` return the captured byte counts.
+  `read_stdout(process, <-> data)` and `read_stderr` copy into a
+  caller-owned buffer and return the full length; `stdout(process)` and
+  `stderr(process)` allocate that buffer in the caller's `protect`
   region and return it.
-- `process_exit_code(<- process) => i32` is the exit status, `128 + signal` for
+- `exit_code(<- process) => i32` is the exit status, `128 + signal` for
   a signalled child, or `-1` when no handle was created.
-- `os_env(<- name: [u8]) => [u8]` in `stdlib/os.loi` reads a runtime environment
+- `env(<- name: [u8]) => [u8]` in `stdlib/os.loi` reads a runtime environment
   variable into a `protect`-owned byte slice; an unset name yields an empty
   slice. It is useful for locating the program to run.
 
 Build with `loi build main.loi -o main --c-source stdlib/process_shim.c` (add
-`--c-source stdlib/os_shim.c` when using `os_env`). A realistic runner is
+`--c-source stdlib/os_shim.c` when using `env`). A realistic runner is
 `examples/process_run.loi`.
 
 ### Library modules
@@ -1549,61 +1568,70 @@ may depend on `core`; `runtime` is independent; `os` may use `core`/`runtime`;
 `net` may use `core`/`os`; `encoding` uses `std`/`os/stdio`; `lsp` uses
 `encoding`/`std`. Bindings under `vendor/` are separate packages, not stdlib.
 
-Library names keep their established prefixes (`math_*`,
-`ctype_*`, `vec_*`, `slice_*`, `str_*`, `option_*`, `result_*`, `hash_*`,
-`crc32_*`, `map_*`, `rng_*`, `os_*`, `net_*`, `stdio_*`, `json_*`,
-`jsonrpc_*`, `lsp_*`, `process_*`) so their C symbols stay stable even
-when a user module declares the same name; module-qualified mangling applies only
-to names that actually repeat.
+Library names use the short spelling because the module already supplies the
+namespace (`str::trim`, `vec::new`, `json::parse`). The remaining prefixes are
+not redundant: `len`, `view` and `clone` are intrinsic or reserved
+(`vec::size`, `vec_view`, `slice_view`), `str_len`/`str_find`/`str_reverse`
+avoid the intrinsic and the `vec`/`slice` names, `iter_len`/`map_str_len` avoid
+`len` and `std::str_len`, `json_root`/`json_bool`/`json_string` plus
+`hash_str`/`hash_u64` avoid local, module and type names, `result_unwrap`
+avoids `option::unwrap` in the `core` root, `crc32_bytes` avoids `hash::bytes`,
+and `file_release`/`process_release`/`tcp_stream_release` follow the checker's
+`<shape>_release` cleanup convention. Names shared by two packages (`new` in
+`std::vec`/`json`, `assert` in `std`/`runtime`, `eq` in `core`/`std`, `none` in
+`option`/`hooks`, `ok` in `result`/`process`, `clamp_f64` in `std`/`math`) are
+still resolved by the module: a program that opens both packages must qualify
+them, for example `vec::new` or `std::assert`.
 
 | File | Helpers | Needs a shim? |
 |---|---|---|
-| `stdlib/std.loi` | `min_i32`, `max_i32`, `abs_i32`, `clamp_i32`, `min_f64`, `max_f64`, `abs_f64`, `clamp_f64`, `i64_to_bytes`, `u64_to_bytes`, `str_len`, `str_eq`, `str_starts_with`, `str_find` | no; conversions need `protect` |
-| `stdlib/math.loi` | `MATH_PI`, `MATH_E`, `MATH_TAU`, `math_factorial`, generic `math_min<T>` / `math_max<T>` / `math_clamp<T>` / `math_sum<T>`, `math_lerp`, `math_smoothstep`, `math_deg_to_rad`, `math_rad_to_deg`, `math_hypot`, `math_near`, `math_sign_i32`, `math_gcd_u64`, `math_pow_u64`, `math_dot_f64` | no |
-| `stdlib/ctype.loi` | `ctype_is_digit`, `ctype_is_upper`, `ctype_is_lower`, `ctype_is_alpha`, `ctype_is_alnum`, `ctype_is_hex_digit`, `ctype_is_space`, `ctype_is_ascii`, `ctype_to_lower`, `ctype_to_upper`, `ctype_hex_value`, `ctype_parse_u64`, `ctype_count_digits`, `ctype_equals_ignore_case` | no |
-| `stdlib/core.loi` | `Option<T>`, `Result<T, E>`, `cmp_eq<T>`, `cmp_lt<T>`, `cmp_clamp_u64`, `cmp_max_u64`, `mem_zeroed_bytes`, `mem_fill_u8`, `mem_copy_u8`, `ops_is_power_of_two_u64`, `ops_next_power_of_two_u64`, `ops_saturating_sub_u64` | no; `mem_zeroed_bytes` needs `protect` |
-| `stdlib/runtime.loi` | `arena_bytes`, `arena_filled_bytes`, `runtime_panic`, `runtime_assert`, `runtime_assert_i64_eq`, `RuntimePhase`, `RuntimeHooks`, `hooks_none`, `hooks_with_shutdown`, `hooks_wants_setup`, `hooks_wants_shutdown` | no; arena flows need `protect` |
-| `stdlib/option.loi` | `Option<T>`, `option_none<T>`, `option_some<T>`, `option_is_some<T>`, `option_is_none<T>`, `option_get_or<T>`, `option_unwrap<T>` | no; cloning slice payloads needs `protect` |
-| `stdlib/result.loi` | `Result<T, E>`, `result_ok<T, E>`, `result_err<T, E>`, `result_is_ok<T, E>`, `result_is_err<T, E>`, `result_unwrap_or<T, E>`, `result_unwrap<T, E>`, `result_unwrap_err<T, E>` | no; cloning slice payloads needs `protect` |
-| `stdlib/vec.loi` | `Vec<T>`, `vec_new<T>`, `vec_len<T>`, `vec_capacity<T>`, `vec_is_empty<T>`, `vec_get<T>`, `vec_set<T>`, `vec_push<T>`, `vec_pop<T>`, `vec_find<T>`, `vec_from_slice<T>`, `vec_view<T>`, `vec_as_slice<T>`, `vec_reserve<T>`, `vec_clear<T>`, `vec_reverse<T>`, `vec_sort<T>`, `vec_binary_search<T>` | no; `vec_new<T>` needs no `protect`, growing flows do |
-| `stdlib/slice.loi` | `slice_view<T>`, `slice_len<T>`, `slice_is_empty<T>`, `slice_get<T>`, `slice_first<T>`, `slice_last<T>`, `slice_find<T>`, `slice_equals_u8`, `slice_clone<T>`, `slice_copy<T>`, `slice_reverse<T>` | no; allocators need `protect` |
-| `stdlib/string.loi` | `STRING_MAX_LEN`, `str_is_ascii_space`, `str_trim`, `str_concat`, `str_reverse`, `str_repeat`, `str_count`, `str_index_of`, `str_contains`, `str_len`, `str_eq`, `str_starts_with`, `str_find` | no; owned results need `protect` |
-| `stdlib/std.loi` (fmt/color/debug/iter) | `fmt_label`/`label`, `fmt_line`/`line`, `fmt_parens`/`parens`, `color_wrap`/`paint`, `color_red`/`red`, `color_green`/`green`, `color_yellow`/`yellow`, `color_blue`/`blue`, `color_magenta`/`magenta`, `color_cyan`/`cyan`, `color_white`/`white`, `color_black`/`black`, `color_bold`/`bold`, `color_dim`/`dim`, `color_italic`/`italic`, `color_underline`/`underline`, `color_rgb`/`rgb`, `color_reset`/`reset`, `color_styled`/`styled`, `debug_assert`, `debug_expect_i64_eq`, `debug_expect_u64_lt`, `iter_len<T>`, `iter_sum_u64`, `iter_any_i64`, `iter_all_positive_i64` | no; every styled string needs `protect` |
-| `stdlib/hash.loi` | `HASH_OFFSET`, `HASH_PRIME`, `hash_bytes_seeded`, `hash_bytes`, `hash_str`, `hash_u64_seeded`, `hash_u64`, `hash_pair_u64` | no |
-| `stdlib/crc32.loi` | `CRC32_POLY`, `CRC32_INIT`, `CRC32_XOROUT`, `CRC32_TABLE`, `crc32_update`, `crc32_extend`, `crc32_bytes` | no |
-| `stdlib/map.loi` | `IntMap<V>`, `StrMap<V>`, `map_int_new<V>`, `map_int_len<V>`, `map_int_capacity<V>`, `map_int_contains<V>`, `map_int_get<V>`, `map_int_get_or<V>`, `map_int_lookup<V>`, `map_int_set<V>`, `map_int_remove<V>`, `map_int_clear<V>`, and the matching `map_str_*` flows | no; mutators need `protect` |
-| `stdlib/random.loi` | `Rng`, `rng_new`, `rng_state`, `rng_next_u64`, `rng_next_u32`, `rng_below_u64`, `rng_pick<T>`, `rng_shuffle<T>`; a zero seed uses `RNG_FALLBACK_SEED` | no |
-| `stdlib/os.loi` | `os_pid`, `os_unix_time`, `os_sleep`, `os_has_env`, `os_env`, `os_env_i32`, `os_errno`, `os_exit`, `File`, `file_open_read`, `file_open_write`, `file_read`, `file_write`, `file_release`, `path_is_absolute`, `path_file_name`, `path_parent`, `path_extension` | C11 uses `stdlib/os_shim.c` for env/file/cache; LLVM implements env/file; time uses intrinsics; paths are pure; `os_env` needs `protect` |
-| `stdlib/net.loi` | `NetIpv4Result`, `net_ipv4`, `net_ipv4_octet`, `net_port_is_valid`, `net_parse_ipv4`, `net_tcp_connect`, `net_close`, `net_send`, `net_recv`, `TcpStream`, `tcp_stream_connect`, `tcp_stream_send`, `tcp_stream_recv`, `tcp_stream_release`, `UdpEndpoint`, `udp_endpoint`, `udp_endpoint_port`, `udp_endpoint_is_broadcast`, `udp_endpoint_is_loopback` | C11 uses `stdlib/net_shim.c` for TCP; LLVM implements TCP; address/UDP helpers are pure |
-| `stdlib/stdio.loi` | `stdio_read_exact`, `stdio_write_all`, `stdio_flush` | C11 uses `stdlib/stdio_shim.c`; LLVM implements all three |
-| `stdlib/encoding/base64.loi` | `base64_encode`, `base64_decode`, `encode`, `decode` | no; results need `protect` |
-| `stdlib/json.loi` | `JsonKind`, `JsonDoc`, `json_parse`, `json_root`, `json_kind`, `json_bool`, `json_string`, `json_number_text`, `json_number_i64`, `json_array_len`, `json_array_get`, `json_object_get`, `json_stringify`, `json_new`, `json_new_null`, `json_new_bool`, `json_new_i64`, `json_new_u64`, `json_new_number`, `json_new_string`, `json_new_array`, `json_new_object`, `json_array_push`, `json_object_set`, `json_set_root` | no; parsing, building and stringifying need `protect` |
-| `stdlib/jsonrpc.loi` | `JsonRpcRequest`, `jsonrpc_read_frame`, `jsonrpc_parse_request`, `jsonrpc_send_result`, `jsonrpc_send_error`, `jsonrpc_send_notification` | `stdlib/stdio_shim.c`; all flows need `protect` |
-| `stdlib/lsp.loi` | `lsp_publish_diagnostics`, `lsp_write_document`, `lsp_remove_document` | `stdlib/stdio_shim.c` via `jsonrpc.loi`, plus `stdlib/lsp_shim.c` for shadow-file writes; needs `protect` |
-| `stdlib/process.loi` | `Process`, `process_spawn`, `process_spawn_args`, `process_ok`, `process_stdout_len`, `process_stderr_len`, `process_read_stdout`, `process_read_stderr`, `process_stdout`, `process_stderr`, `process_exit_code`, `process_release` | `stdlib/process_shim.c`; use it with `guard` |
+| `stdlib/std.loi` | `min_i32`, `max_i32`, `abs_i32`, `clamp_i32`, `min_f64`, `max_f64`, `abs_f64`, `clamp_f64`, `i64_to_bytes`, `u64_to_bytes`, `str_len`, `eq`, `starts_with`, `str_find` | no; conversions need `protect` |
+| `stdlib/math.loi` | `MATH_PI`, `MATH_E`, `MATH_TAU`, `math_factorial`, generic `min<T>` / `max<T>` / `clamp<T>` / `sum<T>`, `lerp`, `smoothstep`, `deg_to_rad`, `rad_to_deg`, `hypot`, `near`, `sign_i32`, `gcd_u64`, `pow_u64`, `dot_f64` | no |
+| `stdlib/ctype.loi` | `is_digit`, `is_upper`, `is_lower`, `is_alpha`, `is_alnum`, `is_hex_digit`, `is_space`, `is_ascii`, `to_lower`, `to_upper`, `hex_value`, `parse_u64`, `count_digits`, `equals_ignore_case` | no |
+| `stdlib/core.loi` | `Option<T>`, `Result<T, E>`, `eq<T>`, `lt<T>`, `clamp_u64`, `max_u64`, `zeroed_bytes`, `fill_u8`, `copy_u8`, `is_power_of_two_u64`, `next_power_of_two_u64`, `saturating_sub_u64` | no; `zeroed_bytes` needs `protect` |
+| `stdlib/runtime.loi` | `arena_bytes`, `filled_bytes`, `runtime_panic`, `assert`, `assert_i64_eq`, `RuntimePhase`, `RuntimeHooks`, `none`, `with_shutdown`, `wants_setup`, `wants_shutdown` | no; arena flows need `protect` |
+| `stdlib/option.loi` | `Option<T>`, `none<T>`, `some<T>`, `is_some<T>`, `is_none<T>`, `get_or<T>`, `unwrap<T>` | no; cloning slice payloads needs `protect` |
+| `stdlib/result.loi` | `Result<T, E>`, `ok<T, E>`, `err<T, E>`, `is_ok<T, E>`, `is_err<T, E>`, `unwrap_or<T, E>`, `result_unwrap<T, E>`, `unwrap_err<T, E>` | no; cloning slice payloads needs `protect` |
+| `stdlib/vec.loi` | `Vec<T>`, `new<T>`, `size<T>`, `capacity<T>`, `is_empty<T>`, `get<T>`, `set<T>`, `push<T>`, `pop<T>`, `find<T>`, `from_slice<T>`, `vec_view<T>`, `as_slice<T>`, `reserve<T>`, `clear<T>`, `reverse<T>`, `sort<T>`, `binary_search<T>` | no; `new<T>` needs no `protect`, growing flows do |
+| `stdlib/slice.loi` | `slice_view<T>`, `slice_len<T>`, `slice_is_empty<T>`, `slice_get<T>`, `first<T>`, `last<T>`, `slice_find<T>`, `equals_u8`, `slice_clone<T>`, `slice_copy<T>`, `slice_reverse<T>` | no; allocators need `protect` |
+| `stdlib/string.loi` | `STRING_MAX_LEN`, `is_ascii_space`, `trim`, `concat`, `str_reverse`, `repeat`, `count`, `index_of`, `contains`, `str_len`, `eq`, `starts_with`, `str_find` | no; owned results need `protect` |
+| `stdlib/std.loi` (fmt/color/debug/iter) | `label`, `line`, `parens`, `paint`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `black`, `bold`, `dim`, `italic`, `underline`, `rgb`, `reset`, `styled`, `assert`, `expect_i64_eq`, `expect_u64_lt`, `iter_len<T>`, `sum_u64`, `any_i64`, `all_positive_i64` | no; every styled string needs `protect` |
+| `stdlib/hash.loi` | `HASH_OFFSET`, `HASH_PRIME`, `bytes_seeded`, `bytes`, `hash_str`, `u64_seeded`, `hash_u64`, `pair_u64` | no |
+| `stdlib/crc32.loi` | `CRC32_POLY`, `CRC32_INIT`, `CRC32_XOROUT`, `CRC32_TABLE`, `update`, `extend`, `crc32_bytes` | no |
+| `stdlib/map.loi` | `IntMap<V>`, `StrMap<V>`, `int_new<V>`, `int_len<V>`, `int_capacity<V>`, `int_contains<V>`, `int_get<V>`, `int_get_or<V>`, `int_lookup<V>`, `int_set<V>`, `int_remove<V>`, `int_clear<V>`, and the matching `str_*` flows (`str_len` is spelled `map_str_len` to avoid the `std/str` name) | no; mutators need `protect` |
+| `stdlib/random.loi` | `Rng`, `rng_new`, `rng_state`, `next_u64`, `next_u32`, `below_u64`, `pick<T>`, `shuffle<T>`; a zero seed uses `RNG_FALLBACK_SEED` | no |
+| `stdlib/os.loi` | `pid`, `unix_time`, `sleep`, `has_env`, `env`, `env_i32`, `errno`, `exit`, `File`, `open_read`, `open_write`, `read`, `write`, `file_release`, `is_absolute`, `file_name`, `parent`, `extension` | C11 uses `stdlib/os_shim.c` for env/file/cache; LLVM implements env/file; time uses intrinsics; paths are pure; `env` needs `protect` |
+| `stdlib/net.loi` | `NetIpv4Result`, `ipv4`, `ipv4_octet`, `port_is_valid`, `parse_ipv4`, `tcp_connect`, `close`, `send`, `recv`, `TcpStream`, `stream_connect`, `stream_send`, `stream_recv`, `tcp_stream_release`, `UdpEndpoint`, `endpoint`, `endpoint_port`, `endpoint_is_broadcast`, `endpoint_is_loopback` | C11 uses `stdlib/net_shim.c` for TCP; LLVM implements TCP; address/UDP helpers are pure |
+| `stdlib/stdio.loi` | `read_exact`, `write_all`, `flush` | C11 uses `stdlib/stdio_shim.c`; LLVM implements all three |
+| `stdlib/encoding/base64.loi` | `encode`, `decode` | no; results need `protect` |
+| `stdlib/json.loi` | `JsonKind`, `JsonDoc`, `parse`, `json_root`, `kind`, `json_bool`, `json_string`, `number_text`, `number_i64`, `array_len`, `array_get`, `object_get`, `stringify`, `new`, `new_null`, `new_bool`, `new_i64`, `new_u64`, `new_number`, `new_string`, `new_array`, `new_object`, `array_push`, `object_set`, `set_root` | no; parsing, building and stringifying need `protect` |
+| `stdlib/jsonrpc.loi` | `JsonRpcRequest`, `read_frame`, `parse_request`, `send_result`, `send_error`, `send_notification` | `stdlib/stdio_shim.c`; all flows need `protect` |
+| `stdlib/lsp.loi` | `publish_diagnostics`, `write_document`, `remove_document` | `stdlib/stdio_shim.c` via `jsonrpc.loi`, plus `stdlib/lsp_shim.c` for shadow-file writes; needs `protect` |
+| `stdlib/process.loi` | `Process`, `spawn`, `spawn_args`, `ok`, `stdout_len`, `stderr_len`, `read_stdout`, `read_stderr`, `stdout`, `stderr`, `exit_code`, `process_release` | `stdlib/process_shim.c`; use it with `guard` |
 
-`stdlib/std/fmt.loi` has short aliases `label`, `line` and `parens` beside the
-original `fmt_*` names. `stdlib/std/color.loi` follows the same rule with
-`paint`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `black`,
-`bold`, `dim`, `italic`, `underline`, `rgb`, `reset` and `styled` beside the
-`color_*` flows. Its helpers wrap text in SGR sequences (`\x1b[…m` plus a
-reset) and allocate in the caller's `protect`; they never inspect the terminal,
-so `NO_COLOR` and redirection stay the caller's decision. A narrow import makes
-the module the context, so `import std::fmt` allows `fmt::line(...)` and
-`import std::color` allows `color::green(...)`; the prefixed spellings remain
-for broad imports such as `std::fmt_line(...)` and for existing programs.
+`stdlib/std/fmt.loi` exposes `label`, `line` and `parens` as its public names.
+`stdlib/std/color.loi` does the same with `paint`, `red`, `green`, `yellow`,
+`blue`, `magenta`, `cyan`, `white`, `black`, `bold`, `dim`, `italic`,
+`underline`, `rgb`, `reset` and `styled`. Its helpers wrap text in SGR
+sequences (`\x1b[…m` plus a reset) and allocate in the caller's `protect`; they
+never inspect the terminal, so `NO_COLOR` and redirection stay the caller's
+decision. A narrow import makes the module the context, so `import std::fmt`
+allows `fmt::line(...)` and `import std::color` allows `color::green(...)`.
+Broad package roots re-export the same short names, so `std::line(...)` and
+`std::green(...)` work after importing `stdlib/std.loi`.
 
-The convention now extends module by module across `stdlib/`: `import std::vec`
+The short spelling covers the narrow modules across `stdlib/`: `import std::vec`
 offers `vec::new`, `vec::size`, `vec::push` and friends, `import core::option`
 offers `option::some`/`option::unwrap`, and `import math::generic` offers
-`generic::min`/`generic::sum`. Every alias is a thin Loi wrapper over the old
-flow, so generated symbols, `guard` release rules and existing programs are
-unchanged. A few short names are deliberately absent: `len` is a compiler
-intrinsic (`vec::size` is used instead), `view` and `clone` are reserved, and
-`bytes`, `copy`, `root`, `state`, `crc32::bytes` plus `map::str_len`/
-`str_contains` would collide in a broad root or with local names in another
-module. Aliases join the program-wide declaration namespace, so import only
-the narrow modules whose short names you intend to use.
+`min`/`max`/`clamp`/`sum`. The old prefixed duplicates were removed, so each
+operation has exactly one public name. A few names keep their prefix because
+it is not redundant: `len` is a compiler intrinsic (`vec::size` is used
+instead), `view` and `clone` are reserved, the checker derives `guard` cleanup
+names as `<shape>_release` (hence `file_release`, `process_release` and
+`tcp_stream_release`), and `bytes`, `copy`, `root`, `state`, `crc32::bytes`
+plus `map::str_len`/`contains` would collide in a broad root or with local
+names in another module. Short names join the program-wide declaration
+namespace, so import only the narrow modules whose names you intend to use.
 
 `stdlib/math.loi` and `stdlib/ctype.loi` are pure Loi: the math module uses generic
 flows and a `comptime flow` for factorials. Documented library flows and their
@@ -1615,30 +1643,30 @@ error-carrying values. `Option<T>` is a shape with `present: bool` and a `value:
 field; `Result<T, E>` adds `ok: bool` and an `error: E` field. They are shapes,
 not `choice` values: choices are not generic and their payloads may not contain
 slices. The unselected field is zero-initialized and must be read only through
-`option_get_or`, `option_unwrap`, `result_unwrap_or`, `result_unwrap` or
-`result_unwrap_err`; the last three abort with a flow-naming message. The
+`get_or`, `unwrap`, `unwrap_or`, `result_unwrap` or
+`unwrap_err`; the last three abort with a flow-naming message. The
 constructors clone their input, so a `protect` region is required when `T` or
 `E` contains slices. See `examples/options_results.loi`.
 `stdlib/vec.loi` and `stdlib/slice.loi` are pure Loi; `Vec<T>` stores cloned values,
 so `clone<T>` must be available — including recursive deep clones for `T` that
 contain slices. Search flows declare `T: Eq` and ordering flows such as
-`vec_sort<T>` declare `T: Clone + Ord`, so both work with whole composite
+`sort<T>` declare `T: Clone + Ord`, so both work with whole composite
 values; see `examples/ordering.loi`. The arena keeps older growth blocks until
 `protect` ends, so
-pre-size with `vec_reserve<T>` when the final length is known to avoid repeated
+pre-size with `reserve<T>` when the final length is known to avoid repeated
 growth and its peak memory. `stdlib/string.loi` returns owned `[u8]` values, so
 its transforming flows need the caller's `protect`; its queries do not.
-`str_repeat` rejects an overflowing count with a flow-naming error.
+`repeat` rejects an overflowing count with a flow-naming error.
 `stdlib/hash.loi` is pure: it implements 64-bit FNV-1a, hashes `u64` values as
 little-endian bytes, and needs no `protect`. `stdlib/crc32.loi` is also pure:
 `comptime` flows generate a 16-entry reflected nibble table stored as a static
-slice. `crc32_update` folds raw chunk state, while `crc32_extend` continues an
+slice. `update` folds raw chunk state, while `extend` continues an
 already finalized CRC in the same way as zlib's `crc32(crc, buf)`.
 `stdlib/map.loi` provides `IntMap<V>` and `StrMap<V>` with linear scans and
 value-only generics: `V` must be cloneable (recursive deep clone covers values
 that contain slices). `StrMap<V>` stores byte keys in one contiguous arena
 buffer, so no slice-of-slices value is formed. Mutations need the caller's
-`protect`. `map_int_get` / `map_str_get`
+`protect`. `int_get` / `str_get`
 abort on a missing key with a flow-naming message; prefer `map_*_get_or` for a
 fallback value or `map_*_lookup` for a `found` status plus a default, both of
 which scan the map once. `stdlib/random.loi` is a pure, seeded xorshift64*
@@ -1661,9 +1689,9 @@ The C shims remain the oracle for C11 parity tests and for programs that still
 target the C backend.
 
 They also provide linear handles for `guard`: `File` from `stdlib/os.loi` has
-`file_open_read`, `file_open_write`, `file_read`, `file_write` and `file_release`;
-`TcpStream` from `stdlib/net.loi` has `tcp_stream_connect`, `tcp_stream_send`,
-`tcp_stream_recv` and `tcp_stream_release`. Both release flows are `open`, so
+`open_read`, `open_write`, `read`, `write` and `file_release`;
+`TcpStream` from `stdlib/net.loi` has `stream_connect`, `stream_send`,
+`stream_recv` and `tcp_stream_release`. Both release flows are `open`, so
 the implicit call inserted by `guard` works in the importing module. Handles
 own integer descriptors only; no foreign pointer type enters ordinary Loi
 values. Read buffers passed with `<->` must be owned by an active `protect`
@@ -2201,7 +2229,7 @@ libraries, compiler flags and each source path **and byte content**, then
 stores the key in `output/.loi-build-cache`. A hit requires both that marker and
 the artifact to exist and prints `[make] up to date`; the compiler's own stamp
 still decides whether a matched artifact is stale. `--rebuild` is forwarded when
-`LOI_BUILD_REBUILD=1`. The runner uses `os_path_exists` (§14) for the existence
+`LOI_BUILD_REBUILD=1`. The runner uses `path_exists` (§14) for the existence
 checks and needs `stdlib/process_shim.c` plus the shims discovered by
 `--auto-c-source`.
 

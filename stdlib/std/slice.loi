@@ -6,11 +6,11 @@
 //! import "stdlib/slice.loi"
 //! ```
 //!
-//! `slice_get`, `slice_first`, `slice_last`, `slice_clone` and `slice_copy` are
+//! `slice_get`, `first`, `last`, `slice_clone` and `slice_copy` are
 //! open public APIs. The copying flows allocate from the caller's `protect`
 //! arena and declare `T: Clone`. `slice_find<T>` declares `T: Eq`, so equality
 //! search is structural for shapes, choices and slices of comparable values.
-//! Ordering helpers such as `vec_sort<T>` declare `T: Ord`.
+//! Ordering helpers such as `sort<T>` declare `T: Ord`.
 // ---------------------------------------------------------------------------
 // Runtime error formatting
 // ---------------------------------------------------------------------------
@@ -144,22 +144,22 @@ open flow slice_get<T: Clone>
     => clone(values[index])
 }
 
-open flow slice_first<T: Clone>
+open flow first<T: Clone>
     <- values: [T]
     => T
 {
     if values.len == 0 {
-        slice_fail_empty("slice_first", values.len)
+        slice_fail_empty("first", values.len)
     }
     => clone(values[0])
 }
 
-open flow slice_last<T: Clone>
+open flow last<T: Clone>
     <- values: [T]
     => T
 {
     if values.len == 0 {
-        slice_fail_empty("slice_last", values.len)
+        slice_fail_empty("last", values.len)
     }
     => clone(values[values.len - 1])
 }
@@ -177,7 +177,7 @@ open flow slice_find<T: Eq>
     => -1
 }
 
-open flow slice_equals_u8
+open flow equals_u8
     <- left: [u8]
     <- right: [u8]
     => bool
@@ -228,32 +228,4 @@ open flow slice_reverse<T: Clone>
         j <- values.len - 1 - i
         slice_swap<T>(<-> values, i, j)
     }
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `slice_first`.
-open flow first<T: Clone>
-<- values: [T]
-=> T
-{
-    => slice_first<T>(values)
-}
-
-/// Short alias of `slice_last`.
-open flow last<T: Clone>
-<- values: [T]
-=> T
-{
-    => slice_last<T>(values)
-}
-
-/// Short alias of `slice_equals_u8`.
-open flow equals_u8
-<- left: [u8]
-<- right: [u8]
-=> bool
-{
-    => slice_equals_u8(left, right)
 }

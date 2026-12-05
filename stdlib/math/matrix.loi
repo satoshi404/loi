@@ -9,9 +9,9 @@
 //!
 //! ```loi
 //! import "math/matrix.loi"
-//! m <- math_mat_create(2, 3, [f64: 1, 2, 3, 4, 5, 6])
-//! n <- math_mat_transpose(m)
-//! => math_mat_get(n, 0, 1)  // 4
+//! m <- mat_create(2, 3, [f64: 1, 2, 3, 4, 5, 6])
+//! n <- mat_transpose(m)
+//! => mat_get(n, 0, 1)  // 4
 //! ```
 //!
 //! No I/O, no allocation and no C shim live here; all flows allocate their
@@ -19,7 +19,7 @@
 
 import "generic.loi"
 
-open flow math_mat_create
+open flow mat_create
     <- rows: u64
     <- cols: u64
     <- data: [f64]
@@ -32,7 +32,7 @@ open flow math_mat_create
     => data
 }
 
-open flow math_mat_rows
+open flow mat_rows
     <- m: [f64]
     <- cols: u64
     => u64
@@ -43,7 +43,7 @@ open flow math_mat_rows
     => m.len / cols
 }
 
-open flow math_mat_cols
+open flow mat_cols
     <- m: [f64]
     <- rows: u64
     => u64
@@ -54,7 +54,7 @@ open flow math_mat_cols
     => m.len / rows
 }
 
-open flow math_mat_get
+open flow mat_get
     <- m: [f64]
     <- rows: u64
     <- cols: u64
@@ -68,7 +68,7 @@ open flow math_mat_get
     => m[r * cols + c]
 }
 
-open flow math_mat_set
+open flow mat_set
     <-> m: [f64]
     <- rows: u64
     <- cols: u64
@@ -82,7 +82,7 @@ open flow math_mat_set
     m[r * cols + c] = value
 }
 
-open flow math_mat_identity
+open flow mat_identity
     <- n: u64
     => [f64]
 {
@@ -95,7 +95,7 @@ open flow math_mat_identity
     => data
 }
 
-open flow math_mat_transpose
+open flow mat_transpose
     <- m: [f64]
     <- rows: u64
     <- cols: u64
@@ -114,7 +114,7 @@ open flow math_mat_transpose
     => result
 }
 
-open flow math_mat_mul
+open flow mat_mul
     <- a: [f64]
     <- a_rows: u64
     <- a_cols: u64
@@ -157,25 +157,25 @@ open flow math_mat_alloc
 flow math_mat_create_fail
     => !
 {
-    panic("math_mat_create: data length does not match rows * cols")
+    panic("mat_create: data length does not match rows * cols")
 }
 
 flow math_mat_get_fail
     => !
 {
-    panic("math_mat_get: row or column out of bounds")
+    panic("mat_get: row or column out of bounds")
 }
 
 flow math_mat_set_fail
     => !
 {
-    panic("math_mat_set: row or column out of bounds")
+    panic("mat_set: row or column out of bounds")
 }
 
 flow math_mat_mul_fail
     => !
 {
-    panic("math_mat_mul: a.cols != b.rows")
+    panic("mat_mul: a.cols != b.rows")
 }
 
 flow math_vec_alloc
@@ -190,90 +190,4 @@ flow math_vec_alloc
         i = i + 1
     }
     => xs
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `math_mat_create`.
-open flow mat_create
-    <- rows: u64
-    <- cols: u64
-    <- data: [f64]
-    => [f64]
-{
-    => math_mat_create(rows, cols, data)
-}
-
-/// Short alias of `math_mat_rows`.
-open flow mat_rows
-    <- m: [f64]
-    <- cols: u64
-    => u64
-{
-    => math_mat_rows(m, cols)
-}
-
-/// Short alias of `math_mat_cols`.
-open flow mat_cols
-    <- m: [f64]
-    <- rows: u64
-    => u64
-{
-    => math_mat_cols(m, rows)
-}
-
-/// Short alias of `math_mat_get`.
-open flow mat_get
-    <- m: [f64]
-    <- rows: u64
-    <- cols: u64
-    <- r: u64
-    <- c: u64
-    => f64
-{
-    => math_mat_get(m, rows, cols, r, c)
-}
-
-/// Short alias of `math_mat_set`.
-open flow mat_set
-    <-> m: [f64]
-    <- rows: u64
-    <- cols: u64
-    <- r: u64
-    <- c: u64
-    <- value: f64
-{
-    math_mat_set(<-> m, rows, cols, r, c, value)
-}
-
-/// Short alias of `math_mat_identity`.
-open flow mat_identity
-    <- n: u64
-    => [f64]
-{
-    => math_mat_identity(n)
-}
-
-/// Short alias of `math_mat_transpose`.
-open flow mat_transpose
-    <- m: [f64]
-    <- rows: u64
-    <- cols: u64
-    => [f64]
-{
-    => math_mat_transpose(m, rows, cols)
-}
-
-/// Short alias of `math_mat_mul`.
-open flow mat_mul
-    <- a: [f64]
-    <- a_rows: u64
-    <- a_cols: u64
-    <- b: [f64]
-    <- b_rows: u64
-    <- b_cols: u64
-    => [f64]
-{
-    => math_mat_mul(a, a_rows, a_cols, b, b_rows, b_cols)
 }

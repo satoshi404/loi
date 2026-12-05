@@ -83,7 +83,7 @@ fn short_names_resolve_through_a_logical_import() {
     let dir = test_dir("logical");
     let source = main_source(
         "vec",
-        "import std::convert\nimport std::fmt\nimport std::vec",
+        "open import std::convert\nopen import std::fmt\nopen import std::vec",
     );
     fs::write(dir.join("main.loi"), source).expect("source should be writable");
     let output = Command::new(loi())
@@ -111,7 +111,7 @@ fn short_names_build_and_run() {
         dir.join("main.loi"),
         main_source(
             "vec",
-            "import std::convert\nimport std::fmt\nimport std::vec",
+            "open import std::convert\nopen import std::fmt\nopen import std::vec",
         ),
     )
     .expect("source should be writable");
@@ -140,45 +140,10 @@ fn short_names_build_and_run() {
 }
 
 #[test]
-fn long_names_still_work_after_the_aliases_are_added() {
-    let dir = test_dir("compat");
-    let source = "import std::convert\n\
-                  import std::fmt\n\
-                  import std::vec\n\
-                  open flow main\n\
-                  {\n\
-                      protect {\n\
-                          mut v: Vec<u64>\n\
-                          vec_new<u64>(-> v)\n\
-                          vec_push<u64>(<-> v, 3)\n\
-                          n <- vec_len<u64>(v)\n\
-                          print(fmt::line(u64_to_bytes(n)))\n\
-                      }\n\
-                  }\n";
-    fs::write(dir.join("main.loi"), source).expect("source should be writable");
-    let output = Command::new(loi())
-        .args([
-            "check",
-            "main.loi",
-            "--lib-dir",
-            repo_lib().to_str().unwrap(),
-        ])
-        .current_dir(&dir)
-        .output()
-        .expect("loi should run");
-    assert!(
-        output.status.success(),
-        "check failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
 fn short_names_do_not_collide_in_the_broad_std_import() {
     let dir = test_dir("broad");
     let source = format!(
-        "import \"{}\"\n{}",
+        "open import \"{}\"\n{}",
         repo_lib().join("std.loi").display(),
         main_source("std", "")
     );

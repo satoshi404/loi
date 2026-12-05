@@ -147,16 +147,16 @@ requirement, and the workaround that was actually implemented.
 2. **Borrowed slice views cannot escape a flow.** Returning `v.data` directly
    produced `cannot return a value borrowed from '<-' parameter 'v'; use
    clone(...)`. Requirement: slice borrow lifetimes or a borrow-safe view type.
-   Workaround: `vec_as_slice<T>` allocates a new arena slice and copies the
+   Workaround: `as_slice<T>` allocates a new arena slice and copies the
    live prefix.
 
 3. **A generic slice literal cannot escape into an out-parameter.** `v.data =
-   [T:]` inside `vec_new<T>` produced `slice literal storage escapes the block
+   [T:]` inside `new<T>` produced `slice literal storage escapes the block
    that created it; keep it in a variable declared in the same block`. Passing
    a caller-owned literal then failed with `lvalue required as left operand of
    assignment` when the callee tried to write the slice length. Requirement:
    escaping slice literals with an explicit arena/lifetime, or writable slice
-   length. Workaround: `vec_new<T>` uses `alloc(..., 1)`, so an empty vector
+   length. Workaround: `new<T>` uses `alloc(..., 1)`, so an empty vector
    has capacity one.
 
 4. **Generic comparisons fail for composite `T`.** Ordering helpers over
@@ -171,7 +171,7 @@ requirement, and the workaround that was actually implemented.
    unexpected character '''`. Requirement: a `u8` character-literal form with
    escapes. Workaround: byte queries take numeric `u8` values; substring
    queries take one-byte string slices. No library flow was blocked.
-   `str_repeat` checks overflow before allocating and aborts with a
+   `repeat` checks overflow before allocating and aborts with a
    flow-naming message; `hash_*` flows are pure.
 
 ### Phase 3 — `stdlib/crc32.loi`

@@ -11,7 +11,7 @@
 //       --c-source vendor/raylib/raylib_shim.c \
 //       --cc-flag -Ivendor/raylib/include \
 //       --cc-flag -lraylib --cc-flag -lm
-import "../vendor/raylib/raylib.loi"
+open import "../vendor/raylib/raylib.loi"
 
 extern flow c_sin as sin
     <- x: f64

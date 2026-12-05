@@ -1,4 +1,4 @@
-import "../stdlib/random.loi"
+open import "../stdlib/random.loi" as random_api
 
 // One hundred million xorshift64* draws folded into a checksum.
 open flow main
@@ -7,7 +7,7 @@ open flow main
     mut rng: Rng <- rng_new(0x0123_4567_89ab_cdef)
     mut checksum: u64 <- 0
     for i in 0..100000000 {
-        value <- rng_next_u64(<-> rng)
+        value <- next_u64(<-> rng)
         checksum ^= value
         checksum = checksum * 31 + (value >> 32)
     }

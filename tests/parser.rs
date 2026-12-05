@@ -1201,7 +1201,7 @@ flow main
     <- p: m::Point
     => i32
 {
-    v <- m::math_sum<i32>([i32: 1, 2])
+    v <- m::sum<i32>([i32: 1, 2])
     q <- m::Point[ x: 1 ]
     if v != geo::origin { => 1 }
     => v
@@ -1242,7 +1242,7 @@ flow main
     let ExprKind::Call { callee, .. } = kind(value) else {
         panic!("expected a call");
     };
-    assert_eq!(kind(callee), &ExprKind::Ident("m::math_sum".to_string()));
+    assert_eq!(kind(callee), &ExprKind::Ident("m::sum".to_string()));
 
     let StmtKind::Let {
         value: Some(value), ..

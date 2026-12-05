@@ -4,7 +4,7 @@
 //! import "stdlib/std.loi"           // broad package import
 //! import "stdlib/std/fmt.loi"       // narrow import
 //!
-//! text <- std::str_concat("a", "b")
+//! text <- std::concat("a", "b")
 //! ```
 //!
 //! This root re-exports the package's public surface with `open import`.

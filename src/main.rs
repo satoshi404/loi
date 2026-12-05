@@ -7,7 +7,7 @@ use std::process::{self, Command};
 
 use std::collections::{HashMap, HashSet};
 
-use loi::modules::{ModuleExport, ModuleView, ResolutionContext};
+use loi::modules::{ItemBinding, ModuleExport, ModuleView, ResolutionContext};
 use loi::{ColorChoice, ErrorFormat};
 
 mod help;
@@ -1429,6 +1429,9 @@ fn qualified_at(text: &str, column: usize) -> Option<(String, String)> {
 /// typing `import pkg::`, `import pkg::pre`, or a grouped import.
 fn import_context(text: &str) -> Option<(Vec<String>, String)> {
     let trimmed = text.trim_start();
+    // `open import` is the explicit re-export form, but the completion engine
+    // must read the same module path for both spellings.
+    let trimmed = trimmed.strip_prefix("open ").unwrap_or(trimmed);
     let rest = trimmed.strip_prefix("import")?.trim_start();
     if let Some(open_brace) = rest.rfind('{') {
         let base = rest[..open_brace].trim().trim_end_matches("::");
@@ -2316,6 +2319,9 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
             &mut Vec::new(),
             false,
         );
+        if let Some(&id) = registry.by_path.get(&canonical_key(input_path)) {
+            registry.roots.push(id);
+        }
         let owned = (before..registry.modules.len()).collect::<HashSet<usize>>();
         roots.push((input_path.clone(), owned, source));
     }
@@ -2729,6 +2735,9 @@ fn build_source(
         );
         // Only the unit that first loaded a module defines its symbols. Later
         // roots see the same module as an external prototype, as before.
+        if let Some(&id) = registry.by_path.get(&canonical_key(input_path)) {
+            registry.roots.push(id);
+        }
         let owned = (before..registry.modules.len()).collect::<HashSet<usize>>();
         roots.push((input_path.clone(), owned, source));
     }
@@ -3888,14 +3897,20 @@ struct LoadedModule {
     path: PathBuf,
     source: String,
     items: Vec<loi::Item>,
-    /// `(alias, module id, re-exports its public items)` for each import.
+    /// `(alias, module id, re-exports its public items)` for each module import.
     imports: Vec<(String, usize, bool)>,
+    /// `(local name, item, parent module id, span)` for `import module::item`.
+    imported_items: Vec<(String, String, usize, loi::Span)>,
 }
 
 #[derive(Default)]
 struct ModuleRegistry {
     modules: Vec<LoadedModule>,
     by_path: HashMap<PathBuf, usize>,
+    /// Modules named directly on the command line. `loi build a.loi b.loi`
+    /// compiles them as one unit, so they see each other's declarations
+    /// without imports; anything reached through an import stays namespaced.
+    roots: Vec<usize>,
 }
 
 fn module_name(path: &Path) -> String {
@@ -3964,6 +3979,7 @@ fn load_module(
         source: source.to_string(),
         items: program.items,
         imports: Vec::new(),
+        imported_items: Vec::new(),
     });
 
     let imports = registry.modules[id]
@@ -3987,6 +4003,27 @@ fn load_module(
             }
         };
         for target in targets {
+            // `open import` re-exports a module surface; a single item has no
+            // surface of its own to re-export, so the combination is rejected
+            // instead of inventing a partial module.
+            if let loi::imports::ImportTarget::Item(item) = &target.target
+                && target.public
+            {
+                if !tolerant {
+                    report_one_diagnostic(
+                        path,
+                        source,
+                        loi::Diagnostic::from_error(
+                            format!("`open import` cannot re-export the single item '{item}'"),
+                            target.declaration_span,
+                        )
+                        .with_label("item import marked `open`")
+                        .with_help("import the module instead: `import module`"),
+                        diagnostics,
+                    );
+                }
+                continue;
+            }
             let child = target.path;
             let child_key = canonical_key(&child);
             if stack.contains(&child_key) {
@@ -4025,25 +4062,60 @@ fn load_module(
                 tolerant,
             );
             stack.pop();
-            if let Some(&existing) = aliases.get(&target.alias)
-                && existing != module
-                && !tolerant
-            {
-                report_one_diagnostic(
-                    path,
-                    source,
-                    loi::Diagnostic::from_error(
-                        format!("duplicate module alias '{}'", target.alias),
+            match target.target {
+                loi::imports::ImportTarget::Module => {
+                    if let Some(&existing) = aliases.get(&target.alias)
+                        && existing != module
+                        && !tolerant
+                    {
+                        report_one_diagnostic(
+                            path,
+                            source,
+                            loi::Diagnostic::from_error(
+                                format!("duplicate module alias '{}'", target.alias),
+                                target.alias_span,
+                            )
+                            .with_label("this alias is already bound in this module"),
+                            diagnostics,
+                        );
+                    }
+                    aliases.insert(target.alias.clone(), module);
+                    registry.modules[id]
+                        .imports
+                        .push((target.alias, module, target.public));
+                }
+                loi::imports::ImportTarget::Item(item) => {
+                    // An item binding is a local name, so it must not collide
+                    // with a module alias or with another item import.
+                    let clashes = aliases.contains_key(&target.alias)
+                        || registry.modules[id]
+                            .imported_items
+                            .iter()
+                            .any(|(name, ..)| name == &target.alias);
+                    if clashes && !tolerant {
+                        report_one_diagnostic(
+                            path,
+                            source,
+                            loi::Diagnostic::from_error(
+                                format!("duplicate import name '{}'", target.alias),
+                                target.alias_span,
+                            )
+                            .with_label("this name is already bound in this module")
+                            .with_help(format!(
+                                "bind the item under another name: `as {}",
+                                target.alias
+                            )),
+                            diagnostics,
+                        );
+                    }
+                    registry.modules[id].imported_items.push((
+                        target.alias,
+                        item,
+                        module,
                         target.alias_span,
-                    )
-                    .with_label("this alias is already bound in this module"),
-                    diagnostics,
-                );
+                    ));
+                }
             }
-            aliases.insert(target.alias.clone(), module);
-            registry.modules[id]
-                .imports
-                .push((target.alias, module, target.public));
         }
     }
     id
@@ -4059,6 +4131,8 @@ fn build_resolution_context(registry: &ModuleRegistry) -> (Vec<ModuleView>, Reso
         .map(|module| ModuleView {
             name: module.name.clone(),
             aliases: HashMap::new(),
+            open: HashSet::new(),
+            items: HashMap::new(),
         })
         .collect::<Vec<_>>();
     for (id, module) in registry.modules.iter().enumerate() {
@@ -4119,6 +4193,28 @@ fn build_resolution_context(registry: &ModuleRegistry) -> (Vec<ModuleView>, Reso
         reexports[id] = reachable;
     }
 
+    // Unqualified visibility: the module itself plus everything it re-exports
+    // through `open import`, transitively. Explicit item imports add one local
+    // name each and never a namespace. Files listed together on the command
+    // line are one compilation unit and see each other.
+    for (id, module) in registry.modules.iter().enumerate() {
+        views[id].open = reexports[id].clone();
+        views[id].open.insert(id);
+        if registry.roots.contains(&id) {
+            views[id].open.extend(registry.roots.iter().copied());
+        }
+        for (local, item, parent, span) in &module.imported_items {
+            views[id].items.insert(
+                local.clone(),
+                ItemBinding {
+                    module: *parent,
+                    item: item.clone(),
+                    span: *span,
+                },
+            );
+        }
+    }
+
     let mut context = ResolutionContext::default();
     for (id, entries) in direct.iter().enumerate() {
         for export in entries {
@@ -4162,11 +4258,43 @@ fn resolve_and_flatten(
     let mut names = HashMap::new();
     for (id, module) in registry.modules.iter().enumerate() {
         let mut module_items = module.items.clone();
-        if let Some(error) = loi::modules::resolve_items(&mut module_items, id, &views, &context)
-            .into_iter()
-            .next()
-        {
-            report_one_diagnostic(&module.path, &module.source, error, diagnostics);
+        // An item import must name a public item of the module that was loaded
+        // for it. This check lives here because only the registry knows the
+        // paths, so the diagnostic can name the file it expected.
+        let mut binding_errors = Vec::new();
+        for (_local, item, parent, span) in &module.imported_items {
+            let declared = context.exports.get(item).is_some_and(|entries| {
+                entries.iter().any(|entry| {
+                    entry.module == *parent && entry.visibility == loi::ast::Visibility::Visible
+                })
+            });
+            if declared {
+                continue;
+            }
+            let parent_name = &registry.modules[*parent].name;
+            let expected = registry.modules[*parent]
+                .path
+                .with_extension("")
+                .join(format!("{item}.loi"));
+            binding_errors.push(
+                loi::Diagnostic::from_error(
+                    format!("unknown module '{parent_name}::{item}'"),
+                    *span,
+                )
+                .with_label(format!("expected file '{}'", expected.display()))
+                .with_help(format!(
+                    "there is no module file and module '{parent_name}' has no public item '{item}'"
+                )),
+            );
+        }
+        if !binding_errors.is_empty() {
+            report_diagnostics(&module.path, &module.source, &binding_errors, diagnostics);
+        }
+        // Report every resolution error in the module, not just the first: a
+        // missing import usually hides several unresolved names at once.
+        let errors = loi::modules::resolve_items(&mut module_items, id, &views, &context);
+        if !errors.is_empty() {
+            report_diagnostics(&module.path, &module.source, &errors, diagnostics);
         }
         for item in module_items {
             if let loi::Item::Import(_) = item {

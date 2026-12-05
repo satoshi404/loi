@@ -16,16 +16,16 @@ open flow main
         // Vec<T>: reserve once, push through `Clone`, then sort/search through
         // `Ord`. `i32` satisfies both bounds.
         mut scores: vec::Vec<i32>
-        vec::vec_new<i32>(-> scores)
-        vec::vec_reserve<i32>(<-> scores, 4)
-        vec::vec_push<i32>(<-> scores, 9)
-        vec::vec_push<i32>(<-> scores, 3)
-        vec::vec_push<i32>(<-> scores, 5)
-        if vec::vec_len<i32>(scores) != 3 {
+        vec::new<i32>(-> scores)
+        vec::reserve<i32>(<-> scores, 4)
+        vec::push<i32>(<-> scores, 9)
+        vec::push<i32>(<-> scores, 3)
+        vec::push<i32>(<-> scores, 5)
+        if vec::size<i32>(scores) != 3 {
             => 1
         }
-        vec::vec_sort<i32>(<-> scores)
-        at <- vec::vec_binary_search<i32>(scores, 5)
+        vec::sort<i32>(<-> scores)
+        at <- vec::binary_search<i32>(scores, 5)
         if at != 1 {
             => 2
         }
@@ -44,15 +44,15 @@ open flow main
         ids.values = give(int_values)
         ids.len = 0
         ids.cap = 8
-        map::map_int_set<i32>(<-> ids, 42, 7)
-        map::map_int_set<i32>(<-> ids, 43, 8)
+        map::int_set<i32>(<-> ids, 42, 7)
+        map::int_set<i32>(<-> ids, 43, 8)
         mut found_id: bool
         mut score: i32
-        map::map_int_lookup<i32>(ids, 42, -1, -> found_id, -> score)
+        map::int_lookup<i32>(ids, 42, -1, -> found_id, -> score)
         if not found_id or score != 7 {
             => 3
         }
-        if map::map_int_get_or<i32>(ids, 99, -1) != -1 {
+        if map::int_get_or<i32>(ids, 99, -1) != -1 {
             => 4
         }
 
@@ -73,38 +73,38 @@ open flow main
         words.cap = 8
         words.key_bytes = 0
         words.key_cap = 64
-        map::map_str_set<i32>(<-> words, "alpha", 1)
-        map::map_str_set<i32>(<-> words, "beta", 2)
+        map::str_set<i32>(<-> words, "alpha", 1)
+        map::str_set<i32>(<-> words, "beta", 2)
         mut found_word: bool
         mut rank: i32
-        map::map_str_lookup<i32>(words, "beta", -1, -> found_word, -> rank)
+        map::str_lookup<i32>(words, "beta", -1, -> found_word, -> rank)
         if not found_word or rank != 2 {
             => 5
         }
-        if not map::map_str_contains<i32>(words, "alpha") {
+        if not map::str_contains<i32>(words, "alpha") {
             => 6
         }
 
         // Option<T> and Result<T, E> are shapes with explicit presence flags.
         mut chosen: option::Option<i32>
-        option::option_some<i32>(rank, -> chosen)
-        if not option::option_is_some<i32>(chosen) {
+        option::some<i32>(rank, -> chosen)
+        if not option::is_some<i32>(chosen) {
             => 7
         }
-        if option::option_get_or<i32>(chosen, -1) != 2 {
+        if option::get_or<i32>(chosen, -1) != 2 {
             => 8
         }
         mut parsed: result::Result<i32, [u8]>
-        result::result_ok<i32, [u8]>(score, -> parsed)
-        if not result::result_is_ok<i32, [u8]>(parsed) {
+        result::ok<i32, [u8]>(score, -> parsed)
+        if not result::is_ok<i32, [u8]>(parsed) {
             => 9
         }
-        if result::result_unwrap_or<i32, [u8]>(parsed, -1) != 7 {
+        if result::unwrap_or<i32, [u8]>(parsed, -1) != 7 {
             => 10
         }
         mut failed: result::Result<i32, [u8]>
-        result::result_err<i32, [u8]>("bad key", -> failed)
-        if not result::result_is_err<i32, [u8]>(failed) {
+        result::err<i32, [u8]>("bad key", -> failed)
+        if not result::is_err<i32, [u8]>(failed) {
             => 11
         }
 

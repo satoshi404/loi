@@ -10,8 +10,8 @@
 //! loi build main.loi -o main --c-source stdlib/stdio_shim.c
 //! ```
 //!
-//! `jsonrpc_read_frame` reads one `Content-Length` frame from stdin and
-//! `jsonrpc_parse_request` validates a JSON-RPC 2.0 request. The reply flows
+//! `read_frame` reads one `Content-Length` frame from stdin and
+//! `parse_request` validates a JSON-RPC 2.0 request. The reply flows
 //! build a compact response and write it back as a framed, flushed message.
 //! Every flow that allocates requires the caller's `protect` region. As in
 //! `stdlib/stdio.loi`, a zero-length frame or EOF ends the exchange.
@@ -30,7 +30,7 @@ import "../std/vec.loi"
 /// A validated JSON-RPC 2.0 request. `method` is a borrowed view into the
 /// decoded-string arena of `doc`; both stay live until `protect` ends.
 open shape JsonRpcRequest {
-    doc: JsonDoc
+    doc: json::JsonDoc
     id: i64
     method: [u8]
     has_id: bool
@@ -77,7 +77,7 @@ flow jsonrpc_header_length
 /// Read exactly one framed body from stdin. Returns false at EOF, on a
 /// malformed header, or on a zero-length frame used as a shutdown sentinel.
 /// The body lives in the caller's `protect` region.
-open flow jsonrpc_read_frame
+open flow read_frame
     -> body: [u8]
     => bool
 {
@@ -98,7 +98,7 @@ open flow jsonrpc_read_frame
         => false
     }
     alloc(-> body, u8, length)
-    got <- stdio_read_exact(<-> body)
+    got <- stdio::read_exact(<-> body)
     if got != length as i64 {
         => false
     }
@@ -108,50 +108,50 @@ open flow jsonrpc_read_frame
 /// Parse `body` and validate the JSON-RPC envelope. Returns false for
 /// malformed JSON, a non-object root, a wrong version, or a missing method.
 /// `id` is optional: notifications leave `has_id` false and `id` zero.
-open flow jsonrpc_parse_request
+open flow parse_request
     <- body: [u8]
     -> request: JsonRpcRequest
     => bool
 {
-    ok <- json_parse(body, -> request.doc)
+    ok <- json::parse(body, -> request.doc)
     if not ok {
         => false
     }
-    root <- json_root(request.doc)
-    if json_kind(request.doc, root) != JsonKind.Object {
+    root <- json::json_root(request.doc)
+    if json::kind(request.doc, root) != json::JsonKind.Object {
         => false
     }
-    version <- json_object_get(request.doc, root, "jsonrpc")
-    if version < 0 or json_kind(request.doc, version) != JsonKind.String {
+    version <- json::object_get(request.doc, root, "jsonrpc")
+    if version < 0 or json::kind(request.doc, version) != json::JsonKind.String {
         => false
     }
-    if not str_eq(json_string(request.doc, version), "2.0") {
+    if not str::eq(json::json_string(request.doc, version), "2.0") {
         => false
     }
-    method <- json_object_get(request.doc, root, "method")
-    if method < 0 or json_kind(request.doc, method) != JsonKind.String {
+    method <- json::object_get(request.doc, root, "method")
+    if method < 0 or json::kind(request.doc, method) != json::JsonKind.String {
         => false
     }
-    request.method = json_string(request.doc, method)
+    request.method = json::json_string(request.doc, method)
     request.has_id = false
     request.id = 0
-    id <- json_object_get(request.doc, root, "id")
+    id <- json::object_get(request.doc, root, "id")
     if id >= 0 {
-        if json_kind(request.doc, id) != JsonKind.Number {
+        if json::kind(request.doc, id) != json::JsonKind.Number {
             => false
         }
-        request.id = json_number_i64(request.doc, id)
+        request.id = json::number_i64(request.doc, id)
         request.has_id = true
     }
     => true
 }
 
 flow jsonrpc_append_bytes
-    <-> out: Vec<u8>
+    <-> out: vec::Vec<u8>
     <- bytes: [u8]
 {
     for i in 0..bytes.len {
-        vec_push<u8>(<-> out, bytes[i])
+        vec::push<u8>(<-> out, bytes[i])
     }
 }
 
@@ -159,110 +159,65 @@ flow jsonrpc_send_bytes
     <- body: [u8]
 {
     printf("Content-Length: %llu\r\n\r\n", body.len)
-    written <- stdio_write_all(body)
+    written <- stdio::write_all(body)
     if written != body.len as i64 {
         panic("jsonrpc: short write\n")
     }
-    stdio_flush()
+    stdio::flush()
 }
 
 flow jsonrpc_begin_response
-    -> out: Vec<u8>
+    -> out: vec::Vec<u8>
 {
-    vec_new<u8>(-> out)
+    vec::new<u8>(-> out)
     jsonrpc_append_bytes(<-> out, "{\"jsonrpc\":\"2.0\",\"id\":")
 }
 
 /// Reply with a successful result. `result` is raw JSON (for example
 /// `"null"` or `"{\"capabilities\":{}}"`), copied verbatim into the response.
-open flow jsonrpc_send_result
+open flow send_result
     <- id: i64
     <- result: [u8]
 {
-    mut out: Vec<u8>
+    mut out: vec::Vec<u8>
     jsonrpc_begin_response(-> out)
-    jsonrpc_append_bytes(<-> out, i64_to_bytes(id))
+    jsonrpc_append_bytes(<-> out, convert::i64_to_bytes(id))
     jsonrpc_append_bytes(<-> out, ",\"result\":")
     jsonrpc_append_bytes(<-> out, result)
     jsonrpc_append_bytes(<-> out, "}")
-    jsonrpc_send_bytes(vec_view<u8>(out, 0, out.len))
+    jsonrpc_send_bytes(vec::vec_view<u8>(out, 0, out.len))
 }
 
 /// Send a framed server-to-client notification. There is no `id`, so the
 /// client sends no reply. `method` must not need escaping and `params` must be
 /// a complete JSON value (use `"{}"` when there are no parameters).
-open flow jsonrpc_send_notification
+open flow send_notification
     <- method: [u8]
     <- params: [u8]
 {
-    mut out: Vec<u8>
-    vec_new<u8>(-> out)
+    mut out: vec::Vec<u8>
+    vec::new<u8>(-> out)
     jsonrpc_append_bytes(<-> out, "{\"jsonrpc\":\"2.0\",\"method\":\"")
     jsonrpc_append_bytes(<-> out, method)
     jsonrpc_append_bytes(<-> out, "\",\"params\":")
     jsonrpc_append_bytes(<-> out, params)
     jsonrpc_append_bytes(<-> out, "}")
-    jsonrpc_send_bytes(vec_view<u8>(out, 0, out.len))
+    jsonrpc_send_bytes(vec::vec_view<u8>(out, 0, out.len))
 }
 
 /// Reply with a JSON-RPC error object. `message` must not need escaping.
-open flow jsonrpc_send_error
+open flow send_error
     <- id: i64
     <- code: i64
     <- message: [u8]
 {
-    mut out: Vec<u8>
+    mut out: vec::Vec<u8>
     jsonrpc_begin_response(-> out)
-    jsonrpc_append_bytes(<-> out, i64_to_bytes(id))
+    jsonrpc_append_bytes(<-> out, convert::i64_to_bytes(id))
     jsonrpc_append_bytes(<-> out, ",\"error\":{\"code\":")
-    jsonrpc_append_bytes(<-> out, i64_to_bytes(code))
+    jsonrpc_append_bytes(<-> out, convert::i64_to_bytes(code))
     jsonrpc_append_bytes(<-> out, ",\"message\":\"")
     jsonrpc_append_bytes(<-> out, message)
     jsonrpc_append_bytes(<-> out, "\"}}")
-    jsonrpc_send_bytes(vec_view<u8>(out, 0, out.len))
-}
-
-// Short aliases: the module name already supplies the namespace, so the
-// repeated prefix is redundant here. The original names remain public for
-// broad imports and existing programs.
-/// Short alias of `jsonrpc_read_frame`.
-open flow read_frame
--> body: [u8]
-=> bool
-{
-    => jsonrpc_read_frame(-> body)
-}
-
-/// Short alias of `jsonrpc_parse_request`.
-open flow parse_request
-<- body: [u8]
--> request: JsonRpcRequest
-=> bool
-{
-    => jsonrpc_parse_request(body, -> request)
-}
-
-/// Short alias of `jsonrpc_send_result`.
-open flow send_result
-<- id: i64
-<- result: [u8]
-{
-    jsonrpc_send_result(id, result)
-}
-
-/// Short alias of `jsonrpc_send_notification`.
-open flow send_notification
-<- method: [u8]
-<- params: [u8]
-{
-    jsonrpc_send_notification(method, params)
-}
-
-/// Short alias of `jsonrpc_send_error`.
-open flow send_error
-<- id: i64
-<- code: i64
-<- message: [u8]
-{
-    jsonrpc_send_error(id, code, message)
+    jsonrpc_send_bytes(vec::vec_view<u8>(out, 0, out.len))
 }

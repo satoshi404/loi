@@ -14,6 +14,8 @@
 //! `Project`, `BuildTarget`, `BuildTask`, `Artifact`, `BuildDependency`,
 //! `BuildConfig` and `BuildContext`. `BuildConfig` is inherited by each target;
 //! `BuildContext` describes the resolved paths a future executor will use.
+import "../std/vec.loi" as vec
+import "../std/str.loi" as str
 import std
 
 /// One `-DKEY=VALUE` entry. Kept as a shape so later phases can hash key and
@@ -66,17 +68,17 @@ open shape BuildTarget {
     kind: [u8]
     output: [u8]
     config: BuildConfig
-    sources: Vec<[u8]>
-    c_sources: Vec<[u8]>
-    headers: Vec<[u8]>
-    assets: Vec<[u8]>
-    include_dirs: Vec<[u8]>
-    defines: Vec<BuildDefine>
-    libs: Vec<[u8]>
-    cc_flags: Vec<[u8]>
-    link_flags: Vec<[u8]>
-    deps: Vec<[u8]>
-    tasks: Vec<[u8]>
+    sources: vec::Vec<[u8]>
+    c_sources: vec::Vec<[u8]>
+    headers: vec::Vec<[u8]>
+    assets: vec::Vec<[u8]>
+    include_dirs: vec::Vec<[u8]>
+    defines: vec::Vec<BuildDefine>
+    libs: vec::Vec<[u8]>
+    cc_flags: vec::Vec<[u8]>
+    link_flags: vec::Vec<[u8]>
+    deps: vec::Vec<[u8]>
+    tasks: vec::Vec<[u8]>
 }
 
 /// One explicit action in the graph. `operation` is a structured name such as
@@ -88,9 +90,9 @@ open shape BuildTask {
     action: [u8]
     content: [u8]
     condition: [u8]
-    inputs: Vec<[u8]>
-    outputs: Vec<[u8]>
-    deps: Vec<[u8]>
+    inputs: vec::Vec<[u8]>
+    outputs: vec::Vec<[u8]>
+    deps: vec::Vec<[u8]>
 }
 
 /// A declared output with its manifest path. `build/cache.loi` uses the
@@ -117,10 +119,10 @@ open shape Project {
     config: BuildConfig
     context: BuildContext
     default_target: [u8]
-    targets: Vec<BuildTarget>
-    tasks: Vec<BuildTask>
-    artifacts: Vec<Artifact>
-    dependencies: Vec<BuildDependency>
+    targets: vec::Vec<BuildTarget>
+    tasks: vec::Vec<BuildTask>
+    artifacts: vec::Vec<Artifact>
+    dependencies: vec::Vec<BuildDependency>
 }
 
 flow model_require_id
@@ -220,17 +222,17 @@ flow model_new_target
     target.kind = clone(kind)
     target.output = ""
     target.config = clone(config)
-    vec_new<[u8]>(-> target.sources)
-    vec_new<[u8]>(-> target.c_sources)
-    vec_new<[u8]>(-> target.headers)
-    vec_new<[u8]>(-> target.assets)
-    vec_new<[u8]>(-> target.include_dirs)
-    vec_new<BuildDefine>(-> target.defines)
-    vec_new<[u8]>(-> target.libs)
-    vec_new<[u8]>(-> target.cc_flags)
-    vec_new<[u8]>(-> target.link_flags)
-    vec_new<[u8]>(-> target.deps)
-    vec_new<[u8]>(-> target.tasks)
+    vec::new<[u8]>(-> target.sources)
+    vec::new<[u8]>(-> target.c_sources)
+    vec::new<[u8]>(-> target.headers)
+    vec::new<[u8]>(-> target.assets)
+    vec::new<[u8]>(-> target.include_dirs)
+    vec::new<BuildDefine>(-> target.defines)
+    vec::new<[u8]>(-> target.libs)
+    vec::new<[u8]>(-> target.cc_flags)
+    vec::new<[u8]>(-> target.link_flags)
+    vec::new<[u8]>(-> target.deps)
+    vec::new<[u8]>(-> target.tasks)
 }
 
 /// Start a project with explicit, conservative defaults.
@@ -243,10 +245,10 @@ open flow project
     model_default_config(-> p.config)
     model_default_context(-> p.context)
     p.default_target = ""
-    vec_new<BuildTarget>(-> p.targets)
-    vec_new<BuildTask>(-> p.tasks)
-    vec_new<Artifact>(-> p.artifacts)
-    vec_new<BuildDependency>(-> p.dependencies)
+    vec::new<BuildTarget>(-> p.targets)
+    vec::new<BuildTask>(-> p.tasks)
+    vec::new<Artifact>(-> p.artifacts)
+    vec::new<BuildDependency>(-> p.dependencies)
 }
 
 /// Add an executable target and return its vector index. Indices are stable for
@@ -258,8 +260,8 @@ open flow executable
 {
     mut target: BuildTarget
     model_new_target(id, "executable", p.config, -> target)
-    target.output = str_concat("output/", id)
-    vec_push<BuildTarget>(<-> p.targets, target)
+    target.output = str::concat("output/", id)
+    vec::push<BuildTarget>(<-> p.targets, target)
     index = p.targets.len - 1
 }
 
@@ -271,8 +273,8 @@ open flow static_library
 {
     mut target: BuildTarget
     model_new_target(id, "static_library", p.config, -> target)
-    target.output = str_concat(str_concat("output/lib", id), ".a")
-    vec_push<BuildTarget>(<-> p.targets, target)
+    target.output = str::concat(str::concat("output/lib", id), ".a")
+    vec::push<BuildTarget>(<-> p.targets, target)
     index = p.targets.len - 1
 }
 
@@ -285,8 +287,8 @@ open flow shared_library
 {
     mut target: BuildTarget
     model_new_target(id, "shared_library", p.config, -> target)
-    target.output = str_concat(str_concat("output/lib", id), ".so")
-    vec_push<BuildTarget>(<-> p.targets, target)
+    target.output = str::concat(str::concat("output/lib", id), ".so")
+    vec::push<BuildTarget>(<-> p.targets, target)
     index = p.targets.len - 1
 }
 
@@ -298,8 +300,8 @@ open flow object
 {
     mut target: BuildTarget
     model_new_target(id, "object", p.config, -> target)
-    target.output = str_concat(str_concat("output/", id), ".o")
-    vec_push<BuildTarget>(<-> p.targets, target)
+    target.output = str::concat(str::concat("output/", id), ".o")
+    vec::push<BuildTarget>(<-> p.targets, target)
     index = p.targets.len - 1
 }
 
@@ -316,7 +318,7 @@ open flow task
     if operation.len == 0 {
         panic("build model: task operation must not be empty\n")
     }
-    if not (str_eq(kind, "generate") or str_eq(kind, "asset") or str_eq(kind, "run") or str_eq(kind, "test") or str_eq(kind, "install") or str_eq(kind, "clean")) {
+    if not (str::eq(kind, "generate") or str::eq(kind, "asset") or str::eq(kind, "run") or str::eq(kind, "test") or str::eq(kind, "install") or str::eq(kind, "clean")) {
         panic(fmt::("build model: invalid task kind '{}'\n", kind))
     }
     mut item: BuildTask
@@ -326,10 +328,10 @@ open flow task
     item.action = "noop"
     item.content = ""
     item.condition = "changed"
-    vec_new<[u8]>(-> item.inputs)
-    vec_new<[u8]>(-> item.outputs)
-    vec_new<[u8]>(-> item.deps)
-    vec_push<BuildTask>(<-> p.tasks, item)
+    vec::new<[u8]>(-> item.inputs)
+    vec::new<[u8]>(-> item.outputs)
+    vec::new<[u8]>(-> item.deps)
+    vec::push<BuildTask>(<-> p.tasks, item)
     index = p.tasks.len - 1
 }
 
@@ -377,7 +379,7 @@ open flow embed_file
     model_require_path(destination, "embed destination")
     task(<-> p, id, "generate", "generate", -> index)
     set_task_action(<-> p, index, "embed_file")
-    set_task_content(<-> p, index, str_concat("_loi_embed_", id))
+    set_task_content(<-> p, index, str::concat("_loi_embed_", id))
     add_task_input(<-> p, index, source)
     add_task_output(<-> p, index, destination)
 }
@@ -394,7 +396,7 @@ open flow test
     task(<-> p, id, "test", "test", -> index)
     set_task_action(<-> p, index, "test")
     add_task_input(<-> p, index, source)
-    add_task_output(<-> p, index, str_concat("output/tests/", id))
+    add_task_output(<-> p, index, str::concat("output/tests/", id))
 }
 
 /// Declare one install copy from a declared input to a destination inside the
@@ -434,9 +436,9 @@ open flow add_clean_path
 {
     model_check_index(index, p.tasks.len)
     model_require_path(path, "clean path")
-    mut item <- vec_get<BuildTask>(p.tasks, index)
-    vec_push<[u8]>(<-> item.outputs, path)
-    vec_set<BuildTask>(<-> p.tasks, index, item)
+    mut item <- vec::get<BuildTask>(p.tasks, index)
+    vec::push<[u8]>(<-> item.outputs, path)
+    vec::set<BuildTask>(<-> p.tasks, index, item)
 }
 
 /// Declare an artifact producer without hashing it yet.
@@ -455,8 +457,8 @@ open flow artifact
     item.path = clone(path)
     item.kind = clone(kind)
     item.producer = clone(producer)
-    item.manifest = str_concat(str_concat("output/.loi-build/", id), ".json")
-    vec_push<Artifact>(<-> p.artifacts, item)
+    item.manifest = str::concat(str::concat("output/.loi-build/", id), ".json")
+    vec::push<Artifact>(<-> p.artifacts, item)
     index = p.artifacts.len - 1
 }
 
@@ -475,7 +477,7 @@ open flow dependency
     item.from = clone(from)
     item.to = clone(to)
     item.kind = clone(kind)
-    vec_push<BuildDependency>(<-> p.dependencies, item)
+    vec::push<BuildDependency>(<-> p.dependencies, item)
     index = p.dependencies.len - 1
 }
 
@@ -506,9 +508,9 @@ open flow add_source
 {
     model_check_index(index, p.targets.len)
     model_require_path(path, "source")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.sources, path)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.sources, path)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_c_source
@@ -518,9 +520,9 @@ open flow add_c_source
 {
     model_check_index(index, p.targets.len)
     model_require_path(path, "c source")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.c_sources, path)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.c_sources, path)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 /// A header declared as an explicit cache input. It is not compiled on its
@@ -532,9 +534,9 @@ open flow add_header
 {
     model_check_index(index, p.targets.len)
     model_require_path(path, "header")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.headers, path)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.headers, path)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 /// A data file that contributes to the artifact but is neither source nor
@@ -546,9 +548,9 @@ open flow add_asset
 {
     model_check_index(index, p.targets.len)
     model_require_path(path, "asset")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.assets, path)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.assets, path)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_include_dir
@@ -558,9 +560,9 @@ open flow add_include_dir
 {
     model_check_index(index, p.targets.len)
     model_require_path(path, "include dir")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.include_dirs, path)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.include_dirs, path)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_define
@@ -571,12 +573,12 @@ open flow add_define
 {
     model_check_index(index, p.targets.len)
     model_require_id(key, "define")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     mut item: BuildDefine
     item.key = clone(key)
     item.value = clone(value)
-    vec_push<BuildDefine>(<-> target.defines, item)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::push<BuildDefine>(<-> target.defines, item)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_lib
@@ -586,9 +588,9 @@ open flow add_lib
 {
     model_check_index(index, p.targets.len)
     model_require_id(name, "library")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.libs, name)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.libs, name)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_cc_flag
@@ -598,9 +600,9 @@ open flow add_cc_flag
 {
     model_check_index(index, p.targets.len)
     model_require_path(flag, "cc flag")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.cc_flags, flag)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.cc_flags, flag)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_link_flag
@@ -610,9 +612,9 @@ open flow add_link_flag
 {
     model_check_index(index, p.targets.len)
     model_require_path(flag, "link flag")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.link_flags, flag)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.link_flags, flag)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_dep
@@ -622,9 +624,9 @@ open flow add_dep
 {
     model_check_index(index, p.targets.len)
     model_require_id(dep_id, "dependency")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.deps, dep_id)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.deps, dep_id)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow add_task_ref
@@ -634,9 +636,9 @@ open flow add_task_ref
 {
     model_check_index(index, p.targets.len)
     model_require_id(task_id, "task reference")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
-    vec_push<[u8]>(<-> target.tasks, task_id)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
+    vec::push<[u8]>(<-> target.tasks, task_id)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow set_output
@@ -646,9 +648,9 @@ open flow set_output
 {
     model_check_index(index, p.targets.len)
     model_require_path(path, "output")
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     target.output = clone(path)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow set_profile
@@ -657,9 +659,9 @@ open flow set_profile
     <- value: [u8]
 {
     model_check_index(index, p.targets.len)
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     target.config.profile = clone(value)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow set_optimize
@@ -668,9 +670,9 @@ open flow set_optimize
     <- value: [u8]
 {
     model_check_index(index, p.targets.len)
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     target.config.optimize = clone(value)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow set_mode
@@ -679,9 +681,9 @@ open flow set_mode
     <- value: [u8]
 {
     model_check_index(index, p.targets.len)
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     target.config.mode = clone(value)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow set_target_os
@@ -690,9 +692,9 @@ open flow set_target_os
     <- value: [u8]
 {
     model_check_index(index, p.targets.len)
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     target.config.target_os = clone(value)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow set_target_arch
@@ -701,9 +703,9 @@ open flow set_target_arch
     <- value: [u8]
 {
     model_check_index(index, p.targets.len)
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     target.config.target_arch = clone(value)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 open flow set_target_abi
@@ -712,9 +714,9 @@ open flow set_target_abi
     <- value: [u8]
 {
     model_check_index(index, p.targets.len)
-    mut target <- vec_get<BuildTarget>(p.targets, index)
+    mut target <- vec::get<BuildTarget>(p.targets, index)
     target.config.target_abi = clone(value)
-    vec_set<BuildTarget>(<-> p.targets, index, target)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
 }
 
 // ---------------------------------------------------------------------------
@@ -727,9 +729,9 @@ open flow add_task_input
 {
     model_check_index(index, p.tasks.len)
     model_require_path(path, "task input")
-    mut item <- vec_get<BuildTask>(p.tasks, index)
-    vec_push<[u8]>(<-> item.inputs, path)
-    vec_set<BuildTask>(<-> p.tasks, index, item)
+    mut item <- vec::get<BuildTask>(p.tasks, index)
+    vec::push<[u8]>(<-> item.inputs, path)
+    vec::set<BuildTask>(<-> p.tasks, index, item)
 }
 
 open flow add_task_output
@@ -739,9 +741,9 @@ open flow add_task_output
 {
     model_check_index(index, p.tasks.len)
     model_require_path(path, "task output")
-    mut item <- vec_get<BuildTask>(p.tasks, index)
-    vec_push<[u8]>(<-> item.outputs, path)
-    vec_set<BuildTask>(<-> p.tasks, index, item)
+    mut item <- vec::get<BuildTask>(p.tasks, index)
+    vec::push<[u8]>(<-> item.outputs, path)
+    vec::set<BuildTask>(<-> p.tasks, index, item)
 }
 
 open flow add_task_dep
@@ -751,9 +753,9 @@ open flow add_task_dep
 {
     model_check_index(index, p.tasks.len)
     model_require_id(dep_id, "task dependency")
-    mut item <- vec_get<BuildTask>(p.tasks, index)
-    vec_push<[u8]>(<-> item.deps, dep_id)
-    vec_set<BuildTask>(<-> p.tasks, index, item)
+    mut item <- vec::get<BuildTask>(p.tasks, index)
+    vec::push<[u8]>(<-> item.deps, dep_id)
+    vec::set<BuildTask>(<-> p.tasks, index, item)
 }
 
 /// Select the native action of a task. Only structured names are accepted; the
@@ -766,9 +768,9 @@ open flow set_task_action
 {
     model_check_index(index, p.tasks.len)
     model_require_id(value, "task action")
-    mut item <- vec_get<BuildTask>(p.tasks, index)
+    mut item <- vec::get<BuildTask>(p.tasks, index)
     item.action = clone(value)
-    vec_set<BuildTask>(<-> p.tasks, index, item)
+    vec::set<BuildTask>(<-> p.tasks, index, item)
 }
 
 /// Literal bytes used by the `write` action.
@@ -778,9 +780,9 @@ open flow set_task_content
     <- value: [u8]
 {
     model_check_index(index, p.tasks.len)
-    mut item <- vec_get<BuildTask>(p.tasks, index)
+    mut item <- vec::get<BuildTask>(p.tasks, index)
     item.content = clone(value)
-    vec_set<BuildTask>(<-> p.tasks, index, item)
+    vec::set<BuildTask>(<-> p.tasks, index, item)
 }
 
 /// `changed` uses the task manifest, `always` reruns on every invocation.
@@ -791,7 +793,7 @@ open flow set_task_condition
 {
     model_check_index(index, p.tasks.len)
     model_require_id(value, "task condition")
-    mut item <- vec_get<BuildTask>(p.tasks, index)
+    mut item <- vec::get<BuildTask>(p.tasks, index)
     item.condition = clone(value)
-    vec_set<BuildTask>(<-> p.tasks, index, item)
+    vec::set<BuildTask>(<-> p.tasks, index, item)
 }

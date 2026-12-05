@@ -10,6 +10,12 @@
 //! output path. Missing declared inputs are reported instead of being hashed as
 //! empty. There is no mtime, environment read, hidden global state or directory
 //! scan: the declaration in `model::Project` is the complete input list.
+import "../std/vec.loi" as vec
+import "../std/hash.loi" as hash
+import "../os/file.loi" as file
+import "../os/path.loi" as path
+import "../std/str.loi" as str
+import "../std/convert.loi" as convert
 import std
 
 import os
@@ -45,19 +51,19 @@ flow cache_hash_field
     <- seed: u64
     => u64
 {
-    sized <- hash_u64_seeded(data.len, seed)
-    => hash_bytes_seeded(data, sized)
+    sized <- hash::u64_seeded(data.len, seed)
+    => hash::bytes_seeded(data, sized)
 }
 
 flow cache_hash_strings
-    <- values: Vec<[u8]>
+    <- values: vec::Vec<[u8]>
     <- seed: u64
     => u64
 {
-    mut result: u64 <- hash_u64_seeded(values.len, seed)
+    mut result: u64 <- hash::u64_seeded(values.len, seed)
     mut at: u64 <- 0
     while at < values.len {
-        value <- vec_get<[u8]>(values, at)
+        value <- vec::get<[u8]>(values, at)
         result = cache_hash_field(value, result)
         at += 1
     }
@@ -65,14 +71,14 @@ flow cache_hash_strings
 }
 
 flow cache_hash_defines
-    <- values: Vec<model::BuildDefine>
+    <- values: vec::Vec<model::BuildDefine>
     <- seed: u64
     => u64
 {
-    mut result: u64 <- hash_u64_seeded(values.len, seed)
+    mut result: u64 <- hash::u64_seeded(values.len, seed)
     mut at: u64 <- 0
     while at < values.len {
-        item <- vec_get<model::BuildDefine>(values, at)
+        item <- vec::get<model::BuildDefine>(values, at)
         result = cache_hash_field(item.key, result)
         result = cache_hash_field(item.value, result)
         at += 1
@@ -103,7 +109,7 @@ flow cache_hash_file
     <- seed: u64
     => u64
 {
-    if not os_path_exists(path) {
+    if not file::path_exists(path) {
         panic(fmt::("missing input '{}'\n", path))
     }
     bytes <- read_file(path)
@@ -112,14 +118,14 @@ flow cache_hash_file
 }
 
 flow cache_hash_files
-    <- paths: Vec<[u8]>
+    <- paths: vec::Vec<[u8]>
     <- seed: u64
     => u64
 {
-    mut result: u64 <- hash_u64_seeded(paths.len, seed)
+    mut result: u64 <- hash::u64_seeded(paths.len, seed)
     mut at: u64 <- 0
     while at < paths.len {
-        path <- vec_get<[u8]>(paths, at)
+        path <- vec::get<[u8]>(paths, at)
         result = cache_hash_file(path, result)
         at += 1
     }
@@ -128,7 +134,7 @@ flow cache_hash_files
 
 flow cache_tree_paths
     <- root: [u8]
-    -> paths: Vec<[u8]>
+    -> paths: vec::Vec<[u8]>
 {
     mut probe: [u8]
     alloc(-> probe, u8, 0)
@@ -142,12 +148,12 @@ flow cache_tree_paths
     if got != needed {
         panic(fmt::("asset source '{}' changed while it was hashed\n", root))
     }
-    vec_new<[u8]>(-> paths)
+    vec::new<[u8]>(-> paths)
     mut start: u64 <- 0
     mut at: u64 <- 0
     while at < buffer.len {
         if buffer[at] == 0 {
-            vec_push<[u8]>(<-> paths, view(buffer, start, at))
+            vec::push<[u8]>(<-> paths, view(buffer, start, at))
             start = at + 1
         }
         at += 1
@@ -157,7 +163,7 @@ flow cache_tree_paths
 /// Relative paths of one declared asset tree, in deterministic order.
 open flow tree_paths
     <- root: [u8]
-    -> paths: Vec<[u8]>
+    -> paths: vec::Vec<[u8]>
 {
     cache_tree_paths(root, -> paths)
 }
@@ -167,15 +173,15 @@ flow cache_hash_tree
     <- seed: u64
     => u64
 {
-    mut paths: Vec<[u8]>
+    mut paths: vec::Vec<[u8]>
     cache_tree_paths(root, -> paths)
     mut result: u64 <- cache_hash_field(root, seed)
-    result = hash_u64_seeded(paths.len, result)
+    result = hash::u64_seeded(paths.len, result)
     mut at: u64 <- 0
     while at < paths.len {
-        relative <- vec_get<[u8]>(paths, at)
+        relative <- vec::get<[u8]>(paths, at)
         result = cache_hash_field(relative, result)
-        joined <- str_concat(str_concat(root, "/"), relative)
+        joined <- str::concat(str::concat(root, "/"), relative)
         result = cache_hash_file(joined, result)
         at += 1
     }
@@ -183,14 +189,14 @@ flow cache_hash_tree
 }
 
 flow cache_hash_trees
-    <- roots: Vec<[u8]>
+    <- roots: vec::Vec<[u8]>
     <- seed: u64
     => u64
 {
-    mut result: u64 <- hash_u64_seeded(roots.len, seed)
+    mut result: u64 <- hash::u64_seeded(roots.len, seed)
     mut at: u64 <- 0
     while at < roots.len {
-        result = cache_hash_tree(vec_get<[u8]>(roots, at), result)
+        result = cache_hash_tree(vec::get<[u8]>(roots, at), result)
         at += 1
     }
     => result
@@ -244,8 +250,8 @@ flow cache_find_target
 {
     mut at: u64 <- 0
     while at < p.targets.len {
-        target <- vec_get<model::BuildTarget>(p.targets, at)
-        if str_eq(target.id, id) {
+        target <- vec::get<model::BuildTarget>(p.targets, at)
+        if str::eq(target.id, id) {
             => at
         }
         at += 1
@@ -260,8 +266,8 @@ flow cache_find_artifact
 {
     mut at: u64 <- 0
     while at < p.artifacts.len {
-        item <- vec_get<model::Artifact>(p.artifacts, at)
-        if str_eq(item.producer, id) {
+        item <- vec::get<model::Artifact>(p.artifacts, at)
+        if str::eq(item.producer, id) {
             => at
         }
         at += 1
@@ -276,8 +282,8 @@ flow cache_find_task
 {
     mut at: u64 <- 0
     while at < p.tasks.len {
-        task <- vec_get<model::BuildTask>(p.tasks, at)
-        if str_eq(task.id, id) {
+        task <- vec::get<model::BuildTask>(p.tasks, at)
+        if str::eq(task.id, id) {
             => at
         }
         at += 1
@@ -294,7 +300,7 @@ flow cache_task_by_id
     if index >= p.tasks.len {
         panic(fmt::("unknown task '{}'\n", id))
     }
-    => vec_get<model::BuildTask>(p.tasks, index)
+    => vec::get<model::BuildTask>(p.tasks, index)
 }
 
 flow cache_target
@@ -306,7 +312,7 @@ flow cache_target
     if index >= p.targets.len {
         panic(fmt::("unknown target '{}'\n", id))
     }
-    => vec_get<model::BuildTarget>(p.targets, index)
+    => vec::get<model::BuildTarget>(p.targets, index)
 }
 
 flow cache_hash_target_deps
@@ -314,18 +320,18 @@ flow cache_hash_target_deps
     <- id: [u8]
     <- program: [u8]
     <- seed: u64
-    <-> seen: Vec<[u8]>
+    <-> seen: vec::Vec<[u8]>
     => u64
 {
-    if vec_find<[u8]>(seen, id) >= 0 {
+    if vec::find<[u8]>(seen, id) >= 0 {
         => seed
     }
-    vec_push<[u8]>(<-> seen, id)
+    vec::push<[u8]>(<-> seen, id)
     target <- cache_target(p, id)
     mut result: u64 <- cache_hash_target(p, target, program, seed)
     mut at: u64 <- 0
     while at < target.deps.len {
-        dep <- vec_get<[u8]>(target.deps, at)
+        dep <- vec::get<[u8]>(target.deps, at)
         result = cache_hash_target_deps(p, dep, program, result, <-> seen)
         at += 1
     }
@@ -343,8 +349,8 @@ flow cache_digest
     seed = cache_hash_field("loi-build-cache-v2", seed)
     seed = cache_hash_field(p.name, seed)
     seed = cache_hash_config(p.config, seed)
-    mut seen: Vec<[u8]>
-    vec_new<[u8]>(-> seen)
+    mut seen: vec::Vec<[u8]>
+    vec::new<[u8]>(-> seen)
     => cache_hash_target_deps(p, id, program, seed, <-> seen)
 }
 
@@ -352,7 +358,7 @@ flow cache_key_text
     <- digest: u64
     => [u8]
 {
-    => str_concat("loi-cache-v1 ", u64_to_bytes(digest))
+    => str::concat("loi-cache-v1 ", convert::u64_to_bytes(digest))
 }
 
 flow cache_task_digest
@@ -371,7 +377,7 @@ flow cache_task_digest
     seed = cache_hash_field(task.action, seed)
     seed = cache_hash_field(task.content, seed)
     seed = cache_hash_field(task.condition, seed)
-    if str_eq(task.action, "asset_dir") {
+    if str::eq(task.action, "asset_dir") {
         seed = cache_hash_trees(task.inputs, seed)
     } else {
         seed = cache_hash_files(task.inputs, seed)
@@ -384,7 +390,7 @@ flow cache_task_key_text
     <- digest: u64
     => [u8]
 {
-    => str_concat("loi-task-v1 ", u64_to_bytes(digest))
+    => str::concat("loi-task-v1 ", convert::u64_to_bytes(digest))
 }
 
 /// Path of the manifest belonging to one target. An explicit artifact whose
@@ -397,10 +403,10 @@ open flow manifest_path
 {
     index <- cache_find_artifact(p, id)
     if index < p.artifacts.len {
-        item <- vec_get<model::Artifact>(p.artifacts, index)
+        item <- vec::get<model::Artifact>(p.artifacts, index)
         => clone(item.manifest)
     }
-    => str_concat(str_concat("output/.loi-build/", id), ".cache")
+    => str::concat(str::concat("output/.loi-build/", id), ".cache")
 }
 
 /// Path of the manifest belonging to one task. A declared `Artifact` whose
@@ -412,10 +418,10 @@ open flow task_manifest_path
 {
     index <- cache_find_artifact(p, id)
     if index < p.artifacts.len {
-        item <- vec_get<model::Artifact>(p.artifacts, index)
+        item <- vec::get<model::Artifact>(p.artifacts, index)
         => clone(item.manifest)
     }
-    => str_concat(str_concat("output/.loi-build/", id), ".cache")
+    => str::concat(str::concat("output/.loi-build/", id), ".cache")
 }
 
 flow cache_full_path
@@ -426,13 +432,13 @@ flow cache_full_path
     if p.context.root.len == 0 {
         => clone(path)
     }
-    if path_is_absolute(path) {
+    if path::is_absolute(path) {
         => clone(path)
     }
-    if str_eq(p.context.root, ".") {
+    if str::eq(p.context.root, ".") {
         => clone(path)
     }
-    => str_concat(str_concat(clone(p.context.root), "/"), path)
+    => str::concat(str::concat(clone(p.context.root), "/"), path)
 }
 
 /// Resolve a declared path against the explicit project context.
@@ -449,7 +455,7 @@ open flow full_path
 open flow mkdir
     <- path: [u8]
 {
-    if not os_path_exists(path) {
+    if not file::path_exists(path) {
         status <- loi_build_mkdir(path)
         if status != 0 {
             panic(fmt::("could not create directory '{}'\n", path))
@@ -505,15 +511,15 @@ open flow needs_build
     key <- artifact_key(p, id, program)
     target <- cache_target(p, id)
     output <- cache_full_path(p, target.output)
-    if not os_path_exists(output) {
+    if not file::path_exists(output) {
         => true
     }
     manifest <- cache_full_path(p, manifest_path(p, id))
-    if not os_path_exists(manifest) {
+    if not file::path_exists(manifest) {
         => true
     }
     stored <- read_file(manifest)
-    => not str_eq(stored, key)
+    => not str::eq(stored, key)
 }
 
 /// Commit a key only after the artifact exists. A failed or interrupted build
@@ -549,24 +555,24 @@ open flow task_needs_build
     => bool
 {
     task <- cache_task_by_id(p, id)
-    if str_eq(task.condition, "always") {
+    if str::eq(task.condition, "always") {
         => true
     }
     key <- task_key(p, id)
     mut at: u64 <- 0
     while at < task.outputs.len {
-        output <- cache_full_path(p, vec_get<[u8]>(task.outputs, at))
-        if not os_path_exists(output) {
+        output <- cache_full_path(p, vec::get<[u8]>(task.outputs, at))
+        if not file::path_exists(output) {
             => true
         }
         at += 1
     }
     manifest <- cache_full_path(p, task_manifest_path(p, id))
-    if not os_path_exists(manifest) {
+    if not file::path_exists(manifest) {
         => true
     }
     stored <- read_file(manifest)
-    => not str_eq(stored, key)
+    => not str::eq(stored, key)
 }
 
 /// Commit a task key only after the native action succeeded.
