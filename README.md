@@ -148,7 +148,6 @@ loi build FILE... [-o out] [--backend c|llvm|tcc|auto] [--emit exe|obj|lib] [--d
 loi clean FILE [-o out]
 loi init NAME
 loi make
-loi pkg <init|add|list> ...
 ```
 
 `--lib-dir` is accepted as a legacy alias of `--stdlib-dir`.
@@ -196,15 +195,15 @@ cd myapp
 `loi make` caches the compiled runner in `.loi/make-runner` keyed by source and
 dependency hashes.
 
-## Packages
+## Binding generation
+
+C headers are converted to Loi modules with the binding generator:
 
 ```sh
-loi pkg init mypackage
-loi pkg add depname
-loi pkg list
+python3 tools/bindgen/bindgen.py input.h -o output.loi
 ```
 
-Creates and edits a `loi.toml` manifest in the current directory.
+See `tools/bindgen/` for options and examples.
 
 ## Repository layout
 
