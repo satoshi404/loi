@@ -206,6 +206,9 @@ struct FunctionSig {
     params: Vec<ParamSig>,
     return_type: Ty,
     external: bool,
+    pure: bool,
+    io: bool,
+    allocates: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -836,6 +839,9 @@ impl Checker {
                                 params: Vec::new(),
                                 return_type: Ty::Void,
                                 external: decl.external,
+                                pure: decl.pure,
+                                io: decl.io,
+                                allocates: decl.allocates,
                             },
                         );
                     }
@@ -905,6 +911,9 @@ impl Checker {
                 params: sig_params,
                 return_type,
                 external: false,
+                pure: false,
+                io: false,
+                allocates: false,
             },
         );
     }
@@ -1227,6 +1236,9 @@ impl Checker {
                     params,
                     return_type,
                     external: decl.external,
+                    pure: decl.pure,
+                    io: decl.io,
+                    allocates: decl.allocates,
                 },
             );
         }
@@ -3809,6 +3821,12 @@ impl Checker {
             return Ty::Error;
         };
 
+        if self.pure_function && (signature.io || signature.allocates) {
+            self.error(
+                span,
+                format!("pure flow cannot call io/alloc flow '{name}'"),
+            );
+        }
         // A guarded resource's release flow is inserted on every exit path by
         // `guard`; calling it explicitly would release the resource twice.
         if let Some(resource) = self.guarded_release_target(name, args) {
