@@ -2195,6 +2195,9 @@ impl Checker {
         self.current_return = signature.return_type.clone();
         self.current_function = decl.name.clone();
         self.pure_function = decl.pure;
+        if decl.pure && (decl.io || decl.allocates) {
+            self.error(decl.span, "pure flow cannot be declared io or alloc");
+        }
         self.scopes.push(HashMap::new());
         let body_region = self.begin_region(RegionKind::Block, Some(decl.span));
 

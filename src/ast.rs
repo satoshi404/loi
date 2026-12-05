@@ -416,6 +416,10 @@ pub struct FunctionDecl {
     /// True for `pure flow`: the body is side-effect-free (no alloc, io,
     /// or mutable global state) and may be reordered/cached by backends.
     pub pure: bool,
+    /// True for `io flow`: performs I/O.
+    pub io: bool,
+    /// True for `alloc flow`: allocates memory.
+    pub allocates: bool,
     pub params: Vec<Param>,
     pub return_type: Option<Type>,
     pub body: Block,

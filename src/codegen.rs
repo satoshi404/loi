@@ -5606,6 +5606,16 @@ fn compute_pure_functions(program: &Program) -> HashSet<String> {
             break;
         }
     }
+    for item in &program.items {
+        if let Item::Function(decl) = item {
+            if decl.pure {
+                pure.insert(decl.name.clone());
+            }
+            if decl.io || decl.allocates {
+                pure.remove(&decl.name);
+            }
+        }
+    }
     pure
 }
 

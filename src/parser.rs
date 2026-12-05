@@ -202,21 +202,37 @@ impl Parser {
             return self.parse_import(span, true);
         }
 
-        if self.at(TokenKind::Comptime) {
-            self.advance();
+        if self.at(TokenKind::Comptime)
+            || self.at(TokenKind::Pure)
+            || self.at(TokenKind::Io)
+            || self.at(TokenKind::Alloc)
+        {
+            let mut comptime = false;
+            let mut pure = false;
+            let mut io = false;
+            let mut allocates = false;
+            while self.at(TokenKind::Comptime)
+                || self.at(TokenKind::Pure)
+                || self.at(TokenKind::Io)
+                || self.at(TokenKind::Alloc)
+            {
+                match self.current().kind {
+                    TokenKind::Comptime => comptime = true,
+                    TokenKind::Pure => pure = true,
+                    TokenKind::Io => io = true,
+                    TokenKind::Alloc => allocates = true,
+                    _ => {}
+                }
+                self.advance();
+            }
             if !self.at(TokenKind::Flow) {
-                return Err(self.error_current("expected 'flow' after 'comptime'"));
+                return Err(self.error_current("expected 'flow' after effect modifier"));
             }
             let mut decl = self.parse_function(visibility, span, with_attrs)?;
-            decl.comptime = true;
-            Ok(Item::Function(decl))
-        } else if self.at(TokenKind::Pure) {
-            self.advance();
-            if !self.at(TokenKind::Flow) {
-                return Err(self.error_current("expected 'flow' after 'pure'"));
-            }
-            let mut decl = self.parse_function(visibility, span, with_attrs)?;
-            decl.pure = true;
+            decl.comptime = comptime;
+            decl.pure = pure;
+            decl.io = io;
+            decl.allocates = allocates;
             Ok(Item::Function(decl))
         } else if self.at(TokenKind::Shape) {
             Ok(Item::Interface(
@@ -607,6 +623,8 @@ impl Parser {
             type_params,
             comptime: false,
             pure: false,
+            io: false,
+            allocates: false,
             params,
             return_type,
             body,
@@ -649,6 +667,8 @@ impl Parser {
             type_params,
             comptime: false,
             pure: false,
+            io: false,
+            allocates: false,
             params,
             return_type,
             body: Block {
