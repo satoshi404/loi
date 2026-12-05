@@ -62,7 +62,7 @@ open flow main
 ## Quick start
 
 ```sh
-cargo build                         # builds loi and loi-lsp
+cargo build                         # builds loi and loi-lsp (LSP server)
 ./target/debug/loi check examples/flow_syntax.loi
 ./target/debug/loi build examples/flow_syntax.loi -o flow_demo
 ./flow_demo
