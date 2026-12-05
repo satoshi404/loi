@@ -153,9 +153,39 @@ fn main() {
         color: options.color,
     };
 
-    if options.mode == "build" && options.backend.as_deref() == Some("llvm") {
-        build_llvm_source(&options, primary_path, &source, diagnostics);
-        return;
+    if options.mode == "build" {
+        let resolved_backend = match options.backend.as_deref() {
+            Some("auto") => {
+                if std::process::Command::new("clang")
+                    .arg("--version")
+                    .output()
+                    .map(|output| output.status.success())
+                    .unwrap_or(false)
+                {
+                    "llvm"
+                } else if std::process::Command::new("tcc")
+                    .arg("-version")
+                    .output()
+                    .map(|output| output.status.success())
+                    .unwrap_or(false)
+                {
+                    "tcc"
+                } else {
+                    "c"
+                }
+            }
+            Some(other) => other,
+            None => "c",
+        };
+        if resolved_backend == "llvm" {
+            build_llvm_source(&options, primary_path, &source, diagnostics);
+            return;
+        }
+        if resolved_backend == "tcc" {
+            unsafe {
+                std::env::set_var("CC", "tcc");
+            }
+        }
     }
 
     match options.mode.as_str() {
@@ -599,8 +629,8 @@ impl Options {
                         eprintln!("loi: '--backend' requires 'c' or 'llvm'");
                         process::exit(2);
                     };
-                    if value != "c" && value != "llvm" {
-                        eprintln!("loi: unknown backend '{value}' (expected 'c' or 'llvm')");
+                    if value != "c" && value != "llvm" && value != "tcc" && value != "auto" {
+                        eprintln!("loi: unknown backend '{value}' (expected 'c', 'llvm', 'tcc' or 'auto')");
                         process::exit(2);
                     }
                     if backend.replace(value.clone()).is_some() {
