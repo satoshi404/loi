@@ -2428,7 +2428,7 @@ fn build_llvm_source(
         &program,
         &provided_symbols,
         Some(&source_file),
-        options.profile != Some(BuildProfile::Debug),
+        options.profile.is_none() || options.profile == Some(BuildProfile::Debug),
     ) {
         Ok(ir) => ir,
         Err(error) => {
@@ -2770,7 +2770,7 @@ fn build_source(
             &source,
             source_map,
             diagnostics,
-            profile != Some(BuildProfile::Debug),
+            profile.is_none() || profile == Some(BuildProfile::Debug),
         );
         let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
         let link_sources = with_auto_c_sources(

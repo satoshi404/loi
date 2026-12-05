@@ -106,3 +106,51 @@ fn backend_parity_release() {
         assert_eq!(result, first, "backend {backend} differs");
     }
 }
+
+fn overflow_checked_program() -> &'static str {
+    "open flow main\n    => i32\n{\n    a: i64 <- 9223372036854775807\n    b: i64 <- a + 1\n    => 0\n}\n"
+}
+
+fn overflow_unchecked_program() -> &'static str {
+    "open flow main\n    => i32\n{\n    a: i64 <- 9223372036854775807\n    b: i64 <- a + 1\n    if b != -9223372036854775808 {\n        => 1\n    }\n    => 0\n}\n"
+}
+
+#[test]
+fn backend_overflow_checked_traps() {
+    let mut backends = vec!["c"];
+    if has_tool("clang") {
+        backends.push("llvm");
+    }
+    if has_tool("tcc") {
+        backends.push("tcc");
+    }
+    if backends.len() < 2 {
+        return;
+    }
+
+    for backend in &backends {
+        if let Some((code, _)) = run_backend(overflow_checked_program(), backend, false) {
+            assert_ne!(code, 0, "backend {backend} did not trap on overflow");
+        }
+    }
+}
+
+#[test]
+fn backend_overflow_unchecked_wraps() {
+    let mut backends = vec!["c"];
+    if has_tool("clang") {
+        backends.push("llvm");
+    }
+    if has_tool("tcc") {
+        backends.push("tcc");
+    }
+    if backends.len() < 2 {
+        return;
+    }
+
+    for backend in &backends {
+        if let Some((code, _)) = run_backend(overflow_unchecked_program(), backend, true) {
+            assert_eq!(code, 0, "backend {backend} did not wrap consistently");
+        }
+    }
+}
