@@ -2,13 +2,13 @@
 //
 // Build:
 //   loi build examples/sokol_example.loi -o /tmp/sokol_example \
-//     --c-source vendor/sokol/loi/sokol_time_shim.c \
+//     --c-source vendor/sokol/sokol_time_shim.c \
 //     --cc-flag -DSOKOL_IMPL --cc-flag -D_POSIX_C_SOURCE=199309L
 //
 // Note: bindgen skips callback-based APIs such as sapp_run because
 // sapp_desc contains function pointers. Those must be wired manually
 // (or via a hand-written shim) until bindgen supports callbacks.
-open import "../vendor/sokol/loi/sokol_time.loi"
+open import sokol::sokol_time
 
 open flow main
     => i32

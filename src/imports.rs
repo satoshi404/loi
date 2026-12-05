@@ -456,10 +456,12 @@ fn find_library_root(
     let mut searched = Vec::new();
     let mut dir = absolute_dir(from);
     loop {
-        let lib = dir.join("stdlib");
-        searched.push(lib.clone());
-        if has_package(&lib, &package.name) {
-            return Ok(lib);
+        for subdir in ["stdlib", "vendor"] {
+            let lib = dir.join(subdir);
+            searched.push(lib.clone());
+            if has_package(&lib, &package.name) {
+                return Ok(lib);
+            }
         }
         let Some(parent) = dir.parent() else {
             break;
