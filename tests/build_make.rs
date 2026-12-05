@@ -14,6 +14,14 @@ fn has_c_compiler() -> bool {
         .unwrap_or(false)
 }
 
+fn has_tcc_compiler() -> bool {
+    Command::new("tcc")
+        .arg("-version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
 fn test_dir(name: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -254,5 +262,38 @@ open flow main
         "unexpected stdout: {default}"
     );
     assert!(project.join("output/app").is_file(), "app should be built");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+
+#[test]
+fn make_builds_with_tcc_backend_when_available() {
+    if !has_c_compiler() {
+        eprintln!("skipping make_builds_with_tcc_backend_when_available: cc not found");
+        return;
+    }
+    if !has_tcc_compiler() {
+        eprintln!("skipping make_builds_with_tcc_backend_when_available: tcc not found");
+        return;
+    }
+
+    let dir = test_dir("model-make-tcc");
+    init_demo(&dir);
+    let project = dir.join("demo");
+    let executable = project.join("output/demo");
+
+    let stdout = assert_make_success(&run_make(&project, &[]));
+    assert!(
+        stdout.contains("[make] building demo (exe, debug)"),
+        "unexpected stdout: {stdout}"
+    );
+    assert_eq!(run_executable(&executable), "hello, demo\n");
+
+    let cached = assert_make_success(&run_make(&project, &[]));
+    assert!(
+        cached.contains("[make] up to date"),
+        "unexpected stdout: {cached}"
+    );
+
     let _ = fs::remove_dir_all(&dir);
 }
