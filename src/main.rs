@@ -118,6 +118,37 @@ fn show_help(topic: Option<&str>) -> ! {
     process::exit(0);
 }
 
+fn pkg_init(name: &str) {
+    let path = std::path::Path::new("loi.toml");
+    if path.exists() {
+        eprintln!("loi: loi.toml already exists");
+        process::exit(2);
+    }
+    let content = format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\n\n[dependencies]\n"
+    );
+    if let Err(error) = fs::write(path, content) {
+        eprintln!("loi: could not write loi.toml: {error}");
+        process::exit(1);
+    }
+    println!("created loi.toml for {name}");
+}
+
+fn pkg_list() {
+    let path = std::path::Path::new("loi.toml");
+    if !path.exists() {
+        eprintln!("loi: no loi.toml in the current directory");
+        process::exit(2);
+    }
+    match fs::read_to_string(path) {
+        Ok(content) => print!("{content}"),
+        Err(error) => {
+            eprintln!("loi: could not read loi.toml: {error}");
+            process::exit(1);
+        }
+    }
+}
+
 fn main() {
     let mut options = Options::parse();
 
@@ -128,6 +159,24 @@ fn main() {
     if options.mode == "make" {
         make_project();
         return;
+    }
+    if options.mode == "pkg" {
+        let sub = options.paths.first().map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+        match sub.as_str() {
+            "init" => {
+                let name = options.paths.get(1).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "package".to_string());
+                pkg_init(&name);
+                return;
+            }
+            "list" => {
+                pkg_list();
+                return;
+            }
+            _ => {
+                eprintln!("loi: unknown pkg subcommand '{sub}' (expected init or list)");
+                process::exit(2);
+            }
+        }
     }
     if options.mode == "clean" {
         clean_source(&options);
@@ -822,7 +871,7 @@ impl Options {
             index += 1;
         }
 
-        if paths.is_empty() && mode != "make" {
+        if paths.is_empty() && mode != "make" && mode != "pkg" {
             eprintln!("loi: no input file specified");
             process::exit(2);
         }
@@ -836,7 +885,7 @@ impl Options {
         }
 
         // Single-file modes only use the first path.
-        if !matches!(mode.as_str(), "build") && paths.len() > 1 {
+        if !matches!(mode.as_str(), "build" | "pkg") && paths.len() > 1 {
             eprintln!("loi: '{}' accepts only one input file", mode);
             process::exit(2);
         }
