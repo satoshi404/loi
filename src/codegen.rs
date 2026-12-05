@@ -1401,7 +1401,6 @@ impl<'a> Generator<'a> {
 
         self.type_order = self.compute_type_order()?;
         self.collect_callback_sigs();
-
         self.out.push_str(&format!(
             "#define LOI_SOURCE_FILE \"{}\"\n",
             c_string_escape(self.source_file.as_deref().unwrap_or(""))
