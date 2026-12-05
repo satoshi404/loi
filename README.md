@@ -205,6 +205,15 @@ python3 tools/bindgen/bindgen.py input.h -o output.loi
 
 See `tools/bindgen/` for options and examples.
 
+### Current limitations
+- Callbacks are supported only for top-level function parameters whose
+  signature can be mapped to Loi types; function pointers embedded in
+  structs (e.g. Sokol's `sapp_desc`) still require manual shims.
+- Variadic functions, complex macros, `static inline` and bitfields are
+  skipped and listed in the skipped report.
+- Large platform headers (Emscripten) need manual include paths and
+  defines; the output is not curated.
+
 ## Repository layout
 
 | Path | Contents |

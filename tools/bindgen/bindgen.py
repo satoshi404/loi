@@ -822,6 +822,66 @@ class Bindgen:
             return c_name
         return sanitize(c_name, self.used_names, "_fn")
 
+    def c_type_to_loi(self, c_type: str) -> Optional[str]:
+        c_type = strip_attributes(c_type).strip()
+        if not c_type or c_type == "void":
+            return None
+        base, pointers = base_and_pointers(c_type)
+        if pointers == 0:
+            if base in PRIMITIVES:
+                return PRIMITIVES[base][0]
+            kind, value = self.resolve_base(base)
+            if kind == "enum" and value is not None:
+                return getattr(value, "loi_name", None) or "i32"
+            if kind == "record" and value is not None:
+                return getattr(value, "loi_name", None)
+            return None
+        if pointers == 1:
+            if base == "char":
+                return "cstr"
+            if base == "void":
+                return "VoidPtr"
+            kind, value = self.resolve_base(base)
+            if kind == "record" and value is not None:
+                return getattr(value, "loi_name", None)
+            if kind == "enum" and value is not None:
+                return getattr(value, "loi_name", None) or "i32"
+        return None
+
+    def parse_function_pointer(
+        self, qual_type: str, function_name: str, param_name: str
+    ) -> Optional[Mapped]:
+        import re
+        m = re.match(r"^(.*)\(\s*\*\s*\)\((.*)\)$", qual_type.strip())
+        if not m:
+            return None
+        ret_c = m.group(1).strip()
+        params_c = m.group(2).strip()
+        if ret_c == "void":
+            ret_loi = "void"
+        else:
+            ret_loi = self.c_type_to_loi(ret_c)
+            if ret_loi is None:
+                self.skips.append(
+                    f"{function_name}: parameter '{param_name}' callback has unsupported return type '{ret_c}'"
+                )
+                return None
+        if params_c == "void" or params_c == "":
+            param_lois: list[str] = []
+        else:
+            param_lois = []
+            for part in [p.strip() for p in params_c.split(",")]:
+                # drop parameter names if present: keep type tokens heuristically
+                loi = self.c_type_to_loi(part)
+                if loi is None:
+                    self.skips.append(
+                        f"{function_name}: parameter '{param_name}' callback has unsupported param type '{part}'"
+                    )
+                    return None
+                param_lois.append(loi)
+        sig = "callback(" + ", ".join(param_lois) + ") => " + ret_loi
+        return Mapped("callback", sig, qual_type)
+
     def map_param(
         self, qual_type: str, function_name: str, param_name: str
     ) -> Optional[tuple[str, Mapped, bool, bool]]:
@@ -829,9 +889,9 @@ class Bindgen:
         base, pointers = base_and_pointers(qual_type)
         cleaned = strip_attributes(qual_type)
         if "(*" in cleaned or "(*" in qual_type:
-            self.skips.append(
-                f"{function_name}: parameter '{param_name}' is a function pointer"
-            )
+            cb = self.parse_function_pointer(cleaned, function_name, param_name)
+            if cb is not None:
+                return ("<-", cb, False, False)
             return None
         if "[" in base or "]" in base:
             self.skips.append(
