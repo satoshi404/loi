@@ -1233,12 +1233,42 @@ fn make_project() {
             Err(_) => String::new(),
         }
     }
-    let key = format!(
-        "{}|{}|{}",
-        metadata_key(script),
-        metadata_key(&self_path),
-        metadata_key(&process_shim)
-    );
+
+    fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    collect_files(&path, out);
+                } else {
+                    out.push(path);
+                }
+            }
+        }
+    }
+
+    // Include the entry script, the compiler, the shim, every .loi file in the
+    // project (so imported build helpers invalidate the cache) and every file
+    // in the stdlib directory.
+    let mut files = vec![script.to_path_buf(), self_path.clone(), process_shim.clone()];
+    let mut project_loi = Vec::new();
+    collect_files(Path::new("."), &mut project_loi);
+    for p in project_loi {
+        if p.extension().and_then(|e| e.to_str()) == Some("loi") {
+            files.push(p);
+        }
+    }
+    let mut stdlib_files = Vec::new();
+    collect_files(&lib_dir, &mut stdlib_files);
+    files.extend(stdlib_files);
+
+    files.sort();
+    files.dedup();
+    let key = files
+        .iter()
+        .map(|p| metadata_key(p))
+        .collect::<Vec<_>>()
+        .join("|");
 
     let needs_compile = match fs::read_to_string(&key_file) {
         Ok(old) if old.trim() == key && runner.is_file() => false,
