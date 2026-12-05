@@ -491,7 +491,15 @@ impl Checker {
     }
 
     fn error(&mut self, span: Span, message: impl Into<String>) {
-        self.diagnostics.push(Diagnostic::from_error(message, span));
+        let message = message.into();
+        let mut diagnostic = Diagnostic::from_error(message, span).with_label("here");
+        if !self.current_function.is_empty() {
+            diagnostic = diagnostic.with_note(format!(
+                "while checking function '{}'",
+                self.current_function
+            ));
+        }
+        self.diagnostics.push(diagnostic);
     }
 
     /// Report an error with a "Try this instead" suggestion.
