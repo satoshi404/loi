@@ -2721,9 +2721,10 @@ impl Checker {
                 common
             }
             _ => {
-                self.error(
+                self.error_with_suggestion(
                     start.span,
                     format!("range bounds have incompatible types {start_ty} and {end_ty}"),
+                    "make both bounds the same type",
                 );
                 Ty::Error
             }
@@ -3001,12 +3002,13 @@ impl Checker {
                                 self.check_shift_count(value, &info.ty);
                             }
                         }
-                        None => self.error(
+                        None => self.error_with_suggestion(
                             value.span,
                             format!(
                                 "compound assignment has incompatible types {} and {}",
                                 info.ty, value_ty
                             ),
+                            "convert the right-hand side to the target type",
                         ),
                     }
                 }
@@ -3347,11 +3349,12 @@ impl Checker {
                     } else if previous == actual {
                         previous
                     } else {
-                        self.error(
+                        self.error_with_suggestion(
                             element.span,
                             format!(
                                 "slice literal elements have incompatible types {previous} and {actual}"
                             ),
+                            "make all elements the same type",
                         );
                         Ty::Error
                     }
