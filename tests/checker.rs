@@ -2042,10 +2042,9 @@ fn comptime_equality_compares_slices_shapes_and_mark_choices_structurally() {
 }
 
 #[test]
-fn comptime_structural_comparison_does_not_allow_ordering() {
-    assert_message(
-        "shape Point [ x: i32, y: i32 ]\n\nA: bool <- comptime Point[ x: 1, y: 2 ] < Point[ x: 2, y: 1 ]\n\nflow main\n    => i32\n{\n    => A as i32\n}\n",
-        "comparison requires numeric compile-time values",
+fn comptime_structural_ordering_allows_composite_values() {
+    assert_clean(
+        "shape Point [ x: i32, y: i32 ]\n\nA: bool <- comptime Point[ x: 1, y: 2 ] < Point[ x: 2, y: 1 ]\nB: bool <- comptime Point[ x: 1, y: 2 ] <= Point[ x: 1, y: 2 ]\nC: bool <- comptime Point[ x: 2, y: 1 ] > Point[ x: 1, y: 2 ]\nD: bool <- comptime Point[ x: 1, y: 2 ] >= Point[ x: 1, y: 2 ]\n\nflow main\n    => i32\n{\n    if A and B and C and D {\n        => 0\n    }\n    => 1\n}\n",
     );
 }
 

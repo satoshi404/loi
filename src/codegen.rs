@@ -2683,6 +2683,11 @@ impl<'a> Generator<'a> {
                 .as_ref()
                 .map(|ty| self.resolve_type(ty))
                 .unwrap_or_else(|| self.ty_of(&decl.value).concretize());
+            // `Code` values are compile-time only and have no C representation;
+            // they are expanded by `splice` before backend emission.
+            if ty == Ty::Code {
+                continue;
+            }
             let c_ty = self.c_type(&ty);
             let attrs = layout_attributes(decl.with_attrs.as_ref());
             if local {

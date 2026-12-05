@@ -442,6 +442,78 @@ fn read_line_matches_c11_across_eof_and_crlf() {
 }
 
 #[test]
+fn read_stdin_matches_c11_across_backends() {
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping read_stdin_matches_c11_across_backends");
+        return;
+    }
+    let dir = test_dir("read-stdin");
+    let input = write_program(
+        &dir,
+        r#"open flow main
+    => i32
+{
+    protect {
+        rest <- read_stdin()
+        print(rest)
+    }
+    => 0
+}
+"#,
+    );
+    let c_exe = dir.join("read_stdin_c");
+    let llvm_exe = dir.join("read_stdin_llvm");
+
+    for (backend, exe) in [("c", &c_exe), ("llvm", &llvm_exe)] {
+        let mut command = Command::new(loi());
+        command.arg("build").arg(&input);
+        if backend == "llvm" {
+            command.arg("--backend").arg("llvm");
+        }
+        let build = command.arg("-o").arg(exe).output().expect("loi should run");
+        assert!(
+            build.status.success(),
+            "{backend} build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
+
+    let mut c_child = Command::new(&c_exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("C11 binary should start");
+    c_child
+        .stdin
+        .as_mut()
+        .expect("C11 stdin should be piped")
+        .write_all(b"hello\nworld\n")
+        .expect("input should be writable");
+    let c_run = c_child.wait_with_output().expect("C11 binary should run");
+
+    let mut llvm_child = Command::new(&llvm_exe)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("LLVM binary should start");
+    llvm_child
+        .stdin
+        .as_mut()
+        .expect("LLVM stdin should be piped")
+        .write_all(b"hello\nworld\n")
+        .expect("input should be writable");
+    let llvm_run = llvm_child
+        .wait_with_output()
+        .expect("LLVM binary should run");
+
+    let _ = fs::remove_dir_all(&dir);
+
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(llvm_run.stdout, c_run.stdout);
+}
+
+#[test]
 fn mark_variants_match_c11_across_backends() {
     if !has_tool("cc") || !has_tool("clang") {
         eprintln!("skipping mark_variants_match_c11_across_backends");
@@ -3297,8 +3369,8 @@ open flow main
 }
 
 #[test]
-fn llvm_backend_rejects_non_scalar_callback_signatures() {
-    let dir = test_dir("callback-non-scalar");
+fn llvm_backend_accepts_slice_callback_signatures() {
+    let dir = test_dir("callback-slice");
     let input = write_program(
         &dir,
         r#"open extern flow apply_slice as loi_apply_slice
@@ -3323,10 +3395,9 @@ flow main
         .expect("loi should run");
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
     let _ = fs::remove_dir_all(&dir);
-    assert!(!output.status.success(), "non-scalar callback was accepted");
     assert!(
-        stderr.contains("LLVM backend does not support callback signature"),
-        "unexpected diagnostic: {stderr}"
+        output.status.success(),
+        "slice callback IR failed: {stderr}"
     );
 }
 

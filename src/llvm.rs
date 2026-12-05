@@ -478,7 +478,7 @@ impl<'a> Emitter<'a> {
     /// callbacks still need an agreed C/LLVM ABI and stay on the C11 path.
     fn validate_callback_signature(&self, sig: &CallbackSig) -> Result<(), String> {
         for ty in &sig.params {
-            if ty == &Ty::Void || !Self::is_scalar_llvm_type(ty) {
+            if ty == &Ty::Void || !self.is_llvm_callback_type(ty) {
                 return Err(format!(
                     "LLVM backend does not support callback signature '{}': parameter type '{}'",
                     sig.display(),
@@ -486,7 +486,7 @@ impl<'a> Emitter<'a> {
                 ));
             }
         }
-        if *sig.result != Ty::Void && !Self::is_scalar_llvm_type(&sig.result) {
+        if *sig.result != Ty::Void && !self.is_llvm_callback_type(&sig.result) {
             return Err(format!(
                 "LLVM backend does not support callback signature '{}': result type '{}'",
                 sig.display(),
@@ -494,6 +494,14 @@ impl<'a> Emitter<'a> {
             ));
         }
         Ok(())
+    }
+
+    /// Whether a type can be carried in a callback signature. This is broader
+    /// than the scalar subset: slices, `cstr`, opaque handles, marks, choices,
+    /// shapes and nested callbacks all have an LLVM representation and follow
+    /// the same C ABI as the corresponding Loi flow.
+    fn is_llvm_callback_type(&self, ty: &Ty) -> bool {
+        !matches!(ty, Ty::Void | Ty::Never | Ty::Error) && self.llvm_type(ty).is_ok()
     }
 
     fn is_scalar_llvm_type(ty: &Ty) -> bool {
@@ -581,7 +589,7 @@ impl<'a> Emitter<'a> {
                 Err("LLVM backend does not support void slice elements".to_string())
             }
             Type::Named(name, _) if name == "callback" => {
-                Err("LLVM backend does not support callback values".to_string())
+                self.validate_callback_signature(&CallbackSig::fixed())
             }
             Type::Named(name, _) if Ty::from_name(name).is_some() => Ok(()),
             Type::Named(name, _) if self.shapes.contains_key(name) => {
@@ -593,8 +601,9 @@ impl<'a> Emitter<'a> {
             Type::Generic(_, _, _) => {
                 Err("LLVM backend does not support unresolved generic declarations".to_string())
             }
-            Type::Callback { .. } => {
-                Err("LLVM backend does not support callback values".to_string())
+            Type::Callback { params, result, .. } => {
+                let sig = self.callback_sig(params, result.as_deref())?;
+                self.validate_callback_signature(&sig)
             }
         }
     }
@@ -2610,6 +2619,15 @@ impl<'a> Emitter<'a> {
                 ));
                 Ok(result)
             }
+            "read_stdin" => {
+                self.uses_file_io = true;
+                let result = self.fresh("%read_stdin");
+                self.current.line(format!(
+                    "{result} = call %LoiSlice @loi_read_stdin(i64 {}, i64 {})",
+                    span.line, span.column
+                ));
+                Ok(result)
+            }
             "read_file" => {
                 self.uses_file_io = true;
                 let arg = args
@@ -3104,6 +3122,21 @@ impl<'a> Emitter<'a> {
     fn emit_globals(&self) -> Result<String, String> {
         let mut out = String::new();
         for name in &self.global_order {
+            // `Code` values are compile-time only: they are expanded by
+            // `splice` before either backend runs and have no runtime
+            // representation, so no global slot is emitted for them.
+            if let Some(decl) = self.globals.get(name).copied()
+                && let Some(ty) = &decl.ty
+                && self.ast_type(ty).ok() == Some(crate::types::Ty::Code)
+            {
+                continue;
+            }
+            if matches!(
+                self.global_values.get(name),
+                Some(crate::const_eval::ConstValue::Code(_))
+            ) {
+                continue;
+            }
             let ty = self.global_type(name)?;
             let llvm = self.llvm_type(&ty)?;
             let symbol = format!("@loi_g_{name}");
@@ -3458,6 +3491,7 @@ impl<'a> Emitter<'a> {
             Ty::I64 | Ty::U64 | Ty::F64 | Ty::FloatLiteral => (8, 8),
             Ty::Opaque(_) => (8, 8),
             Ty::CStr => (8, 8),
+            Ty::Callback(_) => (8, 8),
             Ty::Slice(_) => (16, 8),
             Ty::Named(name) if self.shapes.contains_key(name) => {
                 if seen.iter().any(|entry| entry == name) {
@@ -4803,7 +4837,7 @@ impl<'a> Emitter<'a> {
                     Ok(match name.as_str() {
                         "sqrt" | "floor" | "ceil" | "fabs" | "pow" | "fmod" => Ty::F64,
                         "len" => Ty::U64,
-                        "read_line" | "read_file" | "format" | "fmt::" => {
+                        "read_line" | "read_stdin" | "read_file" | "format" | "fmt::" => {
                             Ty::Slice(Box::new(Ty::U8))
                         }
                         "write_file" => Ty::Bool,
@@ -4885,9 +4919,7 @@ impl<'a> Emitter<'a> {
                 Ty::Slice(element) => Ok(*element),
                 _ => Err("LLVM backend: indexing requires a slice".to_string()),
             },
-            ExprKind::Comptime(_) => {
-                Err("LLVM backend does not support 'comptime' expressions".to_string())
-            }
+            ExprKind::Comptime(inner) => Ok(self.infer(inner, None)?.concretize()),
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 Err("quote/unquote must be expanded before LLVM inference".to_string())
             }
@@ -5099,6 +5131,7 @@ const SUPPORTED_INTRINSICS: &[&str] = &[
     "format",
     "fmt::",
     "read_line",
+    "read_stdin",
     "read_file",
     "write_file",
     "len",
@@ -6157,6 +6190,100 @@ yes:
 
 no:
   ret i1 false
+}
+
+@.loi_read_stdin_oom = internal constant [28 x i8] c"out of memory reading stdin\00"
+@.loi_read_stdin_large = internal constant [25 x i8] c"stdin input is too large\00"
+@.loi_read_stdin_error = internal constant [21 x i8] c"could not read stdin\00"
+
+define %LoiSlice @loi_read_stdin(i64 %line, i64 %column) {
+entry:
+  %cap = alloca i64
+  %len = alloca i64
+  %buf = alloca ptr
+  store i64 4096, ptr %cap
+  store i64 0, ptr %len
+  %initial = call ptr @malloc(i64 4096)
+  %initial_failed = icmp eq ptr %initial, null
+  br i1 %initial_failed, label %fail_oom, label %ready
+
+ready:
+  store ptr %initial, ptr %buf
+  br label %read_loop
+
+read_loop:
+  %cur_len = load i64, ptr %len
+  %cur_cap = load i64, ptr %cap
+  %is_full = icmp eq i64 %cur_len, %cur_cap
+  br i1 %is_full, label %grow_check, label %read
+
+grow_check:
+  %too_large = icmp ugt i64 %cur_cap, 9223372036854775807
+  br i1 %too_large, label %fail_large, label %grow
+
+grow:
+  %new_cap = shl i64 %cur_cap, 1
+  %cur_buf = load ptr, ptr %buf
+  %grown = call ptr @realloc(ptr %cur_buf, i64 %new_cap)
+  %realloc_failed = icmp eq ptr %grown, null
+  br i1 %realloc_failed, label %fail_oom, label %grown_ok
+
+grown_ok:
+  store ptr %grown, ptr %buf
+  store i64 %new_cap, ptr %cap
+  br label %read
+
+read:
+  %read_buf = load ptr, ptr %buf
+  %read_len = load i64, ptr %len
+  %slot = getelementptr inbounds i8, ptr %read_buf, i64 %read_len
+  %cur_cap2 = load i64, ptr %cap
+  %remaining = sub i64 %cur_cap2, %read_len
+  %stream = load ptr, ptr @stdin
+  %count = call i64 @fread(ptr %slot, i64 1, i64 %remaining, ptr %stream)
+  %new_len = add i64 %read_len, %count
+  store i64 %new_len, ptr %len
+  %done = icmp eq i64 %count, 0
+  br i1 %done, label %finish, label %read_loop
+
+finish:
+  %finish_stream = load ptr, ptr @stdin
+  %read_error = call i32 @ferror(ptr %finish_stream)
+  %failed = icmp ne i32 %read_error, 0
+  br i1 %failed, label %fail_error, label %copy
+
+copy:
+  %copy_len = load i64, ptr %len
+  %copy_buf = load ptr, ptr %buf
+  %memory = call ptr @loi_alloc(i64 %copy_len, i64 %line, i64 %column)
+  %nonempty = icmp ne i64 %copy_len, 0
+  br i1 %nonempty, label %do_copy, label %release
+
+do_copy:
+  %copied = call ptr @memcpy(ptr %memory, ptr %copy_buf, i64 %copy_len)
+  br label %release
+
+release:
+  %old_buf = load ptr, ptr %buf
+  call void @free(ptr %old_buf)
+  %slice = insertvalue %LoiSlice undef, ptr %memory, 0
+  %result = insertvalue %LoiSlice %slice, i64 %copy_len, 1
+  ret %LoiSlice %result
+
+fail_large:
+  %large_text = getelementptr inbounds [25 x i8], ptr @.loi_read_stdin_large, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %large_text, i64 %line, i64 %column)
+  unreachable
+
+fail_oom:
+  %oom_text = getelementptr inbounds [28 x i8], ptr @.loi_read_stdin_oom, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %oom_text, i64 %line, i64 %column)
+  unreachable
+
+fail_error:
+  %error_text = getelementptr inbounds [21 x i8], ptr @.loi_read_stdin_error, i64 0, i64 0
+  call void @loi_runtime_fail(ptr %error_text, i64 %line, i64 %column)
+  unreachable
 }
 "#;
 

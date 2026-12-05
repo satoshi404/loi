@@ -498,7 +498,7 @@ These rules were added to unblock real programs and are implemented and tested. 
 - Comparisons are structural: both operands must have the same type (numeric operands of different widths coerce to their common type). A shape compares fields in declaration order; a choice compares the active variant first, then its payload; a slice compares length and then elements. `[u8]` slices compare bytes by content, not pointer identity.
 - `<`, `<=`, `>` and `>=` use the same lexicographic rule for numbers, `bool`, marks, `cstr`, shapes, choices and slices of orderable elements. `cstr` compares as a NUL-terminated byte string. `opaque` handles have identity but no order, and `callback` values are neither comparable nor orderable.
 - The checker, monomorphizer and C backend share this rule through `types::ComparisonCaps`/`ComparisonEnv`. The backend emits on-demand `loi_eq_*`/`loi_ord_*` helpers; `[u8]` keeps the `loi_slice_eq` fast path.
-- **Implementation limit:** compile-time equality (`comptime`/global initializer) is structural for slices, shapes, marks and choices, but ordering still requires numeric `ConstValue`s; ordering a composite at compile time reports `comparison requires numeric compile-time values` (see `FRICTION.md`). Runtime comparisons are unaffected.
+- Compile-time equality and ordering (`comptime`/global initializer) are structural for slices, shapes, marks and choices, matching the runtime lexicographic rule; only non-orderable types (opaque handles, callbacks, `Code`) remain unordered at compile time. Runtime comparisons are unaffected.
 
 **Builtin intrinsics and standard library**
 
@@ -1266,7 +1266,7 @@ TCP externs directly in IR, so those packages build without `--c-source`; the C
 shims remain the parity oracle. An explicit `--c-source FILE` is accepted for
 externs the IR helpers do not supply, and already-provided symbols are not
 emitted twice. Callback values use the opaque C function pointer ABI as in C11;
-`print`/`printf`, `read_line`, `format`/`fmt::`, clock and file intrinsics are
+`print`/`printf`, `read_line`, `read_stdin`, `format`/`fmt::`, clock and file intrinsics are
 lowered with the C11 templates. The canonical surface and the full rejection
 list are in `SINTAXE.md` §14; `examples/std_collections.loi`,
 `examples/std_text.loi`, `examples/std_io.loi`, `examples/meta_code.loi` and
@@ -1274,10 +1274,13 @@ list are in `SINTAXE.md` §14; `examples/std_collections.loi`,
 
 Everything outside that subset is rejected before emission with an `LLVM backend
 does not support ...` diagnostic rather than lowered approximately: indirect
-calls, callback slices, nested or non-scalar callback signatures, slices whose
-element is a callback, opaque handle or recursive user type, shapes carrying
-callbacks, unresolved generic declarations, non-constant `Code` globals and
-intrinsics without an LLVM lowering.
+calls, slices whose element is a callback, opaque handle or recursive user
+    type, shapes carrying callbacks, unresolved generic declarations and
+    intrinsics without an LLVM lowering. Callback signatures may now use
+    slices, `cstr`, opaque handles, marks, choices, shapes and nested
+    callbacks; they follow the same C ABI as the corresponding Loi flow.
+`Code`-typed globals have no runtime representation and are skipped during
+emission; their values are only consumed at compile time through `splice`.
 `build --backend llvm` accepts multiple input files and `--obj-dir` for
 multi-object builds; C-only build options are rejected with exit 2.
 

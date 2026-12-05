@@ -713,7 +713,7 @@ impl<'a> ConstEvaluator<'a> {
                 let numeric_expected = expected.filter(|ty| ty.is_numeric());
                 let left_value = self.eval_expr_env(left, numeric_expected, env)?;
                 let right_value = self.eval_expr_env(right, numeric_expected, env)?;
-                eval_binary(*op, left_value, right_value, expr.span, expected)
+                eval_binary(self, *op, left_value, right_value, expr.span, expected)
             }
             ExprKind::Cast { expr: inner, ty } => {
                 let target = self
@@ -1360,7 +1360,8 @@ fn parse_float(text: &str, span: Span) -> Result<f64, ConstError> {
         .map_err(|_| ConstError::new(span, "invalid float literal"))
 }
 
-fn eval_binary(
+fn eval_binary<'a>(
+    eval: &ConstEvaluator<'a>,
     op: BinaryOp,
     left: ConstValue,
     right: ConstValue,
@@ -1371,7 +1372,7 @@ fn eval_binary(
         BinaryOp::Eq => Ok(ConstValue::Bool(values_equal(&left, &right))),
         BinaryOp::Neq => Ok(ConstValue::Bool(!values_equal(&left, &right))),
         BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte => {
-            let ordering = compare_values(&left, &right, span)?;
+            let ordering = compare_values(eval, &left, &right, span)?;
             let value = match op {
                 BinaryOp::Lt => ordering.is_lt(),
                 BinaryOp::Lte => ordering.is_le(),
@@ -1694,7 +1695,8 @@ fn values_equal(left: &ConstValue, right: &ConstValue) -> bool {
     }
 }
 
-fn compare_values(
+fn compare_values<'a>(
+    eval: &ConstEvaluator<'a>,
     left: &ConstValue,
     right: &ConstValue,
     span: Span,
@@ -1711,6 +1713,141 @@ fn compare_values(
         return a
             .partial_cmp(&b)
             .ok_or_else(|| ConstError::new(span, "cannot compare NaN at compile time"));
+    }
+    if let (ConstValue::Bool(a), ConstValue::Bool(b)) = (left, right) {
+        return Ok(a.cmp(b));
+    }
+    if let (ConstValue::Char(a), ConstValue::Char(b)) = (left, right) {
+        return Ok(a.cmp(b));
+    }
+    // Strings / cstr: byte-wise lexicographic order.
+    match (left, right) {
+        (ConstValue::String(a), ConstValue::String(b))
+        | (ConstValue::CStr(a), ConstValue::CStr(b)) => {
+            return Ok(a.as_bytes().cmp(b.as_bytes()));
+        }
+        _ => {}
+    }
+    // Marks: variant declaration order.
+    if let (ConstValue::Mark { name: na, variant: va }, ConstValue::Mark { name: nb, variant: vb }) =
+        (left, right)
+    {
+        if na != nb {
+            return Err(ConstError::new(
+                span,
+                "comparison requires values of the same type",
+            ));
+        }
+        let decl = eval
+            .marks
+            .get(na.as_str())
+            .ok_or_else(|| ConstError::new(span, format!("unknown mark '{na}'")))?;
+        let ia = decl
+            .variants
+            .iter()
+            .position(|v| v.name == *va)
+            .ok_or_else(|| ConstError::new(span, format!("unknown variant '{va}'")))?;
+        let ib = decl
+            .variants
+            .iter()
+            .position(|v| v.name == *vb)
+            .ok_or_else(|| ConstError::new(span, format!("unknown variant '{vb}'")))?;
+        return Ok(ia.cmp(&ib));
+    }
+    // Choices: active variant first, then payload.
+    if let (
+        ConstValue::Choice {
+            name: na,
+            variant: va,
+            payload: pa,
+        },
+        ConstValue::Choice {
+            name: nb,
+            variant: vb,
+            payload: pb,
+        },
+    ) = (left, right)
+    {
+        if na != nb {
+            return Err(ConstError::new(
+                span,
+                "comparison requires values of the same type",
+            ));
+        }
+        let decl = eval
+            .choices
+            .get(na.as_str())
+            .ok_or_else(|| ConstError::new(span, format!("unknown choice '{na}'")))?;
+        let ia = decl
+            .variants
+            .iter()
+            .position(|v| v.name == *va)
+            .ok_or_else(|| ConstError::new(span, format!("unknown variant '{va}'")))?;
+        let ib = decl
+            .variants
+            .iter()
+            .position(|v| v.name == *vb)
+            .ok_or_else(|| ConstError::new(span, format!("unknown variant '{vb}'")))?;
+        if ia != ib {
+            return Ok(ia.cmp(&ib));
+        }
+        return compare_values(eval, pa, pb, span);
+    }
+    // Shapes: field-by-field in declaration order.
+    if let (
+        ConstValue::Shape {
+            name: na,
+            fields: fa,
+        },
+        ConstValue::Shape {
+            name: nb,
+            fields: fb,
+        },
+    ) = (left, right)
+    {
+        if na != nb {
+            return Err(ConstError::new(
+                span,
+                "comparison requires values of the same type",
+            ));
+        }
+        let n = fa.len().min(fb.len());
+        for i in 0..n {
+            let ord = compare_values(eval, &fa[i].1, &fb[i].1, span)?;
+            if ord != std::cmp::Ordering::Equal {
+                return Ok(ord);
+            }
+        }
+        return Ok(fa.len().cmp(&fb.len()));
+    }
+    // Slices: length first, then elements.
+    if let (
+        ConstValue::Slice {
+            element: ea,
+            values: va,
+        },
+        ConstValue::Slice {
+            element: eb,
+            values: vb,
+        },
+    ) = (left, right)
+    {
+        if ea != eb {
+            return Err(ConstError::new(
+                span,
+                "comparison requires values of the same type",
+            ));
+        }
+        if va.len() != vb.len() {
+            return Ok(va.len().cmp(&vb.len()));
+        }
+        for (a, b) in va.iter().zip(vb.iter()) {
+            let ord = compare_values(eval, a, b, span)?;
+            if ord != std::cmp::Ordering::Equal {
+                return Ok(ord);
+            }
+        }
+        return Ok(std::cmp::Ordering::Equal);
     }
     Err(ConstError::new(
         span,

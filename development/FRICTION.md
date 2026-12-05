@@ -152,11 +152,12 @@ on whole-shape needles and `sort<T>`/`binary_search<T>` declare
 priority, status, id and label. Checker, monomorphizer and C backend share the
 rule via `types::ComparisonCaps`/`ComparisonEnv`.
 
-Still open: compile-time **ordering** of non-numeric values. `const_eval`'s
-`compare_values` is numeric-only for `<`, `<=`, `>` and `>=`, so ordering a
-shape, mark or slice in a `comptime` expression or global initializer reports
-`comparison requires numeric compile-time values`; runtime comparisons are
-unaffected. Compile-time `==`/`!=` are structural for slices, shapes, marks and
+Compile-time **ordering** of non-numeric values is now supported: `const_eval`'s
+`compare_values` follows the runtime lexicographic rule for bool, marks,
+`cstr`/strings, shapes, choices and slices, so ordering a shape, mark or slice
+in a `comptime` expression or global initializer behaves like runtime. Only
+non-orderable types (opaque handles, callbacks, `Code`) remain unordered.
+Compile-time `==`/`!=` remain structural for slices, shapes, marks and
 choices (Frente 5, 2026-12-01). `min<T>`/`max<T>`/`sum<T>` still
 require numeric `T` because they perform arithmetic, not because ordering is
 unavailable.
