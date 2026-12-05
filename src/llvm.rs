@@ -24,7 +24,7 @@ use crate::types::{self, CallbackSig, Ty};
 /// scalar subset. The caller reports it with the source path and a normal
 /// frontend-style diagnostic prefix.
 pub fn generate_llvm_ir(program: &Program) -> Result<String, String> {
-    generate_llvm_ir_with(program, &HashSet::new(), None)
+    generate_llvm_ir_with(program, &HashSet::new(), None, true)
 }
 
 /// Generate LLVM IR and name the compiled source file in runtime traps.
@@ -37,6 +37,7 @@ pub fn generate_llvm_ir_with_source(
     program: &Program,
     provided_symbols: &HashSet<String>,
     source_file: Option<&str>,
+    checked_arithmetic: bool,
 ) -> Result<String, String> {
     let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
         let error = &errors[0];
@@ -60,6 +61,7 @@ pub fn generate_llvm_ir_with_source(
     // Single-file mode: always emit helpers.
     emitter.emit_helpers = true;
     emitter.source_file = source_file.map(str::to_string);
+    emitter.checked_arithmetic = checked_arithmetic;
     emitter.emit_module()
 }
 
@@ -70,8 +72,9 @@ pub fn generate_llvm_ir_with(
     program: &Program,
     provided_symbols: &HashSet<String>,
     source_file: Option<&str>,
+    checked_arithmetic: bool,
 ) -> Result<String, String> {
-    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file)
+    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file, checked_arithmetic)
 }
 
 /// Generate LLVM IR for a subset of functions (multi-file builds).
@@ -85,6 +88,7 @@ pub fn generate_llvm_ir_with_subset(
     provided_symbols: &HashSet<String>,
     defined: Option<&HashSet<String>>,
     source_file: Option<&str>,
+    checked_arithmetic: bool,
 ) -> Result<String, String> {
     let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
         let error = &errors[0];
@@ -114,6 +118,7 @@ pub fn generate_llvm_ir_with_subset(
     // Multi-file mode: only emit helpers if this unit defines "main".
     emitter.emit_helpers = !emitter.is_multi_file || emitter.defined.contains("main");
     emitter.source_file = source_file.map(str::to_string);
+    emitter.checked_arithmetic = checked_arithmetic;
     emitter.emit_module()
 }
 
@@ -259,6 +264,8 @@ struct Emitter<'a> {
     provided_symbols: HashSet<String>,
     /// Path printed by runtime traps; `None` leaves it empty.
     source_file: Option<String>,
+    /// Whether signed integer arithmetic traps on overflow.
+    checked_arithmetic: bool,
     /// Functions that should be defined in this translation unit (multi-file).
     /// If empty, all non-external functions are defined (single-file mode).
     defined: HashSet<String>,
@@ -306,6 +313,7 @@ impl<'a> Emitter<'a> {
             cmp_helpers_emitted: HashSet::new(),
             provided_symbols: provided_symbols.clone(),
             source_file: None,
+            checked_arithmetic: true,
             defined: HashSet::new(),
             emit_helpers: false,
             is_multi_file: false,
@@ -1818,7 +1826,7 @@ impl<'a> Emitter<'a> {
                 }
                 let value = self.gen_expr(operand, Some(&ty))?;
                 let llvm = self.llvm_type(&ty)?;
-                if *op == UnaryOp::Neg && is_signed(&ty) {
+                if self.checked_arithmetic && *op == UnaryOp::Neg && is_signed(&ty) {
                     let minimum = signed_min(&ty)
                         .ok_or_else(|| format!("LLVM backend cannot check negation of '{ty}'"))?;
                     let is_min = self.fresh("%neg_overflow");
@@ -4368,8 +4376,10 @@ impl<'a> Emitter<'a> {
         let result = self.fresh("%bin");
         let signed = is_signed(ty);
 
-        // Signed +, - and * trap on overflow, exactly like the C11 helpers.
-        if signed
+        // Signed +, - and * trap on overflow, exactly like the C11 helpers,
+        // unless unchecked arithmetic is enabled for this build.
+        if self.checked_arithmetic
+            && signed
             && let Some(intrinsic) = match op {
                 BinaryOp::Add => Some("sadd"),
                 BinaryOp::Sub => Some("ssub"),

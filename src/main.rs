@@ -2188,7 +2188,7 @@ fn gen_source(
 ) {
     let (program, primary) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
     let c_source =
-        generate_checked_program(&program, &primary, path, source, source_map, diagnostics);
+        generate_checked_program(&program, &primary, path, source, source_map, diagnostics, true);
     match output {
         Some(output) => {
             ensure_distinct_output(path, output);
@@ -2235,6 +2235,7 @@ fn gen_source(
             &program,
             &std::collections::HashSet::new(),
             Some(&source_file),
+            true,
         ) {
             Ok(ir) => {
                 if let Err(error) = fs::write(ir_path, ir) {
@@ -2384,7 +2385,12 @@ fn build_llvm_source(
     );
     let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
     let source_file = input_path.display().to_string();
-    let ir = match loi::generate_llvm_ir_with(&program, &provided_symbols, Some(&source_file)) {
+    let ir = match loi::generate_llvm_ir_with(
+        &program,
+        &provided_symbols,
+        Some(&source_file),
+        options.profile != Some(BuildProfile::Release),
+    ) {
         Ok(ir) => ir,
         Err(error) => {
             eprintln!("loi: {}: {error}", input_path.display());
@@ -2577,6 +2583,7 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
             &provided_symbols,
             Some(&unit_defined),
             Some(&input_path.display().to_string()),
+            options.profile != Some(BuildProfile::Release),
         ) {
             Ok(ir) => ir,
             Err(error) => {
@@ -2724,6 +2731,7 @@ fn build_source(
             &source,
             source_map,
             diagnostics,
+            profile != Some(BuildProfile::Release),
         );
         let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
         let link_sources = with_auto_c_sources(
@@ -4532,6 +4540,7 @@ fn generate_checked_program(
     source: &str,
     source_map_path: Option<&Path>,
     diagnostics: DiagnosticOptions,
+    checked_arithmetic: bool,
 ) -> String {
     report_diagnostics(
         path,
@@ -4541,7 +4550,12 @@ fn generate_checked_program(
     );
 
     let source_file = path.display().to_string();
-    match loi::generate_c_with_source(program, source_map_path, Some(&source_file)) {
+    match loi::generate_c_with_source(
+        program,
+        source_map_path,
+        Some(&source_file),
+        checked_arithmetic,
+    ) {
         Ok(c_source) => c_source,
         Err(error) => {
             eprintln!("loi: {}: {error}", path.display());

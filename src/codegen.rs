@@ -75,7 +75,7 @@ pub fn generate_c(
     program: &Program,
     source_map_path: Option<&Path>,
 ) -> Result<String, CodegenError> {
-    generate_c_with_source(program, source_map_path, None)
+    generate_c_with_source(program, source_map_path, None, true)
 }
 
 /// Lower a checked program to C, naming the source file in runtime traps.
@@ -87,6 +87,7 @@ pub fn generate_c_with_source(
     program: &Program,
     source_map_path: Option<&Path>,
     source_file: Option<&str>,
+    checked_arithmetic: bool,
 ) -> Result<String, CodegenError> {
     let expanded = expand_for_codegen(program)?;
     let (mut program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
@@ -99,6 +100,7 @@ pub fn generate_c_with_source(
     crate::optimize::optimize_program(&mut program);
     Generator::new(&program, source_map_path, None)
         .with_source_file(source_file)
+        .with_checked_arithmetic(checked_arithmetic)
         .generate()
 }
 
@@ -1186,6 +1188,12 @@ struct Generator<'a> {
     /// Path reported by runtime traps. `None` in unit tests that only inspect
     /// generated C without building a program.
     source_file: Option<String>,
+    /// Whether signed integer arithmetic traps on overflow. Release builds can
+    /// disable this to let the C compiler optimize hot arithmetic.
+    checked_arithmetic: bool,
+    /// Functions known to have no observable side effects, used to avoid
+    /// evaluation-order snapshots in generated C.
+    pure_functions: HashSet<String>,
 }
 
 impl ComparisonEnv for Generator<'_> {
@@ -1308,6 +1316,8 @@ impl<'a> Generator<'a> {
             }
         }
 
+        let pure_functions = compute_pure_functions(program);
+
         Self {
             program,
             interfaces,
@@ -1346,11 +1356,18 @@ impl<'a> Generator<'a> {
             source_map_path,
             source_map_entries: Vec::new(),
             source_file: None,
+            checked_arithmetic: true,
+            pure_functions,
         }
     }
 
     fn with_source_file(mut self, source_file: Option<&str>) -> Self {
         self.source_file = source_file.map(str::to_string);
+        self
+    }
+
+    fn with_checked_arithmetic(mut self, checked: bool) -> Self {
+        self.checked_arithmetic = checked;
         self
     }
 
@@ -1611,7 +1628,23 @@ impl<'a> Generator<'a> {
                     self.expr_has_side_effect(base) || matches!(self.ty_of(base), Ty::Choice(_))
                 }
             }
-            ExprKind::Index { .. } | ExprKind::Call { .. } | ExprKind::Alloc { .. } => true,
+            ExprKind::Index { .. } | ExprKind::Alloc { .. } => true,
+            ExprKind::Call { callee, args, .. } => {
+                if args.iter().any(|arg| self.expr_has_side_effect(&arg.value)) {
+                    true
+                } else {
+                    match &callee.kind {
+                        ExprKind::Ident(name) => {
+                            !self.pure_functions.contains(name)
+                                && !matches!(
+                                    name.as_str(),
+                                    "sqrt" | "floor" | "ceil" | "pow" | "fabs" | "fmod" | "len"
+                                )
+                        }
+                        _ => true,
+                    }
+                }
+            }
             ExprKind::Unary { operand, .. } => self.expr_has_side_effect(operand),
             ExprKind::Binary { left, right, .. } => {
                 self.expr_has_side_effect(left) || self.expr_has_side_effect(right)
@@ -3281,7 +3314,8 @@ impl<'a> Generator<'a> {
                             match integer_suffix(&result_ty) {
                                 Some(suffix)
                                     if matches!(op, AssignOp::Div | AssignOp::Mod)
-                                        || is_signed_integer(&result_ty) =>
+                                        || (is_signed_integer(&result_ty)
+                                            && self.checked_arithmetic) =>
                                 {
                                     format!(
                                         "loi_{helper}_{suffix}({lhs_expr}, {value}, {}, {})",
@@ -4021,7 +4055,8 @@ impl<'a> Generator<'a> {
                                 && let Some(suffix) = integer_suffix(&result_ty)
                             {
                                 let checked = matches!(op, BinaryOp::Div | BinaryOp::Mod)
-                                    || is_signed_integer(&result_ty);
+                                    || (is_signed_integer(&result_ty)
+                                        && self.checked_arithmetic);
                                 if checked {
                                     format!(
                                         "loi_{helper}_{suffix}({left}, {right}, {}, {})",
@@ -5507,5 +5542,119 @@ fn gen_expr(builder: &mut IrBuilder, expr: &Expr) -> Result<Reg, CodegenError> {
         ExprKind::Quote(_) | ExprKind::Unquote(_) => Err(CodegenError::new(
             "quote/unquote must be expanded before IR generation".to_string(),
         )),
+    }
+}
+
+fn compute_pure_functions(program: &Program) -> HashSet<String> {
+    let mut pure: HashSet<String> = program
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Function(decl) => Some(decl.name.clone()),
+            _ => None,
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for item in &program.items {
+            if let Item::Function(decl) = item
+                && pure.contains(&decl.name)
+                && !function_body_pure(decl, &pure)
+            {
+                pure.remove(&decl.name);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    pure
+}
+
+fn function_body_pure(decl: &FunctionDecl, pure: &HashSet<String>) -> bool {
+    block_pure(&decl.body, pure)
+}
+
+fn block_pure(block: &Block, pure: &HashSet<String>) -> bool {
+    block.statements.iter().all(|statement| stmt_pure(statement, pure))
+}
+
+fn stmt_pure(statement: &Stmt, pure: &HashSet<String>) -> bool {
+    match &statement.kind {
+        StmtKind::Let { value: Some(value), .. } => expr_pure(value, pure),
+        StmtKind::Let { value: None, .. } => true,
+        StmtKind::Assign { .. } => false,
+        StmtKind::Expr(expr) => expr_pure(expr, pure),
+        StmtKind::If {
+            condition,
+            then_block,
+            else_branch,
+        } => {
+            expr_pure(condition, pure)
+                && block_pure(then_block, pure)
+                && else_branch
+                    .as_ref()
+                    .map(|branch| else_branch_pure(branch, pure))
+                    .unwrap_or(true)
+        }
+        StmtKind::While { .. }
+        | StmtKind::ForRange { .. }
+        | StmtKind::ForEach { .. } => false,
+        StmtKind::Protect(block) => block_pure(block, pure),
+        StmtKind::Guard { value, body, .. } => {
+            expr_pure(value, pure) && block_pure(body, pure)
+        }
+        StmtKind::Return(Some(value)) => expr_pure(value, pure),
+        StmtKind::Return(None) | StmtKind::Continue | StmtKind::Break => true,
+        StmtKind::Splice(_) => false,
+    }
+}
+
+fn else_branch_pure(branch: &ElseBranch, pure: &HashSet<String>) -> bool {
+    match branch {
+        ElseBranch::Block(block) => block_pure(block, pure),
+        ElseBranch::If(statement) => stmt_pure(statement, pure),
+    }
+}
+
+fn expr_pure(expr: &Expr, pure: &HashSet<String>) -> bool {
+    match &expr.kind {
+        ExprKind::Int(_)
+        | ExprKind::Float(_)
+        | ExprKind::Bool(_)
+        | ExprKind::Char(_)
+        | ExprKind::String(_)
+        | ExprKind::Comptime(_)
+        | ExprKind::Ident(_) => true,
+        ExprKind::Member { base, .. } => expr_pure(base, pure),
+        ExprKind::Unary { operand, .. } => expr_pure(operand, pure),
+        ExprKind::Binary { left, right, .. } => {
+            expr_pure(left, pure) && expr_pure(right, pure)
+        }
+        ExprKind::Cast { expr, .. } | ExprKind::Move(expr) | ExprKind::Copy(expr) => {
+            expr_pure(expr, pure)
+        }
+        ExprKind::Call { callee, args, .. } => {
+            args.iter().all(|arg| expr_pure(&arg.value, pure))
+                && match &callee.kind {
+                    ExprKind::Ident(name) => {
+                        pure.contains(name)
+                            || matches!(
+                                name.as_str(),
+                                "sqrt" | "floor" | "ceil" | "pow" | "fabs" | "fmod" | "len"
+                            )
+                    }
+                    _ => false,
+                }
+        }
+        ExprKind::Index { .. } | ExprKind::Alloc { .. } => false,
+        ExprKind::SliceLiteral { elements, .. } => {
+            elements.iter().all(|element| expr_pure(element, pure))
+        }
+        ExprKind::InterfaceLiteral { fields, .. } => {
+            fields.iter().all(|field| expr_pure(&field.value, pure))
+        }
+        ExprKind::Quote(_) | ExprKind::Unquote(_) => true,
     }
 }
