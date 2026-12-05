@@ -3333,7 +3333,7 @@ impl<'a> Generator<'a> {
                                             _ => "uint64_t",
                                         };
                                         format!(
-                                            "(({c_type})((({unsigned_type})({lhs_expr})) {operator} ((({unsigned_type})({value}))))"
+                                            "(({c_type})((({unsigned_type})({lhs_expr})) {operator} (({unsigned_type})({value}))))"
                                         )
                                     } else {
                                         format!("(({c_type})(({lhs_expr}) {operator} ({value})))")
@@ -4086,7 +4086,7 @@ impl<'a> Generator<'a> {
                                             _ => "uint64_t",
                                         };
                                         format!(
-                                            "(({c_type})((({unsigned_type})({left})) {operator} ((({unsigned_type})({right}))))"
+                                            "(({c_type})((({unsigned_type})({left})) {operator} (({unsigned_type})({right}))))"
                                         )
                                     } else {
                                         format!("(({c_type})(({left}) {operator} ({right})))")

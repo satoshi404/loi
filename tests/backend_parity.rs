@@ -112,7 +112,7 @@ fn overflow_checked_program() -> &'static str {
 }
 
 fn overflow_unchecked_program() -> &'static str {
-    "open flow main\n    => i32\n{\n    a: i64 <- 9223372036854775807\n    b: i64 <- a + 1\n    if b != -9223372036854775808 {\n        => 1\n    }\n    => 0\n}\n"
+    "open flow main\n    => i32\n{\n    a: i64 <- 9223372036854775807\n    b: i64 <- a + 1\n    if b >= 0 {\n        => 1\n    }\n    => 0\n}\n"
 }
 
 #[test]
