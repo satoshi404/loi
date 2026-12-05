@@ -36,6 +36,7 @@ import process
 open shape BuildPlan {
     name: [u8]
     sources: vec::Vec<[u8]>
+    packages: vec::Vec<[u8]>
     libs: vec::Vec<[u8]>
     cc_flags: vec::Vec<[u8]>
     target: [u8]
@@ -109,6 +110,7 @@ open flow new
     }
     plan.name = clone(name)
     vec::new<[u8]>(-> plan.sources)
+    vec::new<[u8]>(-> plan.packages)
     vec::new<[u8]>(-> plan.libs)
     vec::new<[u8]>(-> plan.cc_flags)
     plan.target = "exe"
@@ -126,6 +128,16 @@ open flow source
         panic("loi build: source path must not be empty\n")
     }
     vec::push<[u8]>(<-> plan.sources, path)
+}
+
+open flow package
+    <-> plan: BuildPlan
+    <- path: [u8]
+{
+    if path.len == 0 {
+        panic("loi build: package path must not be empty\n")
+    }
+    vec::push<[u8]>(<-> plan.packages, path)
 }
 
 /// Add a system library. The runner forwards `--cc-flag -lNAME` to the linker.
@@ -270,7 +282,45 @@ open flow run
             eprint(fmt::("loi make: invalid mode '{}'\n", plan.mode))
             => 1
         }
-        if plan.sources.len == 0 {
+        // Convert declared C packages into Loi modules before building.
+        mut sources: vec::Vec<[u8]>
+        vec::new<[u8]>(-> sources)
+        for i in 0..plan.sources.len {
+            vec::push<[u8]>(<-> sources, vec::get<[u8]>(plan.sources, i))
+        }
+        for i in 0..plan.packages.len {
+            header <- vec::get<[u8]>(plan.packages, i)
+            if not file::path_exists(header) {
+                eprint(fmt::("loi make: missing package {}\n", header))
+                => 1
+            }
+            // Output path: packages/<header basename>.loi
+            mut out: [u8] <- str::concat("packages/", header)
+            out = str::concat(out, ".loi")
+            mut args: vec::Vec<[u8]>
+            vec::new<[u8]>(-> args)
+            vec::push<[u8]>(<-> args, "tools/bindgen/bindgen.py")
+            vec::push<[u8]>(<-> args, "--header")
+            vec::push<[u8]>(<-> args, header)
+            vec::push<[u8]>(<-> args, "--output")
+            vec::push<[u8]>(<-> args, out)
+            guard child <- process::spawn_args("python3", vec::vec_view<[u8]>(args, 0, args.len)) {
+                if not process::ok(child) {
+                    eprint("loi make: could not start bindgen\n")
+                    => 1
+                }
+                err <- process::stderr(child)
+                if err.len > 0 {
+                    eprint(err)
+                }
+                status <- process::exit_code(child)
+                if status != 0 {
+                    => status
+                }
+            }
+            vec::push<[u8]>(<-> sources, out)
+        }
+        if sources.len == 0 {
             => fail("loi make: plan has no sources\n")
         }
         output_path <- artifact_path(name, target)
@@ -283,8 +333,8 @@ open flow run
         key = hash::bytes_seeded(profile, key)
         key = hash::bytes_seeded(plan.optimize, key)
         key = hash::bytes_seeded(plan.mode, key)
-        for i in 0..plan.sources.len {
-            source_path <- vec::get<[u8]>(plan.sources, i)
+        for i in 0..sources.len {
+            source_path <- vec::get<[u8]>(sources, i)
             if not file::path_exists(source_path) {
                 eprint(fmt::("loi make: missing source {}\n", source_path))
                 => 1
@@ -321,8 +371,8 @@ open flow run
         mut args: vec::Vec<[u8]>
         vec::new<[u8]>(-> args)
         vec::push<[u8]>(<-> args, "build")
-        for i in 0..plan.sources.len {
-            vec::push<[u8]>(<-> args, vec::get<[u8]>(plan.sources, i))
+        for i in 0..sources.len {
+            vec::push<[u8]>(<-> args, vec::get<[u8]>(sources, i))
         }
         vec::push<[u8]>(<-> args, "-o")
         vec::push<[u8]>(<-> args, output_path)
