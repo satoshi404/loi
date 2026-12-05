@@ -3121,6 +3121,19 @@ impl Checker {
                         },
                     );
                 }
+                // Lightweight compile-time overflow check for constant integer
+                // operands. Runtime checked arithmetic still applies otherwise.
+                if let (Some(left_value), Some(right_value)) = (const_int(left), const_int(right)) {
+                    let overflow = match op {
+                        BinaryOp::Add => left_value.checked_add(right_value).is_none(),
+                        BinaryOp::Sub => left_value.checked_sub(right_value).is_none(),
+                        BinaryOp::Mul => left_value.checked_mul(right_value).is_none(),
+                        _ => false,
+                    };
+                    if overflow {
+                        self.error(expr.span, "integer overflow in constant expression");
+                    }
+                }
                 if is_concrete_integer(&right_ty) {
                     self.check_literal_range(left, &right_ty);
                 }
