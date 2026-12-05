@@ -134,6 +134,24 @@ fn pkg_init(name: &str) {
     println!("created loi.toml for {name}");
 }
 
+fn pkg_add(name: &str) {
+    let path = std::path::Path::new("loi.toml");
+    if !path.exists() {
+        eprintln!("loi: no loi.toml in the current directory");
+        process::exit(2);
+    }
+    let mut content = fs::read_to_string(path).unwrap_or_default();
+    if !content.ends_with('\n') {
+        content.push('\n');
+    }
+    content.push_str(&format!("{name} = \"*\"\n"));
+    if let Err(error) = fs::write(path, content) {
+        eprintln!("loi: could not update loi.toml: {error}");
+        process::exit(1);
+    }
+    println!("added dependency {name}");
+}
+
 fn pkg_list() {
     let path = std::path::Path::new("loi.toml");
     if !path.exists() {
@@ -166,6 +184,15 @@ fn main() {
             "init" => {
                 let name = options.paths.get(1).map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "package".to_string());
                 pkg_init(&name);
+                return;
+            }
+            "add" => {
+                let name = options.paths.get(1).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
+                if name.is_empty() {
+                    eprintln!("loi: pkg add requires a package name");
+                    process::exit(2);
+                }
+                pkg_add(&name);
                 return;
             }
             "list" => {
