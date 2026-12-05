@@ -228,3 +228,26 @@ fn tcc_fallback_when_missing() {
     assert!(run.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn loop_program() -> &'static str {
+    "open flow main\n    => i32\n{\n    mut total: i64 <- 0\n    mut i: i64 <- 0\n    while i < 10 {\n        total = total + i\n        i = i + 1\n    }\n    if total != 45 {\n        => 1\n    }\n    => 0\n}\n"
+}
+
+#[test]
+fn backend_loop_parity() {
+    let mut backends = vec!["c"];
+    if has_tool("clang") { backends.push("llvm"); }
+    if has_tool("tcc") { backends.push("tcc"); }
+    if backends.len() < 2 { return; }
+    let mut results = Vec::new();
+    for backend in &backends {
+        if let Some(r) = run_with_args(loop_program(), &["--backend", backend]) {
+            results.push((*backend, r));
+        }
+    }
+    assert!(results.len() >= 2);
+    let first = &results[0].1;
+    for (backend, result) in &results {
+        assert_eq!(result, first, "backend {backend} differs");
+    }
+}
