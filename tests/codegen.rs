@@ -2688,3 +2688,38 @@ fn slice_to_cstr_large_len_traps_on_overflow() {
         "generated C should have overflow check for slice_to_cstr:\n{c}"
     );
 }
+
+#[test]
+fn dead_code_after_return_is_not_generated() {
+    let source = r#"open flow main
+    => i32
+{
+    => 0
+    print_int(42)
+}
+"#;
+    let c = generated(source);
+    assert!(
+        !c.contains("loi_print_int(42)"),
+        "unreachable code after return should be eliminated:\n{c}"
+    );
+}
+
+#[test]
+fn dead_code_after_break_is_not_generated() {
+    let source = r#"open flow main
+    => i32
+{
+    for i in 0..2 {
+        break
+        print_int(7)
+    }
+    => 0
+}
+"#;
+    let c = generated(source);
+    assert!(
+        !c.contains("loi_print_int(7)"),
+        "unreachable code after break should be eliminated:\n{c}"
+    );
+}

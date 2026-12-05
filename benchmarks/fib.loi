@@ -1,0 +1,19 @@
+open flow fib
+    <- n: i64
+    => i64
+{
+    if n <= 1 {
+        => n
+    }
+    => fib(n - 1) + fib(n - 2)
+}
+
+open flow main
+    => i32
+{
+    result <- fib(35)
+    if result != 9227465 {
+        => 1
+    }
+    => 0
+}

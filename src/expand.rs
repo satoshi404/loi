@@ -285,6 +285,14 @@ fn expand_block(
 ) -> Block {
     let mut statements = Vec::new();
     for statement in &block.statements {
+        // Dead-code elimination: nothing after a terminating statement can run.
+        if matches!(
+            statement.kind,
+            StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue
+        ) {
+            statements.push(expand_stmt(evaluator, statement, errors));
+            break;
+        }
         if let StmtKind::Splice(expr) = &statement.kind {
             match evaluator.eval_expr(expr, Some(&Ty::Code)) {
                 Ok(ConstValue::Code(code)) => {
