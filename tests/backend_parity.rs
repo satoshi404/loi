@@ -251,3 +251,26 @@ fn backend_loop_parity() {
         assert_eq!(result, first, "backend {backend} differs");
     }
 }
+
+fn wrap_program() -> &'static str {
+    "open flow main\n    => i32\n{\n    mut x: i32 <- 2147483647\n    x = x + 1\n    if x != -2147483648 {\n        => 1\n    }\n    => 0\n}\n"
+}
+
+#[test]
+fn backend_wrap_parity_release() {
+    let mut backends = vec!["c"];
+    if has_tool("clang") { backends.push("llvm"); }
+    if has_tool("tcc") { backends.push("tcc"); }
+    if backends.len() < 2 { return; }
+    let mut results = Vec::new();
+    for backend in &backends {
+        if let Some(result) = run_backend(wrap_program(), backend, true) {
+            results.push((*backend, result));
+        }
+    }
+    assert!(results.len() >= 2);
+    let first = &results[0].1;
+    for (backend, result) in &results {
+        assert_eq!(result, first, "backend {backend} differs");
+    }
+}
