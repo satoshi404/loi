@@ -11,7 +11,7 @@
 <p align="center">
   <a href="https://www.rust-lang.org/"><img alt="Rust 1.88+" src="https://img.shields.io/badge/Rust-1.88%2B-orange?logo=rust"></a>
   <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
-  <img alt="Backends: C11 + LLVM" src="https://img.shields.io/badge/backends-C11%20%2B%20LLVM-informational">
+  <img alt="Backends: C11 + LLVM" src="https://img.shields.io/badge/backends-C11%20%2B%20LLVM%20%2B%20TCC-informational">
   <img alt="Edition 2024" src="https://img.shields.io/badge/edition-2024-lightgrey">
 </p>
 
@@ -81,9 +81,20 @@ cd demo
 - **LLVM** is the preferred backend for new programs and is selected with
   `--backend llvm`. It emits real LLVM IR and reuses the same checker and
   ownership model.
+- **TCC** is available with `--backend tcc` when `tcc` is installed. It uses
+  the same C11 output and is useful for fast edit/compile cycles.
+- **Auto** (`--backend auto`) benchmarks the available backends on the current
+  program and caches the fastest choice in `.loi/backend-cache`.
 
 Both backends share one front end, so diagnostics and semantics are identical
 across them.
+
+## Performance
+
+Release builds (`--release`) omit checked-integer overflow helpers in both the
+C and LLVM backends and avoid evaluation-order snapshots for pure calls, letting
+the host compiler optimize hot code. Run `tools/bench.sh` to compare backends
+on `fib`, `sum` and other programs.
 
 ## Command-line interface
 
@@ -91,7 +102,7 @@ across them.
 loi <lex|parse|fmt|check> FILE
 loi complete FILE --line N --column N
 loi gen FILE [-o out.c] [--emit-h header.h] [--emit-ir ir] [--source-map map.json]
-loi build FILE... [-o out] [--backend c|llvm] [--emit exe|obj|lib] [--debug|--release]
+loi build FILE... [-o out] [--backend c|llvm|tcc|auto] [--emit exe|obj|lib] [--debug|--release]
 loi clean FILE [-o out]
 loi init NAME
 loi make
