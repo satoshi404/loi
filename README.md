@@ -221,6 +221,11 @@ Creates and edits a `loi.toml` manifest in the current directory.
 
 ## Documentation
 
+The `loi-lsp` server supports diagnostics, completion, hover, definition,
+references, rename, symbols, semantic tokens, inlay hints, folding ranges,
+code actions and `textDocument/formatting`.
+
+
 - [`SINTAXE.md`](SINTAXE.md) — canonical syntax reference.
 - [`development/LOI_SPEC.md`](development/LOI_SPEC.md) — language design and
   rationale.
