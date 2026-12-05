@@ -5,13 +5,14 @@
 <h1 align="center">Loi</h1>
 
 <p align="center">
-  <strong>A compiled systems language with single ownership, explicit directions,\n  and lexical memory regions.</strong>
+  <strong>A compiled systems language with single ownership, explicit directions,<br>
+  and lexical memory regions.</strong>
 </p>
 
 <p align="center">
   <a href="https://www.rust-lang.org/"><img alt="Rust 1.88+" src="https://img.shields.io/badge/Rust-1.88%2B-orange?logo=rust"></a>
   <a href="LICENSE-MIT"><img alt="License: MIT OR Apache-2.0" src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue"></a>
-  <img alt="Backends: C11 + LLVM" src="https://img.shields.io/badge/backends-C11%20%2B%20LLVM%20%2B%20TCC-informational">
+  <img alt="Backends: C11 + LLVM + TCC" src="https://img.shields.io/badge/backends-C11%20%2B%20LLVM%20%2B%20TCC-informational">
   <img alt="Edition 2024" src="https://img.shields.io/badge/edition-2024-lightgrey">
 </p>
 
@@ -19,10 +20,25 @@
   <a href="SINTAXE.md">Syntax</a> &middot;
   <a href="development/LOI_SPEC.md">Spec</a> &middot;
   <a href="website/docs.html">Documentation</a> &middot;
-  <a href="examples/flow_syntax.loi">Examples</a>
+  <a href="examples/">Examples</a>
 </p>
 
 ---
+
+## Table of contents
+
+- [Overview](#overview)
+- [Quick start](#quick-start)
+- [Backends](#backends)
+- [Examples](#examples)
+- [Command-line interface](#command-line-interface)
+- [Language at a glance](#language-at-a-glance)
+- [Project workflow](#project-workflow)
+- [Packages](#packages)
+- [Repository layout](#repository-layout)
+- [Documentation](#documentation)
+- [Testing](#testing)
+- [License](#license)
 
 ## Overview
 
@@ -76,25 +92,51 @@ cd demo
 
 ## Backends
 
-- **C11** is the default backend, the reference oracle and the compatibility
-  path. It emits portable C11 and links with `cc` (or `$CC`).
-- **LLVM** is the preferred backend for new programs and is selected with
-  `--backend llvm`. It emits real LLVM IR and reuses the same checker and
-  ownership model. Requires `clang`/`llc` on `PATH` (or `$CC`).
-- **TCC** is available with `--backend tcc` when `tcc` is installed. It uses
-  the same C11 output and is useful for fast edit/compile cycles.
-- **Auto** (`--backend auto`) benchmarks the available backends on the current
-  program and caches the fastest choice in `.loi/backend-cache`.
+| Backend | Flag | Notes |
+|---|---|---|
+| C11 | `--backend c` (default) | Reference oracle; portable C11; links with `cc`/`$CC`. |
+| LLVM | `--backend llvm` | Real LLVM IR; requires `clang`/`llc` on `PATH`. |
+| TCC | `--backend tcc` | Uses C11 output; fast edit/compile cycles. |
+| Auto | `--backend auto` | Benchmarks available backends and caches the fastest in `.loi/backend-cache`. |
 
 Both backends share one front end, so diagnostics and semantics are identical
 across them.
 
-## Performance
+## Examples
 
-Release builds (`--release`) omit checked-integer overflow helpers in both the
-C and LLVM backends and avoid evaluation-order snapshots for pure calls, letting
-the host compiler optimize hot code. Run `tools/bench.sh` to compare backends
-on `fib`, `sum` and other programs.
+```sh
+# Check and run a single file
+./target/debug/loi check examples/effects.loi
+./target/debug/loi build examples/effects.loi -o effects --release
+./effects
+
+# Generate C for inspection
+./target/debug/loi gen examples/flow_syntax.loi -o out.c --emit-h out.h
+
+# LSP info
+./target/debug/loi lsp-info examples/flow_syntax.loi --line 5 --column 3 --kind hover
+```
+
+### Effects
+
+```loi
+open pure flow pure_add
+    <- a: i32
+    <- b: i32
+    => i32
+{
+    => a + b
+}
+
+open flow main
+    => i32
+{
+    => pure_add(1, 2)
+}
+```
+
+`pure` flows cannot call `io`/`alloc` flows; `io flow` and `alloc flow` force
+impurity.
 
 ## Command-line interface
 
@@ -106,6 +148,7 @@ loi build FILE... [-o out] [--backend c|llvm|tcc|auto] [--emit exe|obj|lib] [--d
 loi clean FILE [-o out]
 loi init NAME
 loi make
+loi pkg <init|add|list> ...
 ```
 
 `--lib-dir` is accepted as a legacy alias of `--stdlib-dir`.
@@ -123,8 +166,8 @@ Every mode accepts `--error-format human|short|json` and `--color auto|always|ne
   brackets, movement uses arrows.
 - Slices are `[T]`, strings are `[u8]`, and indexing is bounds-checked.
 - `protect` is a growable bump arena. `--arena-size` sets the initial chunk.
-- Signed integer arithmetic traps on overflow; unsigned arithmetic wraps at its
-  declared width.
+- Signed integer arithmetic traps on overflow in debug; unsigned arithmetic wraps
+  at its declared width. Release builds omit checked-integer helpers.
 - Operands, arguments and assignment are evaluated strictly left to right;
   `and` and `or` short-circuit.
 - `read_file`, `write_file`, `read_stdin` and `read_line` cover whole-file and
@@ -138,6 +181,30 @@ Every mode accepts `--error-format human|short|json` and `--color auto|always|ne
 
 Start with [`SINTAXE.md`](SINTAXE.md) for the canonical surface and
 [`examples/flow_syntax.loi`](examples/flow_syntax.loi) for a complete tour.
+
+## Project workflow
+
+```sh
+./target/debug/loi init myapp
+cd myapp
+# edit src/main.loi and build.loi
+../target/debug/loi make          # incremental, cached
+../target/debug/loi make          # up to date
+../target/debug/loi clean src/main.loi -o output/myapp
+```
+
+`loi make` caches the compiled runner in `.loi/make-runner` keyed by source and
+dependency hashes.
+
+## Packages
+
+```sh
+loi pkg init mypackage
+loi pkg add depname
+loi pkg list
+```
+
+Creates and edits a `loi.toml` manifest in the current directory.
 
 ## Repository layout
 
@@ -183,4 +250,4 @@ Compile-and-run tests are skipped when `cc` is unavailable.
 
 ## License
 
-MIT OR Apache-2.0.
+Dual-licensed under MIT or Apache-2.0. See `LICENSE-MIT` and `LICENSE-APACHE`.
