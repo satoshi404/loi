@@ -509,7 +509,7 @@ impl Checker {
         message: impl Into<String>,
         suggestion: impl Into<String>,
     ) {
-        let mut diagnostic = Diagnostic::from_error(message, span);
+        let mut diagnostic = Diagnostic::from_error(message, span).with_label("here");
         diagnostic = diagnostic.with_help(format!("try {}", suggestion.into()));
         self.diagnostics.push(diagnostic);
     }
@@ -521,7 +521,7 @@ impl Checker {
         message: impl Into<String>,
         instead: impl Into<String>,
     ) {
-        let mut diagnostic = Diagnostic::from_error(message, span);
+        let mut diagnostic = Diagnostic::from_error(message, span).with_label("here");
         diagnostic = diagnostic.with_help(format!("use {} instead", instead.into()));
         self.diagnostics.push(diagnostic);
     }
@@ -533,14 +533,14 @@ impl Checker {
         message: impl Into<String>,
         init: impl Into<String>,
     ) {
-        let mut diagnostic = Diagnostic::from_error(message, span);
+        let mut diagnostic = Diagnostic::from_error(message, span).with_label("here");
         diagnostic = diagnostic.with_help(format!("initialize with {}", init.into()));
         self.diagnostics.push(diagnostic);
     }
 
     /// Report an error with a "Cast to" suggestion.
     fn error_cast_to(&mut self, span: Span, message: impl Into<String>, cast: impl Into<String>) {
-        let mut diagnostic = Diagnostic::from_error(message, span);
+        let mut diagnostic = Diagnostic::from_error(message, span).with_label("here");
         diagnostic = diagnostic.with_help(format!("cast to {}", cast.into()));
         self.diagnostics.push(diagnostic);
     }
@@ -554,7 +554,7 @@ impl Checker {
         name: &str,
         namespace: NameSpace,
     ) {
-        let mut diagnostic = Diagnostic::from_error(message, span);
+        let mut diagnostic = Diagnostic::from_error(message, span).with_label("here");
         if let Some(suggestion) = self.name_suggestion(name, namespace) {
             diagnostic = diagnostic.with_help(format!("did you mean '{suggestion}'?"));
         }
