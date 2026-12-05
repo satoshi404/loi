@@ -264,6 +264,7 @@ enum BuildKind {
 enum BuildProfile {
     Debug,
     Release,
+    Size,
 }
 
 impl BuildProfile {
@@ -271,6 +272,7 @@ impl BuildProfile {
         match self {
             Self::Debug => "-g",
             Self::Release => "-O2",
+            Self::Size => "-Os",
         }
     }
 }
@@ -532,6 +534,26 @@ impl Options {
                 }
                 "--release" => {
                     if profile.replace(BuildProfile::Release).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--profile" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--profile' requires 'debug', 'release' or 'size'");
+                        process::exit(2);
+                    };
+                    let parsed = match value.as_str() {
+                        "debug" => BuildProfile::Debug,
+                        "release" => BuildProfile::Release,
+                        "size" => BuildProfile::Size,
+                        _ => {
+                            eprintln!("loi: unknown profile '{value}' (expected 'debug', 'release' or 'size')");
+                            process::exit(2);
+                        }
+                    };
+                    if profile.replace(parsed).is_some() {
                         eprintln!("loi: build profile specified more than once");
                         process::exit(2);
                     }
@@ -2406,7 +2428,7 @@ fn build_llvm_source(
         &program,
         &provided_symbols,
         Some(&source_file),
-        options.profile != Some(BuildProfile::Release),
+        options.profile != Some(BuildProfile::Debug),
     ) {
         Ok(ir) => ir,
         Err(error) => {
@@ -2748,7 +2770,7 @@ fn build_source(
             &source,
             source_map,
             diagnostics,
-            profile != Some(BuildProfile::Release),
+            profile != Some(BuildProfile::Debug),
         );
         let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
         let link_sources = with_auto_c_sources(
@@ -3814,6 +3836,7 @@ fn build_fingerprint(
             None => 0,
             Some(BuildProfile::Debug) => 1,
             Some(BuildProfile::Release) => 2,
+            Some(BuildProfile::Size) => 3,
         }],
     );
     for flag in cc_flags {
@@ -4797,10 +4820,10 @@ fn write_cached_backend(key: &str, backend: &str) {
 
 fn resolve_auto_backend(options: &Options, primary_path: &std::path::Path) -> String {
     let available = available_backends();
-    let profile = if options.profile == Some(BuildProfile::Release) {
-        "release"
-    } else {
-        "debug"
+    let profile = match options.profile {
+        Some(BuildProfile::Release) => "release",
+        Some(BuildProfile::Size) => "size",
+        _ => "debug",
     };
     let key_input = format!(
         "{}\n{}\n{}",
@@ -4839,8 +4862,10 @@ fn resolve_auto_backend(options: &Options, primary_path: &std::path::Path) -> St
             .arg(backend)
             .arg("-o")
             .arg(&output);
-        if options.profile == Some(BuildProfile::Release) {
-            command.arg("--release");
+        match options.profile {
+            Some(BuildProfile::Release) => { command.arg("--release"); }
+            Some(BuildProfile::Size) => { command.arg("--profile").arg("size"); }
+            _ => {}
         }
         let compile_start = std::time::Instant::now();
         let compile = command.output();
