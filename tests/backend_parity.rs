@@ -1,0 +1,108 @@
+use std::fs;
+use std::process::Command;
+
+fn loi() -> std::path::PathBuf {
+    std::path::PathBuf::from(env!("CARGO_BIN_EXE_loi"))
+}
+
+fn has_tool(name: &str) -> bool {
+    Command::new(name)
+        .arg(if name == "tcc" { "-version" } else { "--version" })
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn run_backend(source: &str, backend: &str, release: bool) -> Option<(i32, String)> {
+    let dir = std::env::temp_dir().join(format!(
+        "loi-parity-{}-{}",
+        backend,
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).ok()?;
+    let input = dir.join("program.loi");
+    let output = dir.join("program");
+    fs::write(&input, source).ok()?;
+
+    let mut build = Command::new(loi());
+    build
+        .arg("build")
+        .arg(&input)
+        .arg("--backend")
+        .arg(backend)
+        .arg("-o")
+        .arg(&output);
+    if release {
+        build.arg("--release");
+    }
+    let build_status = build.output().ok()?;
+    if !build_status.status.success() {
+        let _ = fs::remove_dir_all(&dir);
+        return None;
+    }
+
+    let run = Command::new(&output).output().ok()?;
+    let stdout = String::from_utf8_lossy(&run.stdout).to_string();
+    let code = run.status.code().unwrap_or(-1);
+    let _ = fs::remove_dir_all(&dir);
+    Some((code, stdout))
+}
+
+fn parity_program() -> &'static str {
+    "open flow main\n    => i32\n{\n    a <- 1 + 2 * 3\n    if a != 7 {\n        => 1\n    }\n    => 0\n}\n"
+}
+
+#[test]
+fn backend_parity_debug() {
+    let mut backends = vec!["c"];
+    if has_tool("clang") {
+        backends.push("llvm");
+    }
+    if has_tool("tcc") {
+        backends.push("tcc");
+    }
+    if backends.len() < 2 {
+        return;
+    }
+
+    let mut results = Vec::new();
+    for backend in &backends {
+        if let Some(result) = run_backend(parity_program(), backend, false) {
+            results.push((*backend, result));
+        }
+    }
+    assert!(results.len() >= 2);
+    let first = &results[0].1;
+    for (backend, result) in &results {
+        assert_eq!(result, first, "backend {backend} differs");
+    }
+}
+
+#[test]
+fn backend_parity_release() {
+    let mut backends = vec!["c"];
+    if has_tool("clang") {
+        backends.push("llvm");
+    }
+    if has_tool("tcc") {
+        backends.push("tcc");
+    }
+    if backends.len() < 2 {
+        return;
+    }
+
+    let mut results = Vec::new();
+    for backend in &backends {
+        if let Some(result) = run_backend(parity_program(), backend, true) {
+            results.push((*backend, result));
+        }
+    }
+    assert!(results.len() >= 2);
+    let first = &results[0].1;
+    for (backend, result) in &results {
+        assert_eq!(result, first, "backend {backend} differs");
+    }
+}
