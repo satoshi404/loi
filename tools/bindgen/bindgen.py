@@ -656,11 +656,30 @@ class Bindgen:
                 record.unsafe_reason = "anonymous field"
                 record.shape_state = 0
                 return None
-            mapped = self.map_field_type(declared.qual_type)
+            qual_type = declared.qual_type
+            # Expand fixed-size arrays into indexed fields so the mirror
+            # struct keeps the same size and alignment as the C struct.
+            import re
+            arr_match = re.search(r"(.+?)\[(\d+)\]", qual_type)
+            if arr_match and "[" in qual_type:
+                elem_type = arr_match.group(1).strip()
+                count = int(arr_match.group(2))
+                for i in range(count):
+                    mapped = self.map_field_type(elem_type)
+                    if mapped is None:
+                        record.unsafe_reason = (
+                            f"field '{declared.name}' has unsupported type "
+                            f"'{qual_type}'"
+                        )
+                        record.shape_state = 0
+                        return None
+                    fields.append((sanitize(f"{declared.name}_{i}", used), mapped))
+                continue
+            mapped = self.map_field_type(qual_type)
             if mapped is None:
                 record.unsafe_reason = (
                     f"field '{declared.name}' has unsupported type "
-                    f"'{declared.qual_type}'"
+                    f"'{qual_type}'"
                 )
                 record.shape_state = 0
                 return None
@@ -694,8 +713,12 @@ class Bindgen:
 
     def map_field_type(self, qual_type: str) -> Optional[Mapped]:
         qual_type = self.expand_pointer_alias(qual_type)
+        cleaned = strip_attributes(qual_type)
         base, pointers = base_and_pointers(qual_type)
-        if "(*" in strip_attributes(qual_type) or "(*" in qual_type:
+        if "(*" in cleaned or "(*" in qual_type:
+            cb = self.parse_function_pointer(cleaned, "field", "field")
+            if cb is not None:
+                return cb
             return None
         if pointers:
             if pointers > 1:
@@ -860,7 +883,14 @@ class Bindgen:
         if ret_c == "void":
             ret_loi = "void"
         else:
-            ret_loi = self.c_type_to_loi(ret_c)
+            rbase, rptrs = base_and_pointers(strip_attributes(ret_c))
+            if rptrs > 0:
+                if rbase == "char":
+                    ret_loi = "cstr"
+                else:
+                    ret_loi = "VoidPtr"
+            else:
+                ret_loi = self.c_type_to_loi(ret_c)
             if ret_loi is None:
                 self.skips.append(
                     f"{function_name}: parameter '{param_name}' callback has unsupported return type '{ret_c}'"
@@ -872,7 +902,14 @@ class Bindgen:
             param_lois = []
             for part in [p.strip() for p in params_c.split(",")]:
                 # drop parameter names if present: keep type tokens heuristically
-                loi = self.c_type_to_loi(part)
+                pbase, pptrs = base_and_pointers(strip_attributes(part))
+                if pptrs > 0:
+                    if pbase == "char":
+                        loi = "cstr"
+                    else:
+                        loi = "VoidPtr"
+                else:
+                    loi = self.c_type_to_loi(part)
                 if loi is None:
                     self.skips.append(
                         f"{function_name}: parameter '{param_name}' callback has unsupported param type '{part}'"
@@ -1251,7 +1288,18 @@ class Bindgen:
             lines.append(f"typedef struct {mirror} {mirror};")
             lines.append(f"struct {mirror} {{")
             for field_name, mapped in record.shape_fields or []:
-                lines.append(f"    {mapped.c} loi_f_{field_name};")
+                if mapped.kind == "callback":
+                    # A struct field cannot be declared as a bare function
+                    # pointer type; spell out the declarator.
+                    c_type = re.sub(
+                        r"\(\s*\*\s*\)",
+                        f"(*loi_f_{field_name})",
+                        mapped.c,
+                        count=1,
+                    )
+                    lines.append(f"    {c_type};")
+                else:
+                    lines.append(f"    {mapped.c} loi_f_{field_name};")
             lines.append("};")
             lines.append(
                 f"_Static_assert(sizeof({mirror}) == sizeof({c_name}), "

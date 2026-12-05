@@ -1,0 +1,31 @@
+// Minimal Sokol window smoke test using the generated sokol_app binding.
+//
+// Build:
+//   loi build examples/sokol_window.loi \
+//       -o /tmp/sokol_window \
+//       --c-source vendor/sokol/sokol_app_shim.c \
+//       --c-source examples/sokol_window_shim.c \
+//       --cc-flag -DSOKOL_IMPL \
+//       --cc-flag -D_POSIX_C_SOURCE=199309L \
+//       --cc-flag -lX11 --cc-flag -lGL --cc-flag -lpthread --cc-flag -ldl --cc-flag -lm
+
+open import sokol::sokol_app
+
+extern flow sokol_window_run
+    <- init: callback() => void
+    <- frame: callback() => void
+
+flow init
+{
+}
+
+flow frame
+{
+}
+
+open flow main
+    => i32
+{
+    sokol_window_run(callback(init), callback(frame))
+    => 0
+}
