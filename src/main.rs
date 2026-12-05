@@ -1218,9 +1218,17 @@ fn make_project() {
     let key_file = cache_dir.join("make-runner.key");
 
     fn metadata_key(path: &Path) -> String {
+        let content_hash = fs::read(path)
+            .map(|bytes| {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                bytes.hash(&mut hasher);
+                format!("{:x}", hasher.finish())
+            })
+            .unwrap_or_default();
         match fs::metadata(path) {
             Ok(m) => format!(
-                "{}:{}:{}",
+                "{}:{}:{}:{}",
                 m.len(),
                 m.modified()
                     .map(|t| t
@@ -1228,9 +1236,10 @@ fn make_project() {
                         .map(|d| d.as_secs())
                         .unwrap_or(0))
                     .unwrap_or(0),
+                content_hash,
                 path.display()
             ),
-            Err(_) => String::new(),
+            Err(_) => content_hash,
         }
     }
 
