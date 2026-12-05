@@ -164,8 +164,13 @@ fn main() {
             return;
         }
         if resolved_backend == "tcc" {
-            unsafe {
-                std::env::set_var("CC", "tcc");
+            if !command_available("tcc") {
+                eprintln!("loi: 'tcc' not found; falling back to the C backend");
+                // fall through to C pipeline with the default compiler
+            } else {
+                unsafe {
+                    std::env::set_var("CC", "tcc");
+                }
             }
         }
     }
