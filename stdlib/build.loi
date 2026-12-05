@@ -36,6 +36,7 @@ import process
 open shape BuildPlan {
     name: [u8]
     sources: vec::Vec<[u8]>
+    packages: vec::Vec<[u8]>
     libs: vec::Vec<[u8]>
     cc_flags: vec::Vec<[u8]>
     target: [u8]
@@ -109,6 +110,7 @@ open flow new
     }
     plan.name = clone(name)
     vec::new<[u8]>(-> plan.sources)
+    vec::new<[u8]>(-> plan.packages)
     vec::new<[u8]>(-> plan.libs)
     vec::new<[u8]>(-> plan.cc_flags)
     plan.target = "exe"
@@ -126,6 +128,16 @@ open flow source
         panic("loi build: source path must not be empty\n")
     }
     vec::push<[u8]>(<-> plan.sources, path)
+}
+
+open flow package
+    <-> plan: BuildPlan
+    <- path: [u8]
+{
+    if path.len == 0 {
+        panic("loi build: package path must not be empty\n")
+    }
+    vec::push<[u8]>(<-> plan.packages, path)
 }
 
 /// Add a system library. The runner forwards `--cc-flag -lNAME` to the linker.
