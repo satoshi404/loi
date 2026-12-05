@@ -1,0 +1,9 @@
+// Minimal Sokol import smoke test.
+open import "../vendor/sokol/loi/sokol_time.loi"
+
+open flow main
+    => i32
+{
+    t <- stm_now()
+    => 0
+}
