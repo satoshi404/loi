@@ -3287,6 +3287,14 @@ impl Checker {
                 ty
             }
             ExprKind::Index { base, index } => {
+                if let Some(idx) = const_int(index) {
+                    if let ExprKind::SliceLiteral { elements, .. } = &base.kind {
+                        let len = elements.len() as i128;
+                        if idx < 0 || idx >= len {
+                            self.error(index.span, format!("slice index {idx} is out of bounds for length {len}"));
+                        }
+                    }
+                }
                 let base_ty = self.check_base_type(base);
                 let index_ty = self.check_expr(index);
                 let ty = self.check_index(&base_ty, index, &index_ty, expr.span);
@@ -4987,6 +4995,7 @@ impl Checker {
         if const_int(index).is_some_and(|value| value < 0) {
             self.error(index.span, "slice index cannot be negative");
         }
+
         element
     }
 
