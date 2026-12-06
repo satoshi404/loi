@@ -33,6 +33,9 @@ open import "../stdlib/process.loi"
 open import "../stdlib/std.loi"
 
 open import "../stdlib/string.loi"
+import "../stdlib/string.loi" as str
+
+import "../stdlib/std/convert.loi" as convert
 
 open import "../stdlib/vec.loi" as vec
 
@@ -613,7 +616,7 @@ open flow dispatch
     => bool
 {
     if eq(request.method, "initialize") {
-        send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
+        send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
         => true
     }
     if eq(request.method, "shutdown") {
@@ -703,6 +706,10 @@ open flow dispatch
         info_for_doc(request, "foldingRange")
         => true
     }
+    if eq(request.method, "textDocument/formatting") {
+        format_for(request)
+        => true
+    }
     if eq(request.method, "textDocument/codeAction") {
         send_result(request.id, "[]")
         => true
@@ -713,6 +720,98 @@ open flow dispatch
     }
     send_error(request.id, -32601, "Method not found")
     => true
+}
+
+open flow json_escape_bytes
+    <- input: [u8]
+    -> out: Vec<u8>
+{
+    vec::new<u8>(-> out)
+    mut at: u64 <- 0
+    while at < input.len {
+        b <- input[at]
+        if b == 34 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 34)
+        } else if b == 92 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 92)
+        } else if b == 10 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 110)
+        } else if b == 13 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 114)
+        } else if b == 9 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 116)
+        } else {
+            push<u8>(<-> out, b)
+        }
+        at = at + 1
+    }
+}
+
+open flow format_for
+    <- request: JsonRpcRequest
+{
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        send_result(request.id, "[]")
+        =>
+    }
+    document <- object_get(request.doc, params, "textDocument")
+    if document < 0 or kind(request.doc, document) != JsonKind.Object {
+        send_result(request.id, "[]")
+        =>
+    }
+    uri_node <- object_get(request.doc, document, "uri")
+    if uri_node < 0 {
+        send_result(request.id, "[]")
+        =>
+    }
+    uri <- json_string(request.doc, uri_node)
+    cache <- completion_cache_path(uri)
+    text <- read_document(cache)
+    mut compiler: [u8] <- env("LOI_COMPILER")
+    if compiler.len == 0 {
+        compiler = "loi"
+    }
+    mut args: Vec<[u8]>
+    vec::new<[u8]>(-> args)
+    push<[u8]>(<-> args, "fmt")
+    push<[u8]>(<-> args, cache)
+    guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        formatted <- stdout(child)
+        mut lines: u64 <- 1
+        mut last_len: u64 <- 0
+        mut at: u64 <- 0
+        while at < text.len {
+            if text[at] == 10 {
+                lines = lines + 1
+                last_len = 0
+            } else {
+                last_len = last_len + 1
+            }
+            at = at + 1
+        }
+        if text.len == 0 {
+            lines = 1
+            last_len = 0
+        }
+        end_line <- lines - 1
+        mut escaped: Vec<u8>
+        json_escape_bytes(formatted, -> escaped)
+        mut p1: [u8] <- str::concat("[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":", convert::u64_to_bytes(end_line))
+        mut p2: [u8] <- str::concat(",\"character\":", convert::u64_to_bytes(last_len))
+        mut p3: [u8] <- "},\"newText\":\""
+        mut ev: [u8] <- vec_view<u8>(escaped, 0, escaped.len)
+        mut result: [u8] <- str::concat(str::concat(str::concat(str::concat(p1, p2), p3), ev), "\"}]")
+        send_result(request.id, result)
+        =>
+    }
+    send_result(request.id, "[]")
 }
 
 open flow main

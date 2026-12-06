@@ -108,67 +108,69 @@ open flow step_ball
 open flow main
     => i32
 {
-    width <- 800
-    height <- 450
-    InitWindow(width, height, "Loi + raylib na web")
-    SetTargetFPS(60)
-    ink: Color <- Color { r: 232, g: 236, b: 248, a: 255 }
-    hint: cstr <- "clique: criar bola | espaco: pausa | R: reinicia | setas: cor"
-    protect {
-        mut balls: [Ball]
-        alloc(-> balls, Ball, 64)
-        mut count: i32 <- 3
-        mut tone: i32 <- 0
-        mut paused: bool <- false
-        spawn(-> balls[0], 400.0, 120.0, 0)
-        spawn(-> balls[1], 250.0, 180.0, 1)
-        spawn(-> balls[2], 550.0, 200.0, 2)
-        while not WindowShouldClose() {
-            dt <- GetFrameTime()
-            if IsKeyPressed(KEY_SPACE) {
-                paused = not paused
-            }
-            if IsKeyPressed(KEY_R) {
-                count <- 3
-            }
-            if IsKeyPressed(KEY_LEFT) {
-                tone <- 0
-            }
-            if IsKeyPressed(KEY_DOWN) {
-                tone <- 1
-            }
-            if IsKeyPressed(KEY_UP) {
-                tone <- 2
-            }
-            if IsKeyPressed(KEY_RIGHT) {
-                tone <- 3
-            }
-            if IsMouseButtonPressed(MOUSE_BUTTON_LEFT) {
-                if count < 64 {
-                    spawn(-> balls[count], GetMouseX() as f32, GetMouseY() as f32, tone)
-                    count += 1
+    unsafe {
+        width <- 800
+        height <- 450
+        InitWindow(width, height, "Loi + raylib na web")
+        SetTargetFPS(60)
+        ink: Color <- Color { r: 232, g: 236, b: 248, a: 255 }
+        hint: cstr <- "clique: criar bola | espaco: pausa | R: reinicia | setas: cor"
+        protect {
+            mut balls: [Ball]
+            alloc(-> balls, Ball, 64)
+            mut count: i32 <- 3
+            mut tone: i32 <- 0
+            mut paused: bool <- false
+            spawn(-> balls[0], 400.0, 120.0, 0)
+            spawn(-> balls[1], 250.0, 180.0, 1)
+            spawn(-> balls[2], 550.0, 200.0, 2)
+            while not WindowShouldClose() {
+                dt <- GetFrameTime()
+                if IsKeyPressed(KEY_SPACE) {
+                    paused = not paused
                 }
-            }
-            if not paused {
+                if IsKeyPressed(KEY_R) {
+                    count <- 3
+                }
+                if IsKeyPressed(KEY_LEFT) {
+                    tone <- 0
+                }
+                if IsKeyPressed(KEY_DOWN) {
+                    tone <- 1
+                }
+                if IsKeyPressed(KEY_UP) {
+                    tone <- 2
+                }
+                if IsKeyPressed(KEY_RIGHT) {
+                    tone <- 3
+                }
+                if IsMouseButtonPressed(MOUSE_BUTTON_LEFT) {
+                    if count < 64 {
+                        spawn(-> balls[count], GetMouseX() as f32, GetMouseY() as f32, tone)
+                        count += 1
+                    }
+                }
+                if not paused {
+                    for i in 0..count {
+                        step_ball(<-> balls[i], dt, width, height)
+                    }
+                }
+                BeginDrawing()
+                ClearBackground(bg_color(tone))
                 for i in 0..count {
-                    step_ball(<-> balls[i], dt, width, height)
+                    b <- clone(balls[i])
+                    DrawCircle(b.x as i32, b.y as i32, b.radius, ball_color(b.tone))
                 }
+                DrawText(hint, 10, 10, 14, ink)
+                DrawText(tone_name(tone), 10, 30, 14, ball_color(tone))
+                if paused {
+                    DrawText("PAUSADO", 10, 50, 14, ink)
+                }
+                DrawFPS(10, height - 24)
+                EndDrawing()
             }
-            BeginDrawing()
-            ClearBackground(bg_color(tone))
-            for i in 0..count {
-                b <- clone(balls[i])
-                DrawCircle(b.x as i32, b.y as i32, b.radius, ball_color(b.tone))
-            }
-            DrawText(hint, 10, 10, 14, ink)
-            DrawText(tone_name(tone), 10, 30, 14, ball_color(tone))
-            if paused {
-                DrawText("PAUSADO", 10, 50, 14, ink)
-            }
-            DrawFPS(10, height - 24)
-            EndDrawing()
         }
+        CloseWindow()
+        => 0
     }
-    CloseWindow()
-    => 0
 }

@@ -55,7 +55,9 @@ open flow file_release
     <-> file: File
 {
     if file.fd >= 0 {
-        _ <- loi_io_close(file.fd)
+        unsafe {
+            _ <- loi_io_close(file.fd)
+        }
         file.fd = -1
     }
 }
@@ -67,7 +69,9 @@ open flow path_exists
     <- path: [u8]
     => bool
 {
-    => loi_os_path_exists(path)
+    unsafe {
+        => loi_os_path_exists(path)
+    }
 }
 
 /// Open a file for reading. Returns a handle with `fd` -1 on failure.
@@ -75,7 +79,9 @@ open flow open_read
     <- path: cstr
     => File
 {
-    => File { fd: loi_io_open(path, 0) }
+    unsafe {
+        => File { fd: loi_io_open(path, 0) }
+    }
 }
 
 /// Open (or create and truncate) a file for writing.
@@ -83,7 +89,9 @@ open flow open_write
     <- path: cstr
     => File
 {
-    => File { fd: loi_io_open(path, 1) }
+    unsafe {
+        => File { fd: loi_io_open(path, 1) }
+    }
 }
 
 /// Read into the caller's buffer. Returns the byte count, or -1 on error or
@@ -96,7 +104,9 @@ open flow read
     if file.fd < 0 {
         => -1
     }
-    => loi_io_read(file.fd, <-> data)
+    unsafe {
+        => loi_io_read(file.fd, <-> data)
+    }
 }
 
 /// Write every byte of `data`; returns the byte count, or -1 on error.
@@ -108,5 +118,7 @@ open flow write
     if file.fd < 0 {
         => -1
     }
-    => loi_io_write(file.fd, data)
+    unsafe {
+        => loi_io_write(file.fd, data)
+    }
 }

@@ -33,7 +33,9 @@ open flow write_document
     <- text: [u8]
     => bool
 {
-    => loi_lsp_write_document(path, text) >= 0
+    unsafe {
+        => loi_lsp_write_document(path, text) >= 0
+    }
 }
 
 /// Delete a shadow written by `write_document`. Returns false when the
@@ -42,7 +44,9 @@ open flow remove_document
     <- path: [u8]
     => bool
 {
-    => loi_lsp_remove_document(path) == 0
+    unsafe {
+        => loi_lsp_remove_document(path) == 0
+    }
 }
 
 /// Read a document cache written by `write_document`. The caller's active

@@ -32,9 +32,11 @@ flow max
 flow main
     => i32
 {
-    sum <- reduce_range(1, 5, callback(add))
-    print_int(sum)
-    largest <- reduce_range(1, 5, callback(max))
-    print_int(largest)
-    => 0
+    protect {
+        sum <- reduce_range(1, 5, callback(add))
+        print_int(sum)
+        largest <- reduce_range(1, 5, callback(max))
+        print_int(largest)
+        => 0
+    }
 }

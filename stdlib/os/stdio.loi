@@ -3,7 +3,8 @@
 //! Unlike `read_stdin()`, which waits for EOF, these helpers stop as soon as
 //! the requested number of bytes has been read. That makes them suitable for
 //! length-prefixed protocols such as LSP. All calls use the C stdio streams,
-//! so the same buffer backs `print`, `printf` and these flows.
+//! so the same buffer backs `print`, `printf` and these flows. Each shim call
+//! sits in an explicit `unsafe` block at the FFI edge.
 //!
 //! Import explicitly and compile the matching shim:
 //!
@@ -31,7 +32,9 @@ open flow read_exact
     <-> data: [u8]
     => i64
 {
-    => loi_stdio_read_exact(<-> data)
+    unsafe {
+        => loi_stdio_read_exact(<-> data)
+    }
 }
 
 /// Write every byte of `data` to stdout. Returns the byte count, or -1 on
@@ -41,11 +44,15 @@ open flow write_all
     <- data: [u8]
     => i64
 {
-    => loi_stdio_write_all(data)
+    unsafe {
+        => loi_stdio_write_all(data)
+    }
 }
 
 /// Flush stdout. Framed protocols need this before waiting for the next
 /// request: C stdio buffers output when stdout is a pipe.
 open flow flush {
-    loi_stdio_flush()
+    unsafe {
+        loi_stdio_flush()
+    }
 }

@@ -502,7 +502,10 @@ flow task_install
         panic(fmt::("install source '{}' does not exist\n", source))
     }
     cache::ensure_parent(output)
-    status <- loi_build_copy(source, output)
+    mut status: i32 <- 0
+    unsafe {
+        status = loi_build_copy(source, output)
+    }
     if status != 0 {
         panic(fmt::("could not install '{}'\n", output))
     }
@@ -517,7 +520,10 @@ flow task_clean
     mut at: u64 <- 0
     while at < task.outputs.len {
         path <- cache::full_path(p, vec::get<[u8]>(task.outputs, at))
-        status <- loi_build_remove(path)
+        mut status: i32 <- 0
+        unsafe {
+            status = loi_build_remove(path)
+        }
         if status != 0 {
             panic(fmt::("could not clean '{}'\n", path))
         }

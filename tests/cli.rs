@@ -1170,7 +1170,7 @@ fn build_resolves_libraries_passed_through_cc_flag() {
     let input = dir.join("program.loi");
     fs::write(
         &input,
-        "extern flow foo_value\n    => i32\n\nflow main\n    => i32\n{\n    => foo_value() - 7\n}\n",
+        "extern flow foo_value\n    => i32\n\nflow main\n    => i32\n{\n    mut value: i32 <- 0\n    unsafe {\n        value = foo_value()\n    }\n    => value - 7\n}\n",
     )
     .expect("program should be writable");
     let executable = dir.join("program");
@@ -1735,9 +1735,18 @@ fn build_links_a_c_source_for_extern_flows() {
              => i32\n\
          {\n\
              mut h: Handle\n\
-             h = shim_make(41)\n\
-             mut value: i32 <- shim_value(h)\n\
-             if shim_text_len(\"loi\") != 3 {\n\
+             unsafe {\n\
+                 h = shim_make(41)\n\
+             }\n\
+             mut value: i32 <- 0\n\
+             unsafe {\n\
+                 value = shim_value(h)\n\
+             }\n\
+             mut text_len: i32 <- 0\n\
+             unsafe {\n\
+                 text_len = shim_text_len(\"loi\")\n\
+             }\n\
+             if text_len != 3 {\n\
                  => 2\n\
              }\n\
              => value - 41\n\

@@ -1,0 +1,13 @@
+open pure flow pure_add
+    <- a: i32
+    <- b: i32
+    => i32
+{
+    => a + b
+}
+
+open flow main
+    => i32
+{
+    => pure_add(1, 2)
+}

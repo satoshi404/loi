@@ -1,5 +1,8 @@
 //! Process spawning with captured output, backed by `stdlib/process_shim.c`.
 //!
+//! The shim calls sit in explicit `unsafe` blocks at the FFI edge; every
+//! caller above them uses ordinary safe Loi.
+//!
 //! `spawn` takes a shell command and returns a linear `Process` handle;
 //! put it in a `guard` block and the convention-named `process_release` flow
 //! frees the captured output on every exit path. The shim runs the command
@@ -48,7 +51,9 @@ open flow process_release
     <-> process: Process
 {
     if process.handle > 0 {
-        loi_process_release(process.handle)
+        unsafe {
+            loi_process_release(process.handle)
+        }
         process.handle = -1
     }
 }
@@ -93,7 +98,9 @@ open flow spawn
     <- command: [u8]
     => Process
 {
-    => Process { handle: loi_process_spawn(command) }
+    unsafe {
+        => Process { handle: loi_process_spawn(command) }
+    }
 }
 
 open flow ok
@@ -110,7 +117,9 @@ open flow stdout_len
     if process.handle <= 0 {
         => 0
     }
-    => loi_process_output_len(process.handle, 0)
+    unsafe {
+        => loi_process_output_len(process.handle, 0)
+    }
 }
 
 open flow stderr_len
@@ -120,7 +129,9 @@ open flow stderr_len
     if process.handle <= 0 {
         => 0
     }
-    => loi_process_output_len(process.handle, 1)
+    unsafe {
+        => loi_process_output_len(process.handle, 1)
+    }
 }
 
 /// Copy captured stdout into a caller-owned buffer. Returns the full length,
@@ -133,7 +144,9 @@ open flow read_stdout
     if process.handle <= 0 {
         => 0
     }
-    => loi_process_read_output(process.handle, 0, <-> data)
+    unsafe {
+        => loi_process_read_output(process.handle, 0, <-> data)
+    }
 }
 
 /// Copy captured stderr into a caller-owned buffer. Returns the full length.
@@ -145,7 +158,9 @@ open flow read_stderr
     if process.handle <= 0 {
         => 0
     }
-    => loi_process_read_output(process.handle, 1, <-> data)
+    unsafe {
+        => loi_process_read_output(process.handle, 1, <-> data)
+    }
 }
 
 /// Allocate inside the caller's `protect` region and return all of stdout.
@@ -192,5 +207,7 @@ open flow exit_code
     if process.handle <= 0 {
         => -1
     }
-    => loi_process_exit_code(process.handle)
+    unsafe {
+        => loi_process_exit_code(process.handle)
+    }
 }

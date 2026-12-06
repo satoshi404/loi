@@ -456,7 +456,10 @@ open flow mkdir
     <- path: [u8]
 {
     if not file::path_exists(path) {
-        status <- loi_build_mkdir(path)
+        mut status: i32 <- 0
+        unsafe {
+            status = loi_build_mkdir(path)
+        }
         if status != 0 {
             panic(fmt::("could not create directory '{}'\n", path))
         }
@@ -532,7 +535,11 @@ open flow write_manifest
     key <- artifact_key(p, id, program)
     manifest <- cache_full_path(p, manifest_path(p, id))
     cache_ensure_parent(manifest)
-    if loi_build_write_atomic(manifest, key) != 0 {
+    mut status: i32 <- 0
+    unsafe {
+        status = loi_build_write_atomic(manifest, key)
+    }
+    if status != 0 {
         panic(fmt::("could not write cache manifest '{}'\n", manifest))
     }
 }
@@ -545,7 +552,11 @@ open flow invalidate
 {
     manifest <- cache_full_path(p, manifest_path(p, id))
     cache_ensure_parent(manifest)
-    if loi_build_write_atomic(manifest, "loi-cache-v1 0") != 0 {
+    mut status: i32 <- 0
+    unsafe {
+        status = loi_build_write_atomic(manifest, "loi-cache-v1 0")
+    }
+    if status != 0 {
         panic(fmt::("could not invalidate cache manifest '{}'\n", manifest))
     }
 }
@@ -557,7 +568,11 @@ open flow invalidate_task
 {
     manifest <- cache_full_path(p, task_manifest_path(p, id))
     cache_ensure_parent(manifest)
-    if loi_build_write_atomic(manifest, "loi-task-v1 0") != 0 {
+    mut status: i32 <- 0
+    unsafe {
+        status = loi_build_write_atomic(manifest, "loi-task-v1 0")
+    }
+    if status != 0 {
         panic(fmt::("could not invalidate task manifest '{}'\n", manifest))
     }
 }
@@ -608,7 +623,11 @@ open flow write_task_manifest
     key <- task_key(p, id)
     manifest <- cache_full_path(p, task_manifest_path(p, id))
     cache_ensure_parent(manifest)
-    if loi_build_write_atomic(manifest, key) != 0 {
+    mut status: i32 <- 0
+    unsafe {
+        status = loi_build_write_atomic(manifest, key)
+    }
+    if status != 0 {
         panic(fmt::("could not write task manifest '{}'\n", manifest))
     }
 }

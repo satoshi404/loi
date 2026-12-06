@@ -166,8 +166,12 @@ flow same
 }
 
 flow main {
-    a <- make_handle()
-    b <- make_handle()
+    mut a: Handle
+    mut b: Handle
+    unsafe {
+        a = make_handle()
+        b = make_handle()
+    }
     if same(a, b) { }
 }
 "#;

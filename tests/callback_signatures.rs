@@ -59,10 +59,19 @@ flow answer
 open flow main
     => i32
 {
-    got <- apply_one(41, callback(inc))
+    mut got: i32 <- 0
+    unsafe {
+        got = apply_one(41, callback(inc))
+    }
     if got != 42 { => 1 }
-    notify(callback(show))
-    if zero_arg(callback(answer)) != 42 { => 2 }
+    unsafe {
+        notify(callback(show))
+    }
+    mut zero: i32 <- 0
+    unsafe {
+        zero = zero_arg(callback(answer))
+    }
+    if zero != 42 { => 2 }
     => 0
 }
 "#;
@@ -99,8 +108,16 @@ flow main
     => i32
 {
     f <- callback(add)
-    if apply(1, 2, f) != 3 { => 1 }
-    if apply_explicit(2, 3, f) != 5 { => 2 }
+    mut first: i32 <- 0
+    unsafe {
+        first = apply(1, 2, f)
+    }
+    if first != 3 { => 1 }
+    mut second: i32 <- 0
+    unsafe {
+        second = apply_explicit(2, 3, f)
+    }
+    if second != 5 { => 2 }
     => 0
 }
 "#,
@@ -335,7 +352,11 @@ flow main
 {
     a <- callback(add)
     b <- a
-    if apply(1, 2, b) != 3 { => 1 }
+    mut status: i32 <- 0
+    unsafe {
+        status = apply(1, 2, b)
+    }
+    if status != 3 { => 1 }
     => 0
 }
 "#,

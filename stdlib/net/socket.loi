@@ -42,14 +42,18 @@ open flow tcp_connect
     if not address::port_is_valid(port) {
         => -1
     }
-    => loi_net_tcp_connect(host, port)
+    unsafe {
+        => loi_net_tcp_connect(host, port)
+    }
 }
 
 open flow close
     <- fd: i32
 {
     if fd >= 0 {
-        _ <- loi_net_close(fd)
+        unsafe {
+            _ <- loi_net_close(fd)
+        }
     }
 }
 
@@ -62,7 +66,10 @@ open flow send
     if fd < 0 {
         => false
     }
-    written <- loi_net_send(fd, data)
+    mut written: i64 <- 0
+    unsafe {
+        written = loi_net_send(fd, data)
+    }
     => written == data.len as i64
 }
 
@@ -76,5 +83,7 @@ open flow recv
     if fd < 0 {
         => 0
     }
-    => loi_net_recv(fd, <-> data)
+    unsafe {
+        => loi_net_recv(fd, <-> data)
+    }
 }

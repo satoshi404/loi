@@ -698,9 +698,15 @@ fn extern_flows_use_c_symbols_and_cstr_literals_are_nul_terminated() {
              => i32\n\
          {\n\
              mut h: Handle\n\
-             h = make(7)\n\
-             release(h)\n\
-             => title(\"loi\")\n\
+             unsafe {\n\
+                 h = make(7)\n\
+             }\n\
+             unsafe {\n\
+                 release(h)\n\
+             }\n\
+             unsafe {\n\
+                 => title(\"loi\")\n\
+             }\n\
          }\n",
     );
 
@@ -1825,20 +1831,30 @@ open flow consume
     <- cb: callback
     => i32
 {
-    => apply_cb(1, 2, cb)
+    unsafe {
+        => apply_cb(1, 2, cb)
+    }
 }
 
 open flow main
     => i32
 {
     cb <- callback(add)
-    if apply_cb(2, 3, cb) != 5 { => 1 }
+    unsafe {
+        if apply_cb(2, 3, cb) != 5 { => 1 }
+    }
     h <- Handler[ cb: cb ]
-    if apply_cb(4, 5, h.cb) != 9 { => 2 }
+    unsafe {
+        if apply_cb(4, 5, h.cb) != 9 { => 2 }
+    }
     p <- pick()
-    if apply_cb(6, 7, p) != 13 { => 3 }
+    unsafe {
+        if apply_cb(6, 7, p) != 13 { => 3 }
+    }
     cbs: [callback] <- [callback: cb, callback(add)]
-    if apply_cb(1, 1, cbs[0]) != 2 { => 4 }
+    unsafe {
+        if apply_cb(1, 1, cbs[0]) != 2 { => 4 }
+    }
     => 0
 }
 "#;
