@@ -2728,6 +2728,14 @@ fn build_llvm_source(
     for source in &link_sources {
         command.arg(source);
     }
+    let has_sokol = link_sources.iter().any(|p| {
+        p.to_string_lossy().to_lowercase().contains("sokol")
+    });
+    if has_sokol {
+        command.arg("-DSOKOL_IMPL");
+        command.arg("-D_POSIX_C_SOURCE=199309L");
+        command.arg("-DSOKOL_GLCORE");
+    }
     command.arg("-o").arg(&output_path);
     for flag in &options.cc_flags {
         command.arg(flag);
