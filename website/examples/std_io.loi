@@ -26,8 +26,8 @@ open flow main
 {
     protect {
         payload: [u8] <- "line one\nline two\n"
-        log_path: [u8] <- "/tmp/loi-std-io.log"
-        log_cstr: cstr <- "/tmp/loi-std-io.log"
+        log_path: [u8] <- "loi-std-io.log"
+        log_cstr: cstr <- "loi-std-io.log"
 
         guard out <- os::open_write(log_cstr) {
             if out.fd < 0 {

@@ -361,7 +361,7 @@ open flow run
         print(fmt::("[make] building {} ({}, {})\n", name, target, profile))
         program <- env::env("LOI_SELF")
         if program.len == 0 {
-            => fail("loi make: LOI_SELF was not set by the driver\n")
+            => fail("loi make: LOI_SELF was not set by the driver; rebuild and reinstall the `loi` binary (cargo install --path .)\n")
         }
         mut toolchain <- env::env("LOI_TOOLCHAIN_STDLIB")
         if str::str_len(toolchain) == 0 {
