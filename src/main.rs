@@ -39,6 +39,7 @@ COMMANDS
   Projects
     loi init NAME                         create src/, build.loi and output/
     loi make                              compile and run build.loi from the cwd
+    loi test [FILE...]                    run test_ flows (discovers tests/*.loi)
 
   Help
     loi help [TOPIC]                      detailed help for a command or option
@@ -98,7 +99,7 @@ NOTES
   reading or checking the source. It does not need --stdlib-dir.
   The LLVM backend supports single-file executables only: explicit --c-source
   is accepted, but the other C-only build options are rejected with exit 2.
-  'init' creates a project; 'make' takes no file and uses the local build.loi.
+  'init' creates a project; 'make' takes no file and uses the local build.loi.\n  'test' runs test_ flows in tests/*.loi or *_test.loi.
   Run 'loi help <command|option>' (or 'loi --help <topic>') for details.
 "#;
 
@@ -130,6 +131,10 @@ fn main() {
     }
     if options.mode == "make" {
         make_project();
+        return;
+    }
+    if options.mode == "test" {
+        run_tests(&options.paths);
         return;
     }
     if options.mode == "clean" {
@@ -454,7 +459,9 @@ impl Options {
             _ => {}
         }
 
-        if args.len() < 2 && args.first().map(String::as_str) != Some("make") {
+        if args.len() < 2 && args.first().map(String::as_str) != Some("make")
+            && args.first().map(String::as_str) != Some("test")
+        {
             eprintln!("{USAGE}");
             process::exit(2);
         }
@@ -825,7 +832,7 @@ impl Options {
             index += 1;
         }
 
-        if paths.is_empty() && mode != "make" {
+        if paths.is_empty() && mode != "make" && mode != "test" {
             eprintln!("loi: no input file specified");
             process::exit(2);
         }
@@ -839,7 +846,7 @@ impl Options {
         }
 
         // Single-file modes only use the first path.
-        if !matches!(mode.as_str(), "build") && paths.len() > 1 {
+        if !matches!(mode.as_str(), "build" | "test") && paths.len() > 1 {
             eprintln!("loi: '{}' accepts only one input file", mode);
             process::exit(2);
         }
@@ -1331,6 +1338,157 @@ fn make_project() {
         }
     };
     process::exit(code);
+}
+
+fn run_tests(paths: &[PathBuf]) {
+    let self_path = env::current_exe().unwrap_or_else(|_| PathBuf::from("loi"));
+    let lib_dir = toolchain_lib_dir();
+
+    // Discover test files when none are given.
+    let mut files: Vec<PathBuf> = paths.to_vec();
+    if files.is_empty() {
+        if let Ok(entries) = fs::read_dir("tests") {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.extension().and_then(|e| e.to_str()) == Some("loi") {
+                    files.push(p);
+                }
+            }
+        }
+        if files.is_empty() {
+            if let Ok(entries) = fs::read_dir(".") {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if let Some(name) = p.file_name().and_then(|n| n.to_str())
+                        && name.ends_with("_test.loi")
+                    {
+                        files.push(p);
+                    }
+                }
+            }
+        }
+    }
+    files.sort();
+    if files.is_empty() {
+        eprintln!("loi: no test files found (expected tests/*.loi or *_test.loi)");
+        process::exit(2);
+    }
+
+    let mut total = 0usize;
+    let mut failed = 0usize;
+    for file in &files {
+        let source = match fs::read_to_string(file) {
+            Ok(s) => s,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", file.display());
+                failed += 1;
+                continue;
+            }
+        };
+        let tokens = loi::tokenize(&source, &file.display().to_string()).unwrap_or_default();
+        let program = loi::parser::parse(tokens).ok();
+        let mut test_names: Vec<String> = Vec::new();
+        if let Some(program) = program {
+            for item in &program.items {
+                if let loi::ast::Item::Function(f) = item
+                    && f.name.starts_with("test_")
+                    && f.params.is_empty()
+                {
+                    test_names.push(f.name.clone());
+                }
+            }
+        }
+        if test_names.is_empty() {
+            println!("{}: no test_ flows found", file.display());
+            continue;
+        }
+
+        // Build a harness that calls each test flow.
+        let dir = std::env::temp_dir().join(format!(
+            "loi-test-{}-{}",
+            std::process::id(),
+            file.file_stem().and_then(|s| s.to_str()).unwrap_or("t")
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        let _ = fs::create_dir_all(&dir);
+        let harness = dir.join("harness.loi");
+        let abs = file
+            .canonicalize()
+            .unwrap_or_else(|_| file.clone());
+        let mut content = String::new();
+        content.push_str(&format!("open import \"{}\"\n\n", abs.display()));
+        content.push_str("open flow main\n    => i32\n{\n    mut failures: i32 <- 0\n");
+        for name in &test_names {
+            content.push_str(&format!("    mut r_{}: i32\n", name));
+            content.push_str(&format!("    unsafe {{ r_{} = {}() }}\n", name, name));
+            content.push_str(&format!(
+                "    if r_{} != 0 {{\n        print(\"test {} ... FAILED\\n\")\n        failures = failures + 1\n    }} else {{\n        print(\"test {} ... ok\\n\")\n    }}\n",
+                name, name, name
+            ));
+        }
+        content.push_str("    => failures\n}\n");
+        let _ = fs::write(&harness, content);
+
+        let out = dir.join("test_bin");
+        let mut cmd = Command::new(&self_path);
+        cmd.arg("build")
+            .arg(&harness)
+            .arg("-o")
+            .arg(&out)
+            .arg("--debug")
+            .arg("--auto-c-source");
+        if let Some(ref ld) = lib_dir {
+            cmd.arg("--lib-dir").arg(ld);
+        }
+        let build = cmd.output();
+        match build {
+            Ok(result) if result.status.success() => {}
+            Ok(result) => {
+                eprintln!(
+                    "loi test: build failed for {}: {}",
+                    file.display(),
+                    String::from_utf8_lossy(&result.stderr)
+                );
+                failed += 1;
+                total += test_names.len();
+                let _ = fs::remove_dir_all(&dir);
+                continue;
+            }
+            Err(error) => {
+                eprintln!("loi test: could not run compiler: {error}");
+                failed += 1;
+                total += test_names.len();
+                let _ = fs::remove_dir_all(&dir);
+                continue;
+            }
+        }
+
+        let run = Command::new(&out).output();
+        match run {
+            Ok(result) => {
+                print!("{}", String::from_utf8_lossy(&result.stdout));
+                let code = result.status.code().unwrap_or(1);
+                if code != 0 {
+                    failed += code as usize;
+                }
+                total += test_names.len();
+            }
+            Err(error) => {
+                eprintln!("loi test: could not run {}: {error}", out.display());
+                failed += test_names.len();
+                total += test_names.len();
+            }
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    println!();
+    if failed == 0 {
+        println!("test result: ok. {} passed; 0 failed", total);
+    } else {
+        println!("test result: FAILED. {} passed; {} failed", total.saturating_sub(failed), failed);
+        process::exit(1);
+    }
 }
 
 fn lex(source: &str, path: &Path, diagnostics: DiagnosticOptions) {
