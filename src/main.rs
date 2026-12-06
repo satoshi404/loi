@@ -76,6 +76,7 @@ GENERATE AND BUILD
   --emit-llvm-ir FILE                     emit LLVM IR (gen)
   --backend c|llvm                        backend for build (default: c)
   -g, --debug                             compile with debug info
+  -O0..-O3, -Os, -Oz, -O LEVEL            optimization level (default: debug)
       --release                           compile with -O2
       --rebuild                           ignore the incremental stamp
       --arena-size BYTES                  first protect arena chunk
@@ -270,17 +271,30 @@ enum BuildKind {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BuildProfile {
     Debug,
+    O0,
+    O1,
+    O2,
+    O3,
     Release,
+    Os,
+    Oz,
     Size,
 }
 
 impl BuildProfile {
     fn cc_flag(self) -> &'static str {
         match self {
-            Self::Debug => "-g",
-            Self::Release => "-O2",
-            Self::Size => "-Os",
+            Self::Debug | Self::O0 => "-O0",
+            Self::O1 => "-O1",
+            Self::O2 | Self::Release => "-O2",
+            Self::O3 => "-O3",
+            Self::Os | Self::Size => "-Os",
+            Self::Oz => "-Oz",
         }
+    }
+
+    fn is_debug(self) -> bool {
+        matches!(self, Self::Debug | Self::O0)
     }
 }
 
@@ -550,19 +564,84 @@ impl Options {
                 "--profile" => {
                     index += 1;
                     let Some(value) = args.get(index) else {
-                        eprintln!("loi: '--profile' requires 'debug', 'release' or 'size'");
+                        eprintln!("loi: '--profile' requires a level (debug, release, size, o0..o3, os, oz)");
                         process::exit(2);
                     };
                     let parsed = match value.as_str() {
                         "debug" => BuildProfile::Debug,
                         "release" => BuildProfile::Release,
                         "size" => BuildProfile::Size,
+                        "o0" | "0" => BuildProfile::O0,
+                        "o1" | "1" => BuildProfile::O1,
+                        "o2" | "2" => BuildProfile::O2,
+                        "o3" | "3" => BuildProfile::O3,
+                        "os" => BuildProfile::Os,
+                        "oz" => BuildProfile::Oz,
                         _ => {
-                            eprintln!("loi: unknown profile '{value}' (expected 'debug', 'release' or 'size')");
+                            eprintln!("loi: unknown profile '{value}'");
                             process::exit(2);
                         }
                     };
                     if profile.replace(parsed).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "-O" | "--opt" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '-O' requires a level (0,1,2,3,s,z)");
+                        process::exit(2);
+                    };
+                    let parsed = match value.as_str() {
+                        "0" => BuildProfile::O0,
+                        "1" => BuildProfile::O1,
+                        "2" => BuildProfile::O2,
+                        "3" => BuildProfile::O3,
+                        "s" => BuildProfile::Os,
+                        "z" => BuildProfile::Oz,
+                        _ => {
+                            eprintln!("loi: unknown optimization level '{value}'");
+                            process::exit(2);
+                        }
+                    };
+                    if profile.replace(parsed).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "-O0" => {
+                    if profile.replace(BuildProfile::O0).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "-O1" => {
+                    if profile.replace(BuildProfile::O1).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "-O2" => {
+                    if profile.replace(BuildProfile::O2).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "-O3" => {
+                    if profile.replace(BuildProfile::O3).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "-Os" => {
+                    if profile.replace(BuildProfile::Os).is_some() {
+                        eprintln!("loi: build profile specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "-Oz" => {
+                    if profile.replace(BuildProfile::Oz).is_some() {
                         eprintln!("loi: build profile specified more than once");
                         process::exit(2);
                     }
@@ -2685,7 +2764,7 @@ fn build_llvm_source(
         &program,
         &provided_symbols,
         Some(&source_file),
-        options.profile.is_none() || options.profile == Some(BuildProfile::Debug),
+        options.profile.is_none() || options.profile.map(|p| p.is_debug()).unwrap_or(true),
     ) {
         Ok(ir) => ir,
         Err(error) => {
@@ -3043,7 +3122,7 @@ fn build_source(
             &source,
             source_map,
             diagnostics,
-            profile.is_none() || profile == Some(BuildProfile::Debug),
+            profile.is_none() || profile.map(|p| p.is_debug()).unwrap_or(true),
         );
         let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
         let link_sources = with_auto_c_sources(
@@ -4108,8 +4187,14 @@ fn build_fingerprint(
         &[match profile {
             None => 0,
             Some(BuildProfile::Debug) => 1,
-            Some(BuildProfile::Release) => 2,
-            Some(BuildProfile::Size) => 3,
+            Some(BuildProfile::O0) => 2,
+            Some(BuildProfile::O1) => 3,
+            Some(BuildProfile::O2) => 4,
+            Some(BuildProfile::Release) => 5,
+            Some(BuildProfile::O3) => 6,
+            Some(BuildProfile::Os) => 7,
+            Some(BuildProfile::Size) => 8,
+            Some(BuildProfile::Oz) => 9,
         }],
     );
     for flag in cc_flags {
