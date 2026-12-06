@@ -2467,6 +2467,11 @@ impl<'a> Emitter<'a> {
                 ));
                 Ok("void".to_string())
             }
+            "assert_eq" => {
+                return Err(
+                    "LLVM backend does not support intrinsic 'assert_eq'".to_string(),
+                );
+            }
             "panic" => {
                 let arg = args
                     .first()
@@ -5164,6 +5169,7 @@ const SUPPORTED_INTRINSICS: &[&str] = &[
     "fmod",
     "clock_time",
     "sleep_ms",
+    "assert_eq",
 ];
 
 fn is_signed(ty: &Ty) -> bool {

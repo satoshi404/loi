@@ -3807,6 +3807,28 @@ impl Checker {
             return Ty::U64;
         }
 
+        if name == "assert_eq" {
+            if args.len() != 2 {
+                self.error(
+                    span,
+                    format!("assert_eq expects 2 arguments, found {}", args.len()),
+                );
+                for arg in args {
+                    self.check_unmatched_arg(arg);
+                }
+                return Ty::I32;
+            }
+            let t0 = self.check_expr(&args[0].value);
+            let t1 = self.check_expr(&args[1].value);
+            if !t0.is_error() && !t1.is_error() && t0 != t1 {
+                self.error(
+                    args[1].value.span,
+                    format!("assert_eq expects equal types, found {t0} and {t1}"),
+                );
+            }
+            return Ty::I32;
+        }
+
         // `view(xs, start, end)` is a zero-copy subslice intrinsic. It has no
         // fixed element type, so it is checked here instead of being registered
         // with a concrete signature in `collect_names`.
@@ -6176,6 +6198,7 @@ pub fn intrinsic_names() -> &'static [&'static str] {
         "fmt::",
         "clock_time",
         "sleep_ms",
+        "assert_eq",
     ]
 }
 

@@ -1437,7 +1437,6 @@ fn run_tests(paths: &[PathBuf]) {
         let mut content = String::new();
         // Built-in assertion helpers available to every test_ flow without imports.
         content.push_str("open flow assert\n    <- condition: bool\n    => i32\n{\n    if not condition {\n        print(\"assertion failed\\n\")\n        => 1\n    }\n    => 0\n}\n\n");
-        content.push_str("open flow assert_eq<T: Eq>\n    <- actual: T\n    <- expected: T\n    => i32\n{\n    if actual != expected {\n        print(\"assertion failed: not equal\\n\")\n        => 1\n    }\n    => 0\n}\n\n");
         // Embed the test file's source so the assertion helpers above are in
         // the same module scope as the test_ flows.
         content.push_str(&source);

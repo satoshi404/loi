@@ -1258,6 +1258,7 @@ impl<'a> Generator<'a> {
         intrinsic_return_ty.insert("fabs".to_string(), Ty::F64);
         intrinsic_return_ty.insert("fmod".to_string(), Ty::F64);
         intrinsic_return_ty.insert("len".to_string(), Ty::U64);
+        intrinsic_return_ty.insert("assert_eq".to_string(), Ty::I32);
         intrinsic_return_ty.insert("callback".to_string(), Ty::Callback(CallbackSig::fixed()));
         intrinsic_return_ty.insert("read_file".to_string(), Ty::Slice(Box::new(Ty::U8)));
         intrinsic_return_ty.insert("read_stdin".to_string(), Ty::Slice(Box::new(Ty::U8)));
@@ -4424,6 +4425,25 @@ impl<'a> Generator<'a> {
     //  their C mappings are temporary pending resolution of spec question 9.
     fn gen_intrinsic_call(&mut self, name: &str, args: &[CallArg], _span: Span) -> Option<String> {
         match name {
+            "assert_eq" => {
+                if args.len() != 2 {
+                    return None;
+                }
+                let left = &args[0].value;
+                let right = &args[1].value;
+                let neq = Expr {
+                    kind: ExprKind::Binary {
+                        op: BinaryOp::Neq,
+                        left: Box::new(left.clone()),
+                        right: Box::new(right.clone()),
+                    },
+                    span: _span,
+                };
+                let cmp = self.gen_expr(&neq);
+                Some(format!(
+                    "({cmp} ? (printf(\"assertion failed: not equal\\n\"), 1) : 0)"
+                ))
+            }
             "print" | "eprint" => {
                 let arg = args.first()?;
                 let (steps, value) = self.ordered_expr(&arg.value, None, false);

@@ -1954,6 +1954,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             include_dirs.append(directory)
     if header.parent not in include_dirs:
         include_dirs.append(header.parent)
+    # Default system include dirs so clang can find stddef.h etc. in this VM.
+    for candidate in (
+        Path("/usr/lib/gcc/x86_64-linux-gnu/13/include"),
+        Path(__file__).resolve().parent / "include",
+    ):
+        if candidate.exists() and candidate not in include_dirs:
+            include_dirs.append(candidate)
 
     module = args.module or sanitize(
         re.sub(r"\.h$", "", header.name), set()
