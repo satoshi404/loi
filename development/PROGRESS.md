@@ -11,6 +11,7 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **DECISIONS index (`2026-12-05`):** `development/DECISIONS.md` is now a one-line index; full records moved to `development/decisions/2026-11.md` and `development/decisions/2026-12.md`. Failing-first: `cargo test --test docs` failed with `DECISIONS.md invariants failed` (missing details links and non-standard statuses); green after the change: `cargo test --test docs` reported `1 passed; 0 failed`. `cargo build` finished successfully. No compiler, syntax, spec or ABI change.
 - **`loi make` declarativo (`2026-12-05`):**
   `loi init` passou a gerar um `build.loi` com `build::model` +
   `build::runner`: o projeto declara um alvo `executable`, a fonte e o
