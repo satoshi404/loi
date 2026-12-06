@@ -18,6 +18,47 @@ use std::path::Path;
 use crate::ast::{self, *};
 use crate::types::{self, CallbackSig, Ty};
 
+/// Target for LLVM IR emission / linking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LlvmTarget {
+    Native,
+    Wasm32Wasi,
+}
+
+impl LlvmTarget {
+    pub fn is_wasm32(self) -> bool {
+        matches!(self, Self::Wasm32Wasi)
+    }
+    pub fn size_llvm_ty(self) -> &'static str {
+        if self.is_wasm32() { "i32" } else { "i64" }
+    }
+    pub fn size_ty(self) -> Ty {
+        if self.is_wasm32() { Ty::U32 } else { Ty::U64 }
+    }
+    pub fn size_bits(self) -> u32 {
+        if self.is_wasm32() { 32 } else { 64 }
+    }
+    pub fn long_llvm_ty(self) -> &'static str {
+        if self.is_wasm32() { "i32" } else { "i64" }
+    }
+    pub fn ptr_int_llvm_ty(self) -> &'static str {
+        self.size_llvm_ty()
+    }
+    pub fn triple(self) -> Option<&'static str> {
+        match self {
+            Self::Native => None,
+            Self::Wasm32Wasi => Some("wasm32-unknown-wasi"),
+        }
+    }
+    pub fn datalayout(self) -> Option<&'static str> {
+        match self {
+            Self::Native => None,
+            // canonical wasm32 (clang 18+) datalayout
+            Self::Wasm32Wasi => Some("e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"),
+        }
+    }
+}
+
 /// Generate textual LLVM IR for a checked program.
 ///
 /// Returns a human-readable error when the program uses a feature outside the
@@ -39,30 +80,17 @@ pub fn generate_llvm_ir_with_source(
     source_file: Option<&str>,
     checked_arithmetic: bool,
 ) -> Result<String, String> {
-    let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
-        let error = &errors[0];
-        format!(
-            "{}:{}: {}",
-            error.span.line, error.span.column, error.message
-        )
-    })?;
-    expanded.items.retain(|item| {
-        !matches!(item, ast::Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))
-    });
-    let (mut owned, errors) = crate::monomorphize::monomorphize(&expanded);
-    if let Some(error) = errors.first() {
-        return Err(format!(
-            "{}:{}: {}",
-            error.span.line, error.span.column, error.message
-        ));
-    }
-    crate::optimize::optimize_program(&mut owned);
-    let mut emitter = Emitter::new(&owned, provided_symbols)?;
-    // Single-file mode: always emit helpers.
-    emitter.emit_helpers = true;
-    emitter.source_file = source_file.map(str::to_string);
-    emitter.checked_arithmetic = checked_arithmetic;
-    emitter.emit_module()
+    generate_llvm_ir_with_source_target(program, provided_symbols, source_file, checked_arithmetic, LlvmTarget::Native)
+}
+
+pub fn generate_llvm_ir_with_source_target(
+    program: &Program,
+    provided_symbols: &HashSet<String>,
+    source_file: Option<&str>,
+    checked_arithmetic: bool,
+    target: LlvmTarget,
+) -> Result<String, String> {
+    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file, checked_arithmetic, target)
 }
 
 /// Generate LLVM IR while treating helper symbols implemented by linked C
@@ -74,7 +102,7 @@ pub fn generate_llvm_ir_with(
     source_file: Option<&str>,
     checked_arithmetic: bool,
 ) -> Result<String, String> {
-    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file, checked_arithmetic)
+    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file, checked_arithmetic, LlvmTarget::Native)
 }
 
 /// Generate LLVM IR for a subset of functions (multi-file builds).
@@ -89,6 +117,7 @@ pub fn generate_llvm_ir_with_subset(
     defined: Option<&HashSet<String>>,
     source_file: Option<&str>,
     checked_arithmetic: bool,
+    target: LlvmTarget,
 ) -> Result<String, String> {
     let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
         let error = &errors[0];
@@ -108,7 +137,7 @@ pub fn generate_llvm_ir_with_subset(
         ));
     }
     crate::optimize::optimize_program(&mut owned);
-    let mut emitter = Emitter::new(&owned, provided_symbols)?;
+    let mut emitter = Emitter::new(&owned, provided_symbols, target)?;
     if let Some(def) = defined {
         emitter.defined = def.clone();
         emitter.is_multi_file = true;
@@ -231,6 +260,7 @@ struct ChoiceLayout {
 
 struct Emitter<'a> {
     program: &'a Program,
+    target: LlvmTarget,
     functions: HashMap<String, &'a FunctionDecl>,
     shapes: HashMap<String, Vec<(String, Type)>>,
     shape_defaults: HashMap<String, HashMap<String, Expr>>,
@@ -278,9 +308,10 @@ struct Emitter<'a> {
 }
 
 impl<'a> Emitter<'a> {
-    fn new(program: &'a Program, provided_symbols: &HashSet<String>) -> Result<Self, String> {
+    fn new(program: &'a Program, provided_symbols: &HashSet<String>, target: LlvmTarget) -> Result<Self, String> {
         let mut emitter = Self {
             program,
+            target,
             functions: HashMap::new(),
             shapes: HashMap::new(),
             shape_defaults: HashMap::new(),
@@ -332,6 +363,10 @@ impl<'a> Emitter<'a> {
         emitter.validate()?;
         Ok(emitter)
     }
+
+    fn size_llvm(&self) -> &'static str { self.target.size_llvm_ty() }
+    fn size_ty(&self) -> Ty { self.target.size_ty() }
+    fn size_i(&self, value: i64) -> String { format!("{} {value}", self.size_llvm()) }
 
     // --------------------------------------------------------------
     // Collection and validation
@@ -1033,20 +1068,28 @@ impl<'a> Emitter<'a> {
     }
 
     fn emit_module(&mut self) -> Result<String, String> {
-        let mut header = String::from("; Generated by the Loi LLVM backend\n\n");
-        header.push_str("%LoiSlice = type { ptr, i64 }\n\n");
+        let mut header = String::from("; Generated by the Loi LLVM backend\n");
+        if let Some(triple) = self.target.triple() {
+            header.push_str(&format!("target triple = \"{triple}\"\n"));
+        }
+        if let Some(dl) = self.target.datalayout() {
+            header.push_str(&format!("target datalayout = \"{dl}\"\n"));
+        }
+        header.push('\n');
+        header.push_str(&format!("%LoiSlice = type {{ ptr, {} }}\n\n", self.size_llvm()));
         header.push_str(&self.emit_type_definitions()?);
         header.push_str("declare i32 @printf(ptr, ...)\n");
-        header.push_str("declare i32 @snprintf(ptr, i64, ptr, ...)\n");
+        header.push_str(&format!("declare i32 @snprintf(ptr, {}, ptr, ...)\n", self.size_llvm()));
         header.push_str("declare i32 @fputs(ptr, ptr)\n");
         header.push_str("declare i32 @ferror(ptr)\n");
-        header.push_str("declare i64 @fwrite(ptr, i64, i64, ptr)\n");
+        header.push_str(&format!("declare {} @fwrite(ptr, {sz}, {sz}, ptr)\n", self.size_llvm(), sz=self.size_llvm()));
         header.push_str("declare i64 @time(ptr)\n");
         header.push_str("declare void @free(ptr)\n");
-        header.push_str("declare ptr @memcpy(ptr, ptr, i64)\n");
+        header.push_str(&format!("declare ptr @memcpy(ptr, ptr, {})\n", self.size_llvm()));
+        header.push_str(&format!("declare void @llvm.memcpy.p0.p0.{sz}(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, {sz}, i1 immarg)\n", sz=self.size_llvm()));
         header.push_str("declare ptr @getenv(ptr)\n");
-        header.push_str("declare i64 @strlen(ptr)\n");
-        header.push_str("declare i64 @strtol(ptr, ptr, i32)\n");
+        header.push_str(&format!("declare {} @strlen(ptr)\n", self.size_llvm()));
+        header.push_str(&format!("declare {} @strtol(ptr, ptr, i32)\n", self.target.long_llvm_ty()));
         header.push_str("declare i32 @close(i32)\n");
         header.push_str("@stdin = external global ptr\n");
         header.push_str("@stdout = external global ptr\n");
@@ -1197,7 +1240,7 @@ impl<'a> Emitter<'a> {
         if self.emit_helpers {
             if self.uses_float_helper {
                 helpers.push_str(&declare_float_helper_decls());
-                helpers.push_str(LOI_PRINT_FLOAT_HELPER);
+                helpers.push_str(&loi_print_float_helper(self.size_llvm(), self.target.long_llvm_ty()));
             }
             for name in &self.uses_math {
                 let params = if *name == "pow" {
@@ -1208,19 +1251,19 @@ impl<'a> Emitter<'a> {
                 helpers.push_str(&format!("declare double @{name}({params})\n"));
             }
             if self.uses_sleep_ms {
-                helpers.push_str(LOI_SLEEP_MS_HELPER);
+                helpers.push_str(&loi_sleep_ms_helper(self.size_llvm(), self.target.long_llvm_ty()));
             }
             if uses_stdio_helpers {
-                helpers.push_str(LOI_STDIO_HELPERS);
+                helpers.push_str(&loi_stdio_helpers(self.size_llvm(), self.target.long_llvm_ty()));
             }
             if uses_env_helpers {
-                helpers.push_str(LOI_ENV_HELPERS);
+                helpers.push_str(&loi_env_helpers(self.size_llvm(), self.target.long_llvm_ty()));
             }
             if uses_file_helpers {
-                helpers.push_str(LOI_FILE_HELPERS);
+                helpers.push_str(&loi_file_helpers(self.size_llvm(), self.target.long_llvm_ty()));
             }
             if uses_net_helpers {
-                helpers.push_str(LOI_NET_HELPERS);
+                helpers.push_str(&loi_net_helpers(self.size_llvm(), self.target.long_llvm_ty()));
             }
             if !helpers.is_empty() {
                 helpers.push('\n');
@@ -1242,14 +1285,14 @@ impl<'a> Emitter<'a> {
             ir_string_escape(&source_file)
         ));
         if self.emit_helpers {
-            result.push_str(LOI_SLICE_RUNTIME);
+            result.push_str(&loi_slice_runtime(self.size_llvm(), self.target.long_llvm_ty()));
             result.push_str(&self.clone_definitions);
             result.push_str(&self.cmp_definitions);
             if self.uses_read_line {
-                result.push_str(LOI_READ_LINE_HELPER);
+                result.push_str(&loi_read_line_helper(self.size_llvm(), self.target.long_llvm_ty()));
             }
             if self.uses_file_io {
-                result.push_str(LOI_FILE_IO_HELPERS);
+                result.push_str(&loi_file_io_helpers(self.size_llvm(), self.target.long_llvm_ty()));
             }
         }
         Ok(self.apply_type_alignments(result))
@@ -1418,10 +1461,11 @@ impl<'a> Emitter<'a> {
                     let (slice_pointer, _) = self.gen_place(base)?;
                     checked_slice_pointer = Some(slice_pointer.clone());
                     let len_pointer = self.fresh("%slice.len.ptr");
+                    let sz = self.size_llvm();
                     self.current.line(format!(
-                        "{len_pointer} = getelementptr inbounds %LoiSlice, ptr {slice_pointer}, i64 0, i32 1"
+                        "{len_pointer} = getelementptr inbounds %LoiSlice, ptr {slice_pointer}, {sz} 0, i32 1"
                     ));
-                    (len_pointer, Ty::U64)
+                    (len_pointer, self.size_ty())
                 } else {
                     self.gen_place(target)?
                 };
@@ -1435,8 +1479,9 @@ impl<'a> Emitter<'a> {
                 }
                 if is_slice_len {
                     let slice_pointer = checked_slice_pointer.expect("slice len has a pointer");
+                    let sz = self.size_llvm();
                     self.current.line(format!(
-                        "call i64 @loi_set_len(ptr {slice_pointer}, i64 {code}, i64 {}, i64 {})",
+                        "call {sz} @loi_set_len(ptr {slice_pointer}, {sz} {code}, i64 {}, i64 {})",
                         statement.span.line, statement.span.column
                     ));
                 } else {
@@ -1601,12 +1646,18 @@ impl<'a> Emitter<'a> {
                 self.current
                     .line(format!("{save} = load ptr, ptr @loi_arena_ptr"));
                 self.current
-                    .line(format!("{cap_save} = load i64, ptr @loi_cap_count"));
+                    .line({
+                        let sz = self.size_llvm();
+                        format!("{cap_save} = load {sz}, ptr @loi_cap_count")
+                    });
                 self.emit_block(block)?;
                 self.current
                     .line(format!("store ptr {save}, ptr @loi_arena_ptr"));
                 self.current
-                    .line(format!("call void @loi_cap_restore(i64 {cap_save})"));
+                    .line({
+                        let sz = self.size_llvm();
+                        format!("call void @loi_cap_restore({sz} {cap_save})")
+                    });
             }
             StmtKind::Guard {
                 name,
@@ -1664,7 +1715,7 @@ impl<'a> Emitter<'a> {
                 let slice_llvm = self.llvm_type(&iterable_ty)?;
                 let element_llvm = self.llvm_type(&element)?;
                 let element_size = self.element_size(&element)?;
-                let index_llvm = self.llvm_type(&Ty::U64)?;
+                let index_llvm = self.llvm_type(&self.size_ty())?;
                 self.current.line(format!("{slice} = alloca {slice_llvm}"));
                 self.current.line(format!("{index} = alloca {index_llvm}"));
                 self.current.line(format!("{length} = alloca {index_llvm}"));
@@ -1684,8 +1735,8 @@ impl<'a> Emitter<'a> {
                 let end_label = self.fresh_label("foreach.end");
                 self.current.terminate(format!("br label %{cond_label}"));
                 self.push_block(cond_label.clone());
-                let at = self.load_raw(&index, &Ty::U64);
-                let limit = self.load_raw(&length, &Ty::U64);
+                let at = self.load_raw(&index, &self.size_ty());
+                let limit = self.load_raw(&length, &self.size_ty());
                 let more = self.fresh("%foreach.more");
                 self.current
                     .line(format!("{more} = icmp ult {index_llvm} {at}, {limit}"));
@@ -1699,11 +1750,14 @@ impl<'a> Emitter<'a> {
                 self.scopes.push(HashMap::new());
                 if variable != "_" {
                     let pointer = self.fresh("%foreach.elem");
-                    self.current.line(format!(
-                        "{pointer} = call ptr @loi_index(%LoiSlice {slice_value}, i64 {at}, i64 {element_size}, i64 {}, i64 {})",
-                        statement.span.line,
-                        statement.span.column
-                    ));
+                    {
+                        let sz = self.size_llvm();
+                        self.current.line(format!(
+                            "{pointer} = call ptr @loi_index(%LoiSlice {slice_value}, {sz} {at}, {sz} {element_size}, i64 {}, i64 {})",
+                            statement.span.line,
+                            statement.span.column
+                        ));
+                    }
                     if *direction == Direction::Inout {
                         self.bind(variable, pointer, element);
                     } else {
@@ -1724,7 +1778,7 @@ impl<'a> Emitter<'a> {
                 self.loop_guard_bases.pop();
                 if self.current.terminator.is_none() {
                     let next = self.fresh("%foreach.next");
-                    let next_index = self.load_raw(&index, &Ty::U64);
+                    let next_index = self.load_raw(&index, &self.size_ty());
                     self.current
                         .line(format!("{next} = add {index_llvm} {next_index}, 1"));
                     self.current
@@ -1804,10 +1858,13 @@ impl<'a> Emitter<'a> {
                     "{slice} = insertvalue %LoiSlice undef, ptr {ptr}, 0"
                 ));
                 let result = self.fresh("%str.slice.len");
-                self.current.line(format!(
-                    "{result} = insertvalue %LoiSlice {slice}, i64 {}, 1",
-                    text.len()
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "{result} = insertvalue %LoiSlice {slice}, {sz} {len}, 1",
+                        len = text.len()
+                    ));
+                }
                 Ok(result)
             }
             ExprKind::Ident(name) => {
@@ -1990,20 +2047,26 @@ impl<'a> Emitter<'a> {
                 let helper = self.clone_helper_name(&ty);
                 let result = self.fresh("%clone");
                 if matches!(ty, Ty::Slice(_)) {
-                    self.current.line(format!(
-                        "{result} = call %LoiSlice @{helper}(%LoiSlice {value}, i64 {}, i64 {})",
-                        expr.span.line, expr.span.column
-                    ));
+                    {
+                        let sz = self.size_llvm();
+                        self.current.line(format!(
+                            "{result} = call %LoiSlice @{helper}(%LoiSlice {value}, {sz} {}, {sz} {})",
+                            expr.span.line, expr.span.column
+                        ));
+                    }
                 } else {
                     let source = self.fresh("%clone.src");
                     let llvm = self.llvm_type(&ty)?;
                     self.current.line(format!("{source} = alloca {llvm}"));
                     self.current
                         .line(format!("store {llvm} {value}, ptr {source}"));
-                    self.current.line(format!(
-                        "{result} = call {llvm} @{helper}(ptr {source}, i64 {}, i64 {})",
-                        expr.span.line, expr.span.column
-                    ));
+                    {
+                        let sz = self.size_llvm();
+                        self.current.line(format!(
+                            "{result} = call {llvm} @{helper}(ptr {source}, {sz} {}, {sz} {})",
+                            expr.span.line, expr.span.column
+                        ));
+                    }
                 }
                 Ok(result)
             }
@@ -2019,10 +2082,13 @@ impl<'a> Emitter<'a> {
                     return Ok("{ ptr null, i64 0 }".to_string());
                 }
                 let slice = self.fresh("%slice.literal");
-                self.current.line(format!(
-                    "{slice} = call %LoiSlice @loi_alloc_slice(i64 {count}, i64 {element_size}, i64 {}, i64 {})",
-                    expr.span.line, expr.span.column
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "{slice} = call %LoiSlice @loi_alloc_slice({sz} {count}, {sz} {element_size}, i64 {}, i64 {})",
+                        expr.span.line, expr.span.column
+                    ));
+                }
                 let data = self.fresh("%slice.data");
                 self.current
                     .line(format!("{data} = extractvalue %LoiSlice {slice}, 0"));
@@ -2086,14 +2152,17 @@ impl<'a> Emitter<'a> {
                     .ok_or_else(|| format!("LLVM backend could not resolve binding '{name}'"))?;
                 let element = self.ast_type(element_type)?;
                 let element_size = self.element_size(&element)?;
-                let inferred = self.infer(count, Some(&Ty::U64))?;
-                let count_code = self.gen_expr(count, Some(&Ty::U64))?;
-                let count_code = self.coerce(&count_code, &inferred, &Ty::U64)?;
+                let inferred = self.infer(count, Some(&self.size_ty()))?;
+                let count_code = self.gen_expr(count, Some(&self.size_ty()))?;
+                let count_code = self.coerce(&count_code, &inferred, &self.size_ty())?;
                 let slice = self.fresh("%alloc.slice");
-                self.current.line(format!(
-                    "{slice} = call %LoiSlice @loi_alloc_slice(i64 {count_code}, i64 {element_size}, i64 {}, i64 {})",
-                    expr.span.line, expr.span.column
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "{slice} = call %LoiSlice @loi_alloc_slice({sz} {count_code}, {sz} {element_size}, i64 {}, i64 {})",
+                        expr.span.line, expr.span.column
+                    ));
+                }
                 self.current
                     .line(format!("store %LoiSlice {slice}, ptr {}", binding.value));
                 Ok("void".to_string())
@@ -2139,15 +2208,18 @@ impl<'a> Emitter<'a> {
                     return Err("LLVM backend: indexing requires a slice".to_string());
                 };
                 let base_code = self.gen_expr(base, Some(&base_ty))?;
-                let inferred = self.infer(index, Some(&Ty::U64))?;
-                let index_code = self.gen_expr(index, Some(&Ty::U64))?;
-                let index_code = self.coerce(&index_code, &inferred, &Ty::U64)?;
+                let inferred = self.infer(index, Some(&self.size_ty()))?;
+                let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
+                let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
                 let element_size = self.element_size(element)?;
                 let pointer = self.fresh("%index.ptr");
-                self.current.line(format!(
-                    "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, i64 {index_code}, i64 {element_size}, i64 {}, i64 {})",
-                    expr.span.line, expr.span.column
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, {sz} {index_code}, {sz} {element_size}, i64 {}, i64 {})",
+                        expr.span.line, expr.span.column
+                    ));
+                }
                 let llvm_element = self.llvm_type(element)?;
                 let result = self.fresh("%index.load");
                 self.current
@@ -2241,10 +2313,13 @@ impl<'a> Emitter<'a> {
                 self.current.line(format!(
                     "{slice} = insertvalue %LoiSlice undef, ptr {ptr}, 0"
                 ));
-                self.current.line(format!(
-                    "{slice} = insertvalue %LoiSlice {slice}, i64 {}, 1",
-                    text.len()
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "{slice} = insertvalue %LoiSlice {slice}, {sz} {lenv}, 1",
+                        lenv = text.len()
+                    ));
+                }
                 Ok(slice)
             }
             ConstValue::Slice { .. } => Err(format!(
@@ -2462,9 +2537,12 @@ impl<'a> Emitter<'a> {
                 } else {
                     "@stderr"
                 });
-                self.current.line(format!(
-                    "call i64 @fwrite(ptr {data}, i64 1, i64 {length}, ptr {stream})"
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "call {sz} @fwrite(ptr {data}, {sz} 1, {sz} {length}, ptr {stream})"
+                    ));
+                }
                 Ok("void".to_string())
             }
             "assert_eq" => {
@@ -2483,10 +2561,13 @@ impl<'a> Emitter<'a> {
                     .line(format!("{data} = extractvalue %LoiSlice {slice}, 0"));
                 self.current
                     .line(format!("{length} = extractvalue %LoiSlice {slice}, 1"));
-                self.current.line(format!(
-                    "call void @loi_panic(ptr {data}, i64 {length}, i64 {}, i64 {})",
-                    span.line, span.column
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "call void @loi_panic(ptr {data}, {sz} {length}, i64 {}, i64 {})",
+                        span.line, span.column
+                    ));
+                }
                 Ok("void".to_string())
             }
             "len" => {
@@ -2512,16 +2593,20 @@ impl<'a> Emitter<'a> {
                 let element_size = self.element_size(element)?;
                 let source_code = self.gen_expr(&source.value, Some(&source_ty))?;
                 let mut values = Vec::new();
+                let size_ty = self.size_ty();
                 for arg in args.iter().skip(1).take(2) {
-                    let inferred = self.infer(&arg.value, Some(&Ty::U64))?;
-                    let code = self.gen_expr(&arg.value, Some(&Ty::U64))?;
-                    values.push(self.coerce(&code, &inferred, &Ty::U64)?);
+                    let inferred = self.infer(&arg.value, Some(&size_ty))?;
+                    let code = self.gen_expr(&arg.value, Some(&size_ty))?;
+                    values.push(self.coerce(&code, &inferred, &size_ty)?);
                 }
                 let result = self.fresh("%view.slice");
-                self.current.line(format!(
-                    "{result} = call %LoiSlice @loi_view(%LoiSlice {source_code}, i64 {}, i64 {}, i64 {element_size}, i64 {}, i64 {})",
-                    values[0], values[1], source.value.span.line, source.value.span.column
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "{result} = call %LoiSlice @loi_view(%LoiSlice {source_code}, {sz} {}, {sz} {}, {sz} {element_size}, i64 {}, i64 {})",
+                        values[0], values[1], source.value.span.line, source.value.span.column
+                    ));
+                }
                 Ok(result)
             }
             "print_int" => {
@@ -2819,8 +2904,14 @@ impl<'a> Emitter<'a> {
                                 .line(format!("{len} = extractvalue %LoiSlice {value}, 1"));
                             self.current
                                 .line(format!("{data} = extractvalue %LoiSlice {value}, 0"));
-                            self.current
-                                .line(format!("{precision} = trunc i64 {len} to i32"));
+                            {
+                                let sz = self.size_llvm();
+                                if sz == "i64" {
+                                    self.current.line(format!("{precision} = trunc i64 {len} to i32"));
+                                } else {
+                                    self.current.line(format!("{precision} = add i32 {len}, 0"));
+                                }
+                            }
                             operands.push(format!("i32 {precision}"));
                             operands.push(format!("ptr {data}"));
                         }
@@ -2841,26 +2932,29 @@ impl<'a> Emitter<'a> {
 
                 let fmt = self.gep_string(&fmt_c);
                 let needed = self.fresh("%format.needed");
+                let sz = self.size_llvm();
                 let measure = if operands.is_empty() {
-                    format!(
-                        "{needed} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0, ptr {fmt})"
-                    )
+                    format!("{needed} = call i32 (ptr, {sz}, ptr, ...) @snprintf(ptr null, {sz} 0, ptr {fmt})")
                 } else {
-                    format!(
-                        "{needed} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0, ptr {fmt}, {})",
-                        operands.join(", ")
-                    )
+                    let ops = operands.join(", ");
+                    format!("{needed} = call i32 (ptr, {sz}, ptr, ...) @snprintf(ptr null, {sz} 0, ptr {fmt}, {ops})")
                 };
                 self.current.line(measure);
                 let size = self.fresh("%format.size");
                 let allocation = self.fresh("%format.allocation");
                 let data = self.fresh("%format.buffer");
+                let sz = self.size_llvm();
+                if sz == "i64" {
+                    self.current
+                        .line(format!("{size} = zext i32 {needed} to i64"));
+                } else {
+                    self.current
+                        .line(format!("{size} = add i32 {needed}, 0"));
+                }
                 self.current
-                    .line(format!("{size} = zext i32 {needed} to i64"));
-                self.current
-                    .line(format!("{allocation} = add i64 {size}, 1"));
+                    .line(format!("{allocation} = add {sz} {size}, 1"));
                 self.current.line(format!(
-                    "{data} = call ptr @loi_alloc(i64 {allocation}, i64 {}, i64 {})",
+                    "{data} = call ptr @loi_alloc({sz} {allocation}, i64 {}, i64 {})",
                     span.line, span.column
                 ));
                 let written = self.fresh("%format.written");
@@ -3234,7 +3328,7 @@ impl<'a> Emitter<'a> {
                     escape(text)
                 );
                 Ok((
-                    format!("{{ ptr {array}, i64 {} }}", text.len()),
+                    format!("{{ ptr {array}, {} {} }}", self.size_llvm(), text.len()),
                     vec![definition],
                 ))
             }
@@ -3267,7 +3361,7 @@ impl<'a> Emitter<'a> {
                     )
                 };
                 Ok((
-                    format!("{{ ptr {array}, i64 {} }}", values.len()),
+                    format!("{{ ptr {array}, {} {} }}", self.size_llvm(), values.len()),
                     vec![definition],
                 ))
             }
@@ -4524,14 +4618,20 @@ impl<'a> Emitter<'a> {
             let result = self.fresh("%cstr.to.slice");
             let slice_data = self.fresh("%cstr.to.slice.data");
             let len = self.fresh("%cstr.len");
-            self.current
-                .line(format!("{len} = call i64 @strlen(ptr {value})"));
+            {
+                let sz = self.size_llvm();
+                self.current
+                    .line(format!("{len} = call {sz} @strlen(ptr {value})"));
+            }
             self.current.line(format!(
                 "{slice_data} = insertvalue %LoiSlice undef, ptr {value}, 0"
             ));
-            self.current.line(format!(
-                "{result} = insertvalue %LoiSlice {slice_data}, i64 {len}, 1"
-            ));
+            {
+                let sz = self.size_llvm();
+                self.current.line(format!(
+                    "{result} = insertvalue %LoiSlice {slice_data}, {sz} {len}, 1"
+                ));
+            }
             return Ok(result);
         }
         if from.is_slice_of_u8() && to.is_cstr() {
@@ -5010,15 +5110,18 @@ impl<'a> Emitter<'a> {
                     return Err("LLVM backend: indexing requires a slice".to_string());
                 };
                 let base_code = self.gen_expr(base, Some(&base_ty))?;
-                let inferred = self.infer(index, Some(&Ty::U64))?;
-                let index_code = self.gen_expr(index, Some(&Ty::U64))?;
-                let index_code = self.coerce(&index_code, &inferred, &Ty::U64)?;
+                let inferred = self.infer(index, Some(&self.size_ty()))?;
+                let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
+                let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
                 let element_size = self.element_size(element)?;
                 let pointer = self.fresh("%place.ptr");
-                self.current.line(format!(
-                    "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, i64 {index_code}, i64 {element_size}, i64 {}, i64 {})",
-                    expr.span.line, expr.span.column
-                ));
+                {
+                    let sz = self.size_llvm();
+                    self.current.line(format!(
+                        "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, {sz} {index_code}, {sz} {element_size}, i64 {}, i64 {})",
+                        expr.span.line, expr.span.column
+                    ));
+                }
                 Ok((pointer, element.as_ref().clone()))
             }
             ExprKind::Member { base, field } => {
@@ -5347,7 +5450,7 @@ fn declare_float_helper_decls() -> String {
     "@.loi_float_fmt = internal constant [5 x i8] c\"%.*g\\00\"\n".to_string()
 }
 
-const LOI_PRINT_FLOAT_HELPER: &str = r#"define void @loi_print_float(double %value) {
+fn loi_print_float_helper(sz: &str, lg: &str) -> String { let mut s = String::from(r#"define void @loi_print_float(double %value) {
 entry:
   %buf = alloca [32 x i8]
   %precision = alloca i32
@@ -5362,7 +5465,7 @@ loop:
 body:
   %fmt = getelementptr inbounds [5 x i8], ptr @.loi_float_fmt, i64 0, i64 0
   %bufptr = getelementptr inbounds [32 x i8], ptr %buf, i64 0, i64 0
-  %written = call i32 (ptr, i64, ptr, ...) @snprintf(ptr %bufptr, i64 32, ptr %fmt, i32 %prec, double %value)
+  %written = call i32 (ptr, __SZ__, ptr, ...) @snprintf(ptr %bufptr, __SZ__ 32, ptr %fmt, i32 %prec, double %value)
   %parsed = call double @strtod(ptr %bufptr, ptr null)
   %same = fcmp oeq double %parsed, %value
   br i1 %same, label %done, label %next
@@ -5386,11 +5489,16 @@ done:
 }
 
 declare double @strtod(ptr, ptr)
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// POSIX millisecond sleep. The helper mirrors `nanosleep` retries from the
 /// C11 runtime so LLVM builds do not need a C shim for the clock package.
-const LOI_SLEEP_MS_HELPER: &str = r#"
+fn loi_sleep_ms_helper(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
 %LoiTimespec = type { i64, i64 }
 
 declare i32 @nanosleep(ptr, ptr)
@@ -5430,7 +5538,12 @@ resume:
 done:
   ret void
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// Symbols implemented by the LLVM backend itself, matching the C shim's ABI
 /// so `stdlib/stdio.loi` no longer needs `--c-source` on this path.
@@ -5443,16 +5556,16 @@ const LLVM_STDIO_HELPERS: &[&str] = &[
 /// Byte-exact framed I/O on the C `FILE*` streams. The loop and error contract
 /// mirror `stdlib/stdio_shim.c`; LLVM calls libc directly instead of linking a
 /// C translation unit, preserving ordering with `print` and `printf`.
-const LOI_STDIO_HELPERS: &str = r#"
+fn loi_stdio_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
 declare i64 @fread(ptr, i64, i64, ptr)
 declare i32 @fflush(ptr)
 
-define i64 @loi_stdio_read_exact(ptr %data_ptr) {
+define __SZ__ @loi_stdio_read_exact(ptr %data_ptr) {
 entry:
   %data = load %LoiSlice, ptr %data_ptr
   %len = extractvalue %LoiSlice %data, 1
   %buffer = extractvalue %LoiSlice %data, 0
-  %empty = icmp eq i64 %len, 0
+  %empty = icmp eq __SZ__ %len, 0
   br i1 %empty, label %done, label %check_buffer
 
 check_buffer:
@@ -5460,19 +5573,19 @@ check_buffer:
   br i1 %missing, label %invalid, label %loop
 
 invalid:
-  ret i64 -1
+  ret __SZ__ -1
 
 loop:
-  %total = phi i64 [ 0, %check_buffer ], [ %next, %got ]
-  %remaining = sub i64 %len, %total
-  %complete = icmp eq i64 %remaining, 0
+  %total = phi __SZ__ [ 0, %check_buffer ], [ %next, %got ]
+  %remaining = sub __SZ__ %len, %total
+  %complete = icmp eq __SZ__ %remaining, 0
   br i1 %complete, label %done, label %read
 
 read:
-  %dest = getelementptr i8, ptr %buffer, i64 %total
+  %dest = getelementptr i8, ptr %buffer, __SZ__ %total
   %stream = load ptr, ptr @stdin
-  %got_bytes = call i64 @fread(ptr %dest, i64 1, i64 %remaining, ptr %stream)
-  %stalled = icmp eq i64 %got_bytes, 0
+  %got_bytes = call __SZ__ @fread(ptr %dest, __SZ__ 1, __SZ__ %remaining, ptr %stream)
+  %stalled = icmp eq __SZ__ %got_bytes, 0
   br i1 %stalled, label %eof, label %got
 
 eof:
@@ -5481,37 +5594,37 @@ eof:
   br i1 %failed, label %invalid, label %done
 
 got:
-  %next = add i64 %total, %got_bytes
+  %next = add __SZ__ %total, %got_bytes
   br label %loop
 
 done:
-  %result = phi i64 [ 0, %entry ], [ %total, %loop ], [ %total, %eof ]
-  ret i64 %result
+  %result = phi __SZ__ [ 0, %entry ], [ %total, %loop ], [ %total, %eof ]
+  ret __SZ__ %result
 }
 
-define i64 @loi_stdio_write_all(%LoiSlice %data) {
+define __SZ__ @loi_stdio_write_all(%LoiSlice %data) {
 entry:
   %len = extractvalue %LoiSlice %data, 1
   %buffer = extractvalue %LoiSlice %data, 0
-  %has_data = icmp ne i64 %len, 0
+  %has_data = icmp ne __SZ__ %len, 0
   %missing = icmp eq ptr %buffer, null
   %invalid_buffer = and i1 %has_data, %missing
   br i1 %invalid_buffer, label %invalid, label %loop
 
 invalid:
-  ret i64 -1
+  ret __SZ__ -1
 
 loop:
-  %total = phi i64 [ 0, %entry ], [ %next, %got ]
-  %remaining = sub i64 %len, %total
-  %complete = icmp eq i64 %remaining, 0
+  %total = phi __SZ__ [ 0, %entry ], [ %next, %got ]
+  %remaining = sub __SZ__ %len, %total
+  %complete = icmp eq __SZ__ %remaining, 0
   br i1 %complete, label %done, label %write
 
 write:
-  %source = getelementptr i8, ptr %buffer, i64 %total
+  %source = getelementptr i8, ptr %buffer, __SZ__ %total
   %stream = load ptr, ptr @stdout
-  %put_bytes = call i64 @fwrite(ptr %source, i64 1, i64 %remaining, ptr %stream)
-  %stalled = icmp eq i64 %put_bytes, 0
+  %put_bytes = call __SZ__ @fwrite(ptr %source, __SZ__ 1, __SZ__ %remaining, ptr %stream)
+  %stalled = icmp eq __SZ__ %put_bytes, 0
   br i1 %stalled, label %eof, label %got
 
 eof:
@@ -5520,12 +5633,12 @@ eof:
   br i1 %failed, label %invalid, label %done
 
 got:
-  %next = add i64 %total, %put_bytes
+  %next = add __SZ__ %total, %put_bytes
   br label %loop
 
 done:
-  %result = phi i64 [ %total, %loop ], [ %total, %eof ]
-  ret i64 %result
+  %result = phi __SZ__ [ %total, %loop ], [ %total, %eof ]
+  ret __SZ__ %result
 }
 
 define void @loi_stdio_flush() {
@@ -5534,7 +5647,12 @@ entry:
   %result = call i32 @fflush(ptr %stream)
   ret void
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// Symbols already declared by the emitted runtime, so the extern-flow
 /// declaration pass must not emit a second `declare`.
@@ -5550,7 +5668,7 @@ const LLVM_ENV_HELPERS: &[&str] = &[
 
 /// Environment access that mirrors `stdlib/os_shim.c`. `loi_os_pid` and
 /// `loi_os_exit` already bind to libc directly and need no local helper.
-const LOI_ENV_HELPERS: &str = r#"
+fn loi_env_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
 declare extern_weak ptr @__errno_location()
 declare extern_weak ptr @__errno()
 
@@ -5585,13 +5703,13 @@ first_byte:
 
 convert:
   %end = alloca ptr
-  %value = call i64 @strtol(ptr %text, ptr %end, i32 10)
+  %value = call __SZ__ @strtol(ptr %text, ptr %end, i32 10)
   %endptr = load ptr, ptr %end
   %no_digits = icmp eq ptr %endptr, %text
   %terminator = load i8, ptr %endptr
   %trailing = icmp ne i8 %terminator, 0
-  %too_small = icmp slt i64 %value, -2147483648
-  %too_large = icmp sgt i64 %value, 2147483647
+  %too_small = icmp slt __SZ__ %value, -2147483648
+  %too_large = icmp sgt __SZ__ %value, 2147483647
   %invalid_end = or i1 %no_digits, %trailing
   %invalid_low = or i1 %invalid_end, %too_small
   %invalid = or i1 %invalid_low, %too_large
@@ -5601,7 +5719,7 @@ fallback_block:
   ret i32 %fallback
 
 ok:
-  %result = trunc i64 %value to i32
+  %result = trunc __SZ__ %value to i32
   ret i32 %result
 }
 
@@ -5640,10 +5758,10 @@ terminate:
   br i1 %missing, label %invalid, label %length
 
 length:
-  %full = call i64 @strlen(ptr %value)
+  %full = call __SZ__ @strlen(ptr %value)
   %fits = icmp ult i64 %full, %data_len
   %count = select i1 %fits, i64 %full, i64 %data_len
-  %has_bytes = icmp ne i64 %count, 0
+  %has_bytes = icmp ne __SZ__ %count, 0
   br i1 %has_bytes, label %check_data, label %done
 
 check_data:
@@ -5651,7 +5769,7 @@ check_data:
   br i1 %null_data, label %invalid, label %copy_value
 
 copy_value:
-  %written = call ptr @memcpy(ptr %data_data, ptr %value, i64 %count)
+  %written = call ptr @memcpy(ptr %data_data, ptr %value, __SZ__ %count)
   br label %done
 
 done:
@@ -5676,7 +5794,12 @@ bionic_call:
   %bionic_value = load i32, ptr %bionic_location
   ret i32 %bionic_value
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// Symbols implemented by the LLVM backend for `stdlib/os/file.loi`. `close`
 /// binds directly to libc and needs no local helper.
@@ -5689,7 +5812,7 @@ const LLVM_FILE_HELPERS: &[&str] = &[
 
 /// POSIX file helpers mirroring `stdlib/os_shim.c`. Paths arrive as Loi slices
 /// and are copied into NUL-terminated buffers before entering libc.
-const LOI_FILE_HELPERS: &str = r#"
+fn loi_file_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
 declare i32 @open(ptr, i32, ...)
 declare i32 @access(ptr, i32)
 declare i64 @read(i32, ptr, i64)
@@ -5829,7 +5952,12 @@ done:
   %result = phi i64 [ %total, %loop ], [ %total, %check_error_write ]
   ret i64 %result
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// Symbols implemented by the LLVM backend for `stdlib/net/socket.loi`.
 const LLVM_NET_HELPERS: &[&str] = &["loi_net_tcp_connect", "loi_net_send", "loi_net_recv"];
@@ -5853,7 +5981,7 @@ const ALL_HELPER_SYMBOLS: &[&str] = &[
 
 /// TCP client helpers matching `stdlib/net_shim.c`. The 16-byte `sockaddr_in`
 /// is assembled with explicit stores so no C header layout leaks into IR.
-const LOI_NET_HELPERS: &str = r#"
+fn loi_net_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
 declare i32 @socket(i32, i32, i32)
 declare i32 @connect(ptr, ptr, i32)
 declare i32 @htons(i32)
@@ -5877,20 +6005,20 @@ socket:
 
 address:
   %sockaddr = alloca [16 x i8]
-  %base = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 0
+  %base = getelementptr [16 x i8], ptr %sockaddr, __SZ__ 0, __SZ__ 0
   store i8 2, ptr %base
-  %zero = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 1
+  %zero = getelementptr [16 x i8], ptr %sockaddr, __SZ__ 0, __SZ__ 1
   store i8 0, ptr %zero
   %port_word = call i32 @htons(i32 %port)
   %port_net = trunc i32 %port_word to i16
-  %port_ptr = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 2
+  %port_ptr = getelementptr [16 x i8], ptr %sockaddr, __SZ__ 0, i64 2
   store i16 %port_net, ptr %port_ptr
   %addr = call i32 @inet_addr(ptr %host)
   %bad_addr = icmp eq i32 %addr, -1
   br i1 %bad_addr, label %close, label %addr_store
 
 addr_store:
-  %addr_ptr = getelementptr [16 x i8], ptr %sockaddr, i64 0, i64 4
+  %addr_ptr = getelementptr [16 x i8], ptr %sockaddr, __SZ__ 0, i64 4
   store i32 %addr, ptr %addr_ptr
   %status = call i32 @connect(i32 %fd, ptr %base, i32 16)
   %connected = icmp eq i32 %status, 0
@@ -5915,13 +6043,13 @@ entry:
 check_data:
   %len = extractvalue %LoiSlice %data, 1
   %buffer = extractvalue %LoiSlice %data, 0
-  %has_data = icmp ne i64 %len, 0
+  %has_data = icmp ne __SZ__ %len, 0
   %missing = icmp eq ptr %buffer, null
   %bad_buffer = and i1 %has_data, %missing
   br i1 %bad_buffer, label %fail, label %send
 
 send:
-  %written = call i64 @send(i32 %fd, ptr %buffer, i64 %len, i32 0)
+  %written = call i64 @send(i32 %fd, ptr %buffer, __SZ__ %len, i32 0)
   ret i64 %written
 
 fail:
@@ -5937,24 +6065,29 @@ entry:
 check_data:
   %len = extractvalue %LoiSlice %data, 1
   %buffer = extractvalue %LoiSlice %data, 0
-  %has_data = icmp ne i64 %len, 0
+  %has_data = icmp ne __SZ__ %len, 0
   %missing = icmp eq ptr %buffer, null
   %bad_buffer = and i1 %has_data, %missing
   br i1 %bad_buffer, label %fail, label %recv
 
 recv:
-  %received = call i64 @recv(i32 %fd, ptr %buffer, i64 %len, i32 0)
+  %received = call i64 @recv(i32 %fd, ptr %buffer, __SZ__ %len, i32 0)
   ret i64 %received
 
 fail:
   ret i64 -1
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// Reads one line from stdin into the caller's `protect` region. The loop and
 /// CRLF handling mirror `loi_read_line` in the C11 prelude; the temporary buffer
 /// is heap allocated and released before the arena slice is returned.
-const LOI_READ_LINE_HELPER: &str = r#"
+fn loi_read_line_helper(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
 declare i32 @getchar()
 
 @.loi_read_line_oom = internal constant [28 x i8] c"out of memory reading stdin\00"
@@ -5963,12 +6096,12 @@ declare i32 @getchar()
 
 define %LoiSlice @loi_read_line(i64 %line, i64 %column) {
 entry:
-  %cap = alloca i64
-  %len = alloca i64
+  %cap = alloca __SZ__
+  %len = alloca __SZ__
   %buf = alloca ptr
-  store i64 128, ptr %cap
-  store i64 0, ptr %len
-  %initial = call ptr @malloc(i64 128)
+  store __SZ__ 128, ptr %cap
+  store __SZ__ 0, ptr %len
+  %initial = call ptr @malloc(__SZ__ 128)
   %initial_failed = icmp eq ptr %initial, null
   br i1 %initial_failed, label %fail_oom, label %ready
 
@@ -5986,35 +6119,35 @@ newline_check:
   br i1 %is_newline, label %finish, label %capacity_check
 
 capacity_check:
-  %cur_len = load i64, ptr %len
-  %cur_cap = load i64, ptr %cap
-  %is_full = icmp eq i64 %cur_len, %cur_cap
+  %cur_len = load __SZ__, ptr %len
+  %cur_cap = load __SZ__, ptr %cap
+  %is_full = icmp eq __SZ__ %cur_len, %cur_cap
   br i1 %is_full, label %grow_check, label %append
 
 grow_check:
-  %too_large = icmp ugt i64 %cur_cap, 9223372036854775807
+  %too_large = icmp ugt __SZ__ %cur_cap, 9223372036854775807
   br i1 %too_large, label %fail_large, label %grow
 
 grow:
-  %new_cap = shl i64 %cur_cap, 1
+  %new_cap = shl __SZ__ %cur_cap, 1
   %cur_buf = load ptr, ptr %buf
-  %grown = call ptr @realloc(ptr %cur_buf, i64 %new_cap)
+  %grown = call ptr @realloc(ptr %cur_buf, __SZ__ %new_cap)
   %realloc_failed = icmp eq ptr %grown, null
   br i1 %realloc_failed, label %fail_oom, label %grown_ok
 
 grown_ok:
   store ptr %grown, ptr %buf
-  store i64 %new_cap, ptr %cap
+  store __SZ__ %new_cap, ptr %cap
   br label %append
 
 append:
   %append_buf = load ptr, ptr %buf
-  %append_len = load i64, ptr %len
+  %append_len = load __SZ__, ptr %len
   %slot = getelementptr inbounds i8, ptr %append_buf, i64 %append_len
   %byte = trunc i32 %ch to i8
   store i8 %byte, ptr %slot
-  %next_len = add i64 %append_len, 1
-  store i64 %next_len, ptr %len
+  %next_len = add __SZ__ %append_len, 1
+  store __SZ__ %next_len, ptr %len
   br label %read_loop
 
 finish:
@@ -6024,68 +6157,73 @@ finish:
   br i1 %failed, label %fail_error, label %strip_cr
 
 strip_cr:
-  %final_len = load i64, ptr %len
-  %empty = icmp eq i64 %final_len, 0
+  %final_len = load __SZ__, ptr %len
+  %empty = icmp eq __SZ__ %final_len, 0
   br i1 %empty, label %copy, label %last_byte
 
 last_byte:
   %final_buf = load ptr, ptr %buf
-  %last_index = sub i64 %final_len, 1
+  %last_index = sub __SZ__ %final_len, 1
   %last_ptr = getelementptr inbounds i8, ptr %final_buf, i64 %last_index
   %last = load i8, ptr %last_ptr
   %is_cr = icmp eq i8 %last, 13
   br i1 %is_cr, label %shorten, label %copy
 
 shorten:
-  %shorter = sub i64 %final_len, 1
-  store i64 %shorter, ptr %len
+  %shorter = sub __SZ__ %final_len, 1
+  store __SZ__ %shorter, ptr %len
   br label %copy
 
 copy:
-  %copy_len = load i64, ptr %len
+  %copy_len = load __SZ__, ptr %len
   %copy_buf = load ptr, ptr %buf
-  %memory = call ptr @loi_alloc(i64 %copy_len, i64 %line, i64 %column)
-  %nonempty = icmp ne i64 %copy_len, 0
+  %memory = call ptr @loi_alloc(__SZ__ %copy_len, i64 %line, i64 %column)
+  %nonempty = icmp ne __SZ__ %copy_len, 0
   br i1 %nonempty, label %do_copy, label %release
 
 do_copy:
-  %copied = call ptr @memcpy(ptr %memory, ptr %copy_buf, i64 %copy_len)
+  %copied = call ptr @memcpy(ptr %memory, ptr %copy_buf, __SZ__ %copy_len)
   br label %release
 
 release:
   %old_buf = load ptr, ptr %buf
   call void @free(ptr %old_buf)
   %slice = insertvalue %LoiSlice undef, ptr %memory, 0
-  %result = insertvalue %LoiSlice %slice, i64 %copy_len, 1
+  %result = insertvalue %LoiSlice %slice, __SZ__ %copy_len, 1
   ret %LoiSlice %result
 
 fail_large:
-  %large_text = getelementptr inbounds [25 x i8], ptr @.loi_read_line_large, i64 0, i64 0
+  %large_text = getelementptr inbounds [25 x i8], ptr @.loi_read_line_large, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %large_text, i64 %line, i64 %column)
   unreachable
 
 fail_oom:
-  %oom_text = getelementptr inbounds [28 x i8], ptr @.loi_read_line_oom, i64 0, i64 0
+  %oom_text = getelementptr inbounds [28 x i8], ptr @.loi_read_line_oom, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %oom_text, i64 %line, i64 %column)
   unreachable
 
 fail_error:
-  %error_text = getelementptr inbounds [21 x i8], ptr @.loi_read_line_error, i64 0, i64 0
+  %error_text = getelementptr inbounds [21 x i8], ptr @.loi_read_line_error, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %error_text, i64 %line, i64 %column)
   unreachable
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// File I/O for the `read_file` / `write_file` intrinsics. This mirrors the
 /// C11 prelude: paths are copied to a NUL-terminated temporary buffer, reads are
 /// allocated in the caller's `protect` arena and write failures are reported as
 /// `false` rather than trapped.
-const LOI_FILE_IO_HELPERS: &str = r#"
+fn loi_file_io_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
 declare ptr @fopen(ptr, ptr)
 declare i32 @fclose(ptr)
-declare i32 @fseek(ptr, i64, i32)
-declare i64 @ftell(ptr)
-declare i64 @fread(ptr, i64, i64, ptr)
+declare i32 @fseek(ptr, __SZ__, i32)
+declare __SZ__ @ftell(ptr)
+declare __SZ__ @fread(ptr, __SZ__, __SZ__, ptr)
 
 @.loi_path_oom = internal constant [32 x i8] c"out of memory reading file path\00"
 @.loi_file_open_fail = internal constant [20 x i8] c"could not open file\00"
@@ -6096,27 +6234,27 @@ declare i64 @fread(ptr, i64, i64, ptr)
 define ptr @loi_temp_path(%LoiSlice %path, i64 %line, i64 %column) {
 entry:
   %len = extractvalue %LoiSlice %path, 1
-  %size = add i64 %len, 1
-  %name = call ptr @malloc(i64 %size)
+  %size = add __SZ__ %len, 1
+  %name = call ptr @malloc(__SZ__ %size)
   %failed = icmp eq ptr %name, null
   br i1 %failed, label %fail, label %copy
 
 fail:
-  %msg = getelementptr inbounds [32 x i8], ptr @.loi_path_oom, i64 0, i64 0
+  %msg = getelementptr inbounds [32 x i8], ptr @.loi_path_oom, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
   unreachable
 
 copy:
   %data = extractvalue %LoiSlice %path, 0
-  %nonempty = icmp ne i64 %len, 0
+  %nonempty = icmp ne __SZ__ %len, 0
   br i1 %nonempty, label %do_copy, label %terminate
 
 do_copy:
-  call ptr @memcpy(ptr %name, ptr %data, i64 %len)
+  call ptr @memcpy(ptr %name, ptr %data, __SZ__ %len)
   br label %terminate
 
 terminate:
-  %end = getelementptr inbounds i8, ptr %name, i64 %len
+  %end = getelementptr inbounds i8, ptr %name, __SZ__ %len
   store i8 0, ptr %end
   ret ptr %name
 }
@@ -6124,19 +6262,19 @@ terminate:
 define %LoiSlice @loi_read_file(%LoiSlice %path, i64 %line, i64 %column) {
 entry:
   %name = call ptr @loi_temp_path(%LoiSlice %path, i64 %line, i64 %column)
-  %mode = getelementptr inbounds [3 x i8], ptr @.loi_file_rb, i64 0, i64 0
+  %mode = getelementptr inbounds [3 x i8], ptr @.loi_file_rb, __SZ__ 0, __SZ__ 0
   %file = call ptr @fopen(ptr %name, ptr %mode)
   call void @free(ptr %name)
   %open_failed = icmp eq ptr %file, null
   br i1 %open_failed, label %fail_open, label %seek_end
 
 fail_open:
-  %open_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_open_fail, i64 0, i64 0
+  %open_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_open_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %open_msg, i64 %line, i64 %column)
   unreachable
 
 seek_end:
-  %seeked = call i32 @fseek(ptr %file, i64 0, i32 2)
+  %seeked = call i32 @fseek(ptr %file, __SZ__ 0, i32 2)
   %seek_failed = icmp ne i32 %seeked, 0
   br i1 %seek_failed, label %fail_read, label %tell
 
@@ -6146,7 +6284,7 @@ tell:
   br i1 %invalid, label %fail_read, label %rewind
 
 rewind:
-  %reset = call i32 @fseek(ptr %file, i64 0, i32 0)
+  %reset = call i32 @fseek(ptr %file, __SZ__ 0, i32 0)
   %reset_failed = icmp ne i32 %reset, 0
   br i1 %reset_failed, label %fail_read, label %allocate
 
@@ -6154,12 +6292,12 @@ allocate:
   %memory = call ptr @loi_alloc(i64 %end, i64 %line, i64 %column)
   %with_data = insertvalue %LoiSlice undef, ptr %memory, 0
   %slice = insertvalue %LoiSlice %with_data, i64 %end, 1
-  %nonempty = icmp ne i64 %end, 0
+  %nonempty = icmp ne __SZ__ %end, 0
   br i1 %nonempty, label %read, label %close
 
 read:
-  %got = call i64 @fread(ptr %memory, i64 1, i64 %end, ptr %file)
-  %short = icmp ne i64 %got, %end
+  %got = call __SZ__ @fread(ptr %memory, __SZ__ 1, i64 %end, ptr %file)
+  %short = icmp ne __SZ__ %got, %end
   br i1 %short, label %fail_read, label %close
 
 close:
@@ -6171,13 +6309,13 @@ done:
   ret %LoiSlice %slice
 
 fail_after_close:
-  %late_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_read_fail, i64 0, i64 0
+  %late_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_read_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %late_msg, i64 %line, i64 %column)
   unreachable
 
 fail_read:
   %discard = call i32 @fclose(ptr %file)
-  %read_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_read_fail, i64 0, i64 0
+  %read_msg = getelementptr inbounds [20 x i8], ptr @.loi_file_read_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %read_msg, i64 %line, i64 %column)
   unreachable
 }
@@ -6187,7 +6325,7 @@ entry:
   %result = alloca i1
   store i1 true, ptr %result
   %name = call ptr @loi_temp_path(%LoiSlice %path, i64 %line, i64 %column)
-  %mode = getelementptr inbounds [3 x i8], ptr @.loi_file_wb, i64 0, i64 0
+  %mode = getelementptr inbounds [3 x i8], ptr @.loi_file_wb, __SZ__ 0, __SZ__ 0
   %file = call ptr @fopen(ptr %name, ptr %mode)
   call void @free(ptr %name)
   %failed = icmp eq ptr %file, null
@@ -6195,13 +6333,13 @@ entry:
 
 write_check:
   %len = extractvalue %LoiSlice %data, 1
-  %nonempty = icmp ne i64 %len, 0
+  %nonempty = icmp ne __SZ__ %len, 0
   br i1 %nonempty, label %write, label %close
 
 write:
   %ptr = extractvalue %LoiSlice %data, 0
-  %written = call i64 @fwrite(ptr %ptr, i64 1, i64 %len, ptr %file)
-  %ok = icmp eq i64 %written, %len
+  %written = call __SZ__ @fwrite(ptr %ptr, __SZ__ 1, __SZ__ %len, ptr %file)
+  %ok = icmp eq __SZ__ %written, %len
   store i1 %ok, ptr %result
   br label %close
 
@@ -6224,12 +6362,12 @@ no:
 
 define %LoiSlice @loi_read_stdin(i64 %line, i64 %column) {
 entry:
-  %cap = alloca i64
-  %len = alloca i64
+  %cap = alloca __SZ__
+  %len = alloca __SZ__
   %buf = alloca ptr
-  store i64 4096, ptr %cap
-  store i64 0, ptr %len
-  %initial = call ptr @malloc(i64 4096)
+  store __SZ__ 4096, ptr %cap
+  store __SZ__ 0, ptr %len
+  %initial = call ptr @malloc(__SZ__ 4096)
   %initial_failed = icmp eq ptr %initial, null
   br i1 %initial_failed, label %fail_oom, label %ready
 
@@ -6238,38 +6376,38 @@ ready:
   br label %read_loop
 
 read_loop:
-  %cur_len = load i64, ptr %len
-  %cur_cap = load i64, ptr %cap
-  %is_full = icmp eq i64 %cur_len, %cur_cap
+  %cur_len = load __SZ__, ptr %len
+  %cur_cap = load __SZ__, ptr %cap
+  %is_full = icmp eq __SZ__ %cur_len, %cur_cap
   br i1 %is_full, label %grow_check, label %read
 
 grow_check:
-  %too_large = icmp ugt i64 %cur_cap, 9223372036854775807
+  %too_large = icmp ugt __SZ__ %cur_cap, 9223372036854775807
   br i1 %too_large, label %fail_large, label %grow
 
 grow:
-  %new_cap = shl i64 %cur_cap, 1
+  %new_cap = shl __SZ__ %cur_cap, 1
   %cur_buf = load ptr, ptr %buf
-  %grown = call ptr @realloc(ptr %cur_buf, i64 %new_cap)
+  %grown = call ptr @realloc(ptr %cur_buf, __SZ__ %new_cap)
   %realloc_failed = icmp eq ptr %grown, null
   br i1 %realloc_failed, label %fail_oom, label %grown_ok
 
 grown_ok:
   store ptr %grown, ptr %buf
-  store i64 %new_cap, ptr %cap
+  store __SZ__ %new_cap, ptr %cap
   br label %read
 
 read:
   %read_buf = load ptr, ptr %buf
-  %read_len = load i64, ptr %len
-  %slot = getelementptr inbounds i8, ptr %read_buf, i64 %read_len
-  %cur_cap2 = load i64, ptr %cap
-  %remaining = sub i64 %cur_cap2, %read_len
+  %read_len = load __SZ__, ptr %len
+  %slot = getelementptr inbounds i8, ptr %read_buf, __SZ__ %read_len
+  %cur_cap2 = load __SZ__, ptr %cap
+  %remaining = sub __SZ__ %cur_cap2, %read_len
   %stream = load ptr, ptr @stdin
-  %count = call i64 @fread(ptr %slot, i64 1, i64 %remaining, ptr %stream)
-  %new_len = add i64 %read_len, %count
-  store i64 %new_len, ptr %len
-  %done = icmp eq i64 %count, 0
+  %count = call __SZ__ @fread(ptr %slot, __SZ__ 1, __SZ__ %remaining, ptr %stream)
+  %new_len = add __SZ__ %read_len, %count
+  store __SZ__ %new_len, ptr %len
+  %done = icmp eq __SZ__ %count, 0
   br i1 %done, label %finish, label %read_loop
 
 finish:
@@ -6279,59 +6417,64 @@ finish:
   br i1 %failed, label %fail_error, label %copy
 
 copy:
-  %copy_len = load i64, ptr %len
+  %copy_len = load __SZ__, ptr %len
   %copy_buf = load ptr, ptr %buf
-  %memory = call ptr @loi_alloc(i64 %copy_len, i64 %line, i64 %column)
-  %nonempty = icmp ne i64 %copy_len, 0
+  %memory = call ptr @loi_alloc(__SZ__ %copy_len, i64 %line, i64 %column)
+  %nonempty = icmp ne __SZ__ %copy_len, 0
   br i1 %nonempty, label %do_copy, label %release
 
 do_copy:
-  %copied = call ptr @memcpy(ptr %memory, ptr %copy_buf, i64 %copy_len)
+  %copied = call ptr @memcpy(ptr %memory, ptr %copy_buf, __SZ__ %copy_len)
   br label %release
 
 release:
   %old_buf = load ptr, ptr %buf
   call void @free(ptr %old_buf)
   %slice = insertvalue %LoiSlice undef, ptr %memory, 0
-  %result = insertvalue %LoiSlice %slice, i64 %copy_len, 1
+  %result = insertvalue %LoiSlice %slice, __SZ__ %copy_len, 1
   ret %LoiSlice %result
 
 fail_large:
-  %large_text = getelementptr inbounds [25 x i8], ptr @.loi_read_stdin_large, i64 0, i64 0
+  %large_text = getelementptr inbounds [25 x i8], ptr @.loi_read_stdin_large, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %large_text, i64 %line, i64 %column)
   unreachable
 
 fail_oom:
-  %oom_text = getelementptr inbounds [28 x i8], ptr @.loi_read_stdin_oom, i64 0, i64 0
+  %oom_text = getelementptr inbounds [28 x i8], ptr @.loi_read_stdin_oom, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %oom_text, i64 %line, i64 %column)
   unreachable
 
 fail_error:
-  %error_text = getelementptr inbounds [21 x i8], ptr @.loi_read_stdin_error, i64 0, i64 0
+  %error_text = getelementptr inbounds [21 x i8], ptr @.loi_read_stdin_error, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %error_text, i64 %line, i64 %column)
   unreachable
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }
 
 /// Runtime helpers for the slice ABI. They mirror the C11 contracts: a bump
 /// arena with a restorable top, checked indexing and byte-wise comparison.
 /// `protect` saves and restores `@loi_arena_ptr` from generated code.
-const LOI_SLICE_RUNTIME: &str = r#"
-%LoiCapEntry = type { ptr, i64, i64 }
+fn loi_slice_runtime(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+%LoiCapEntry = type { ptr, __SZ__, __SZ__ }
 
 declare i32 @fprintf(ptr, ptr, ...)
 declare void @exit(i32)
-declare ptr @malloc(i64)
-declare ptr @realloc(ptr, i64)
-declare i32 @memcmp(ptr, ptr, i64)
+declare ptr @malloc(__SZ__)
+declare ptr @realloc(ptr, __SZ__)
+declare i32 @memcmp(ptr, ptr, __SZ__)
 
 @loi_arena_ptr = internal global ptr null
 @loi_arena_end = internal global ptr null
 @loi_cap_entries = internal global ptr null
-@loi_cap_count = internal global i64 0
-@loi_cap_capacity = internal global i64 0
-@.loi_fail_fmt = internal constant [28 x i8] c"error: %s\0A  --> %s:%zu:%zu\0A\00"
-@.loi_panic_fmt = internal constant [30 x i8] c"panic: %.*s\0A  --> %s:%zu:%zu\0A\00"
+@loi_cap_count = internal global __SZ__ 0
+@loi_cap_capacity = internal global __SZ__ 0
+@.loi_fail_fmt = internal constant [30 x i8] c"error: %s\0A  --> %s:%lld:%lld\0A\00"
+@.loi_panic_fmt = internal constant [32 x i8] c"panic: %.*s\0A  --> %s:%lld:%lld\0A\00"
 @.loi_arena_fail = internal constant [24 x i8] c"arena allocation failed\00"
 @.loi_slice_alloc_fail = internal constant [26 x i8] c"slice allocation overflow\00"
 @.loi_slice_repeat_overflow = internal constant [26 x i8] c"slice repetition overflow\00"
@@ -6344,240 +6487,240 @@ declare i32 @memcmp(ptr, ptr, i64)
 
 define void @loi_runtime_fail(ptr %message, i64 %line, i64 %column) {
 entry:
-  %fmt = getelementptr inbounds [28 x i8], ptr @.loi_fail_fmt, i64 0, i64 0
-  %file = getelementptr inbounds i8, ptr @.loi_source_file, i64 0
+  %fmt = getelementptr inbounds [30 x i8], ptr @.loi_fail_fmt, __SZ__ 0, __SZ__ 0
+  %file = getelementptr inbounds i8, ptr @.loi_source_file, __SZ__ 0
   %stream = load ptr, ptr @stderr
   %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, ptr %message, ptr %file, i64 %line, i64 %column)
   call void @exit(i32 1)
   unreachable
 }
 
-define void @loi_panic(ptr %message, i64 %length, i64 %line, i64 %column) {
+define void @loi_panic(ptr %message, __SZ__ %length, i64 %line, i64 %column) {
 entry:
-  %fmt = getelementptr inbounds [30 x i8], ptr @.loi_panic_fmt, i64 0, i64 0
-  %file = getelementptr inbounds i8, ptr @.loi_source_file, i64 0
+  %fmt = getelementptr inbounds [32 x i8], ptr @.loi_panic_fmt, __SZ__ 0, __SZ__ 0
+  %file = getelementptr inbounds i8, ptr @.loi_source_file, __SZ__ 0
   %stream = load ptr, ptr @stderr
-  %length32 = trunc i64 %length to i32
+  %length32 = trunc __SZ__ %length to i32
   %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, i32 %length32, ptr %message, ptr %file, i64 %line, i64 %column)
   call void @exit(i32 1)
   unreachable
 }
 
-define void @loi_cap_set(ptr %data, i64 %len, i64 %cap) {
+define void @loi_cap_set(ptr %data, __SZ__ %len, __SZ__ %cap) {
 entry:
   %empty = icmp eq ptr %data, null
   br i1 %empty, label %done, label %scan
 
 scan:
-  %i = alloca i64
-  store i64 0, ptr %i
+  %i = alloca __SZ__
+  store __SZ__ 0, ptr %i
   br label %scan.cond
 
 scan.cond:
-  %at = load i64, ptr %i
-  %count = load i64, ptr @loi_cap_count
-  %more = icmp ult i64 %at, %count
+  %at = load __SZ__, ptr %i
+  %count = load __SZ__, ptr @loi_cap_count
+  %more = icmp ult __SZ__ %at, %count
   br i1 %more, label %scan.body, label %append
 
 scan.body:
   %base = load ptr, ptr @loi_cap_entries
-  %slot = getelementptr %LoiCapEntry, ptr %base, i64 %at
-  %data.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 0
+  %slot = getelementptr %LoiCapEntry, ptr %base, __SZ__ %at
+  %data.ptr = getelementptr %LoiCapEntry, ptr %slot, __SZ__ 0, i32 0
   %stored.data = load ptr, ptr %data.ptr
   %same.data = icmp eq ptr %stored.data, %data
   br i1 %same.data, label %check.len, label %next
 
 check.len:
-  %len.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 1
-  %stored.len = load i64, ptr %len.ptr
-  %same.len = icmp eq i64 %stored.len, %len
+  %len.ptr = getelementptr %LoiCapEntry, ptr %slot, __SZ__ 0, i32 1
+  %stored.len = load __SZ__, ptr %len.ptr
+  %same.len = icmp eq __SZ__ %stored.len, %len
   br i1 %same.len, label %update, label %next
 
 update:
-  %cap.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 2
-  store i64 %cap, ptr %cap.ptr
+  %cap.ptr = getelementptr %LoiCapEntry, ptr %slot, __SZ__ 0, i32 2
+  store __SZ__ %cap, ptr %cap.ptr
   ret void
 
 next:
-  %advance = add i64 %at, 1
-  store i64 %advance, ptr %i
+  %advance = add __SZ__ %at, 1
+  store __SZ__ %advance, ptr %i
   br label %scan.cond
 
 append:
-  %current.count = load i64, ptr @loi_cap_count
-  %current.capacity = load i64, ptr @loi_cap_capacity
-  %full = icmp uge i64 %current.count, %current.capacity
+  %current.count = load __SZ__, ptr @loi_cap_count
+  %current.capacity = load __SZ__, ptr @loi_cap_capacity
+  %full = icmp uge __SZ__ %current.count, %current.capacity
   br i1 %full, label %grow, label %store
 
 grow:
-  %doubled = mul i64 %current.capacity, 2
-  %is.zero = icmp eq i64 %current.capacity, 0
-  %next.capacity = select i1 %is.zero, i64 16, i64 %doubled
-  %bytes = mul i64 %next.capacity, 24
+  %doubled = mul __SZ__ %current.capacity, 2
+  %is.zero = icmp eq __SZ__ %current.capacity, 0
+  %next.capacity = select i1 %is.zero, __SZ__ 16, __SZ__ %doubled
+  %bytes = mul __SZ__ %next.capacity, 24
   %old = load ptr, ptr @loi_cap_entries
-  %grown = call ptr @realloc(ptr %old, i64 %bytes)
+  %grown = call ptr @realloc(ptr %old, __SZ__ %bytes)
   %failed = icmp eq ptr %grown, null
   br i1 %failed, label %fail, label %install
 
 fail:
-  %message = getelementptr inbounds [28 x i8], ptr @.loi_cap_fail, i64 0, i64 0
-  call void @loi_runtime_fail(ptr %message, i64 0, i64 0)
+  %message = getelementptr inbounds [28 x i8], ptr @.loi_cap_fail, __SZ__ 0, __SZ__ 0
+  call void @loi_runtime_fail(ptr %message, __SZ__ 0, __SZ__ 0)
   unreachable
 
 install:
   store ptr %grown, ptr @loi_cap_entries
-  store i64 %next.capacity, ptr @loi_cap_capacity
+  store __SZ__ %next.capacity, ptr @loi_cap_capacity
   br label %store
 
 store:
   %base2 = load ptr, ptr @loi_cap_entries
-  %where = load i64, ptr @loi_cap_count
-  %new.slot = getelementptr %LoiCapEntry, ptr %base2, i64 %where
-  %slot.data = getelementptr %LoiCapEntry, ptr %new.slot, i64 0, i32 0
-  %slot.len = getelementptr %LoiCapEntry, ptr %new.slot, i64 0, i32 1
-  %slot.cap = getelementptr %LoiCapEntry, ptr %new.slot, i64 0, i32 2
+  %where = load __SZ__, ptr @loi_cap_count
+  %new.slot = getelementptr %LoiCapEntry, ptr %base2, __SZ__ %where
+  %slot.data = getelementptr %LoiCapEntry, ptr %new.slot, __SZ__ 0, i32 0
+  %slot.len = getelementptr %LoiCapEntry, ptr %new.slot, __SZ__ 0, i32 1
+  %slot.cap = getelementptr %LoiCapEntry, ptr %new.slot, __SZ__ 0, i32 2
   store ptr %data, ptr %slot.data
-  store i64 %len, ptr %slot.len
-  store i64 %cap, ptr %slot.cap
-  %new.count = add i64 %where, 1
-  store i64 %new.count, ptr @loi_cap_count
+  store __SZ__ %len, ptr %slot.len
+  store __SZ__ %cap, ptr %slot.cap
+  %new.count = add __SZ__ %where, 1
+  store __SZ__ %new.count, ptr @loi_cap_count
   ret void
 
 done:
   ret void
 }
 
-define i64 @loi_cap_get(ptr %data, i64 %len) {
+define __SZ__ @loi_cap_get(ptr %data, __SZ__ %len) {
 entry:
   %empty = icmp eq ptr %data, null
   br i1 %empty, label %fallback, label %scan
 
 scan:
-  %i = alloca i64
-  store i64 0, ptr %i
+  %i = alloca __SZ__
+  store __SZ__ 0, ptr %i
   br label %scan.cond
 
 scan.cond:
-  %at = load i64, ptr %i
-  %count = load i64, ptr @loi_cap_count
-  %more = icmp ult i64 %at, %count
+  %at = load __SZ__, ptr %i
+  %count = load __SZ__, ptr @loi_cap_count
+  %more = icmp ult __SZ__ %at, %count
   br i1 %more, label %scan.body, label %fallback
 
 scan.body:
   %base = load ptr, ptr @loi_cap_entries
-  %slot = getelementptr %LoiCapEntry, ptr %base, i64 %at
-  %data.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 0
+  %slot = getelementptr %LoiCapEntry, ptr %base, __SZ__ %at
+  %data.ptr = getelementptr %LoiCapEntry, ptr %slot, __SZ__ 0, i32 0
   %stored.data = load ptr, ptr %data.ptr
   %same.data = icmp eq ptr %stored.data, %data
   br i1 %same.data, label %check.len, label %next
 
 check.len:
-  %len.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 1
-  %stored.len = load i64, ptr %len.ptr
-  %same.len = icmp eq i64 %stored.len, %len
+  %len.ptr = getelementptr %LoiCapEntry, ptr %slot, __SZ__ 0, i32 1
+  %stored.len = load __SZ__, ptr %len.ptr
+  %same.len = icmp eq __SZ__ %stored.len, %len
   br i1 %same.len, label %found, label %next
 
 found:
-  %cap.ptr = getelementptr %LoiCapEntry, ptr %slot, i64 0, i32 2
-  %cap = load i64, ptr %cap.ptr
-  ret i64 %cap
+  %cap.ptr = getelementptr %LoiCapEntry, ptr %slot, __SZ__ 0, i32 2
+  %cap = load __SZ__, ptr %cap.ptr
+  ret __SZ__ %cap
 
 next:
-  %advance = add i64 %at, 1
-  store i64 %advance, ptr %i
+  %advance = add __SZ__ %at, 1
+  store __SZ__ %advance, ptr %i
   br label %scan.cond
 
 fallback:
-  ret i64 %len
+  ret __SZ__ %len
 }
 
-define void @loi_cap_restore(i64 %count) {
+define void @loi_cap_restore(__SZ__ %count) {
 entry:
-  store i64 %count, ptr @loi_cap_count
+  store __SZ__ %count, ptr @loi_cap_count
   ret void
 }
 
-define i64 @loi_set_len(ptr %slice, i64 %length, i64 %line, i64 %column) {
+define __SZ__ @loi_set_len(ptr %slice, __SZ__ %length, i64 %line, i64 %column) {
 entry:
-  %data.ptr = getelementptr %LoiSlice, ptr %slice, i64 0, i32 0
+  %data.ptr = getelementptr %LoiSlice, ptr %slice, __SZ__ 0, i32 0
   %data = load ptr, ptr %data.ptr
-  %len.ptr = getelementptr %LoiSlice, ptr %slice, i64 0, i32 1
-  %len = load i64, ptr %len.ptr
-  %cap = call i64 @loi_cap_get(ptr %data, i64 %len)
-  %valid = icmp ule i64 %length, %cap
+  %len.ptr = getelementptr %LoiSlice, ptr %slice, __SZ__ 0, i32 1
+  %len = load __SZ__, ptr %len.ptr
+  %cap = call __SZ__ @loi_cap_get(ptr %data, __SZ__ %len)
+  %valid = icmp ule __SZ__ %length, %cap
   br i1 %valid, label %ok, label %fail
 
 fail:
-  %message = getelementptr inbounds [30 x i8], ptr @.loi_len_fail, i64 0, i64 0
+  %message = getelementptr inbounds [30 x i8], ptr @.loi_len_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %message, i64 %line, i64 %column)
   unreachable
 
 ok:
-  call void @loi_cap_set(ptr %data, i64 %length, i64 %cap)
-  store i64 %length, ptr %len.ptr
-  ret i64 %length
+  call void @loi_cap_set(ptr %data, __SZ__ %length, __SZ__ %cap)
+  store __SZ__ %length, ptr %len.ptr
+  ret __SZ__ %length
 }
 
-define ptr @loi_alloc(i64 %size, i64 %line, i64 %column) {
+define ptr @loi_alloc(__SZ__ %size, i64 %line, i64 %column) {
 entry:
-  %empty = icmp eq i64 %size, 0
-  %minimum = select i1 %empty, i64 8, i64 %size
-  %rounded = add i64 %minimum, 7
-  %aligned = and i64 %rounded, -8
+  %empty = icmp eq __SZ__ %size, 0
+  %minimum = select i1 %empty, __SZ__ 8, __SZ__ %size
+  %rounded = add __SZ__ %minimum, 7
+  %aligned = and __SZ__ %rounded, -8
   %current = load ptr, ptr @loi_arena_ptr
   %end = load ptr, ptr @loi_arena_end
-  %current_int = ptrtoint ptr %current to i64
-  %end_int = ptrtoint ptr %end to i64
-  %remaining = sub i64 %end_int, %current_int
-  %fits = icmp uge i64 %remaining, %aligned
+  %current_int = ptrtoint ptr %current to __SZ__
+  %end_int = ptrtoint ptr %end to __SZ__
+  %remaining = sub __SZ__ %end_int, %current_int
+  %fits = icmp uge __SZ__ %remaining, %aligned
   br i1 %fits, label %reuse, label %grow
 
 reuse:
-  %next = getelementptr i8, ptr %current, i64 %aligned
+  %next = getelementptr i8, ptr %current, __SZ__ %aligned
   store ptr %next, ptr @loi_arena_ptr
   ret ptr %current
 
 grow:
-  %small = icmp ult i64 %aligned, 65536
-  %chunk_size = select i1 %small, i64 65536, i64 %aligned
-  %memory = call ptr @malloc(i64 %chunk_size)
+  %small = icmp ult __SZ__ %aligned, 65536
+  %chunk_size = select i1 %small, __SZ__ 65536, __SZ__ %aligned
+  %memory = call ptr @malloc(__SZ__ %chunk_size)
   %failed = icmp eq ptr %memory, null
   br i1 %failed, label %fail, label %install
 
 fail:
-  %message = getelementptr inbounds [24 x i8], ptr @.loi_arena_fail, i64 0, i64 0
+  %message = getelementptr inbounds [24 x i8], ptr @.loi_arena_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %message, i64 %line, i64 %column)
   unreachable
 
 install:
-  %finish = getelementptr i8, ptr %memory, i64 %chunk_size
-  %after = getelementptr i8, ptr %memory, i64 %aligned
+  %finish = getelementptr i8, ptr %memory, __SZ__ %chunk_size
+  %after = getelementptr i8, ptr %memory, __SZ__ %aligned
   store ptr %finish, ptr @loi_arena_end
   store ptr %after, ptr @loi_arena_ptr
   ret ptr %memory
 }
 
-define %LoiSlice @loi_alloc_slice(i64 %count, i64 %element_size, i64 %line, i64 %column) {
+define %LoiSlice @loi_alloc_slice(__SZ__ %count, __SZ__ %element_size, i64 %line, i64 %column) {
 entry:
-  %has_element = icmp ne i64 %element_size, 0
+  %has_element = icmp ne __SZ__ %element_size, 0
   br i1 %has_element, label %check, label %allocate
 
 check:
-  %limit = udiv i64 -1, %element_size
-  %overflow = icmp ugt i64 %count, %limit
+  %limit = udiv __SZ__ -1, %element_size
+  %overflow = icmp ugt __SZ__ %count, %limit
   br i1 %overflow, label %fail, label %allocate
 
 fail:
-  %message = getelementptr inbounds [26 x i8], ptr @.loi_slice_alloc_fail, i64 0, i64 0
+  %message = getelementptr inbounds [26 x i8], ptr @.loi_slice_alloc_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %message, i64 %line, i64 %column)
   unreachable
 
 allocate:
-  %bytes = mul i64 %count, %element_size
-  %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
-  call void @loi_cap_set(ptr %data, i64 %count, i64 %count)
+  %bytes = mul __SZ__ %count, %element_size
+  %data = call ptr @loi_alloc(__SZ__ %bytes, i64 %line, i64 %column)
+  call void @loi_cap_set(ptr %data, __SZ__ %count, __SZ__ %count)
   %with_data = insertvalue %LoiSlice undef, ptr %data, 0
-  %result = insertvalue %LoiSlice %with_data, i64 %count, 1
+  %result = insertvalue %LoiSlice %with_data, __SZ__ %count, 1
   ret %LoiSlice %result
 }
 
@@ -6585,153 +6728,153 @@ allocate:
 ; * para o armazenamento da cstr; não copia nem é dono da memória. 
 define %LoiSlice @loi_cstr_to_slice(ptr %cstr) {
 entry:
-  %len = call i64 @strlen(ptr %cstr)
+  %len = call __SZ__ @strlen(ptr %cstr)
   %with_data = insertvalue %LoiSlice undef, ptr %cstr, 0
-  %result = insertvalue %LoiSlice %with_data, i64 %len, 1
+  %result = insertvalue %LoiSlice %with_data, __SZ__ %len, 1
   ret %LoiSlice %result
 }
 
 ; Converte um slice de bytes [u8] numa cstr (i8* NUL-terminada).
 ; * O resultado é alocado na arena atual (@loi_arena_ptr) e deve ser usado
 ; * dentro de um protect. 
-define ptr @loi_slice_to_cstr(ptr %data, i64 %len, i64 %line, i64 %column) {
+define ptr @loi_slice_to_cstr(ptr %data, __SZ__ %len, i64 %line, i64 %column) {
 entry:
-  %len_is_max = icmp eq i64 %len, -1
+  %len_is_max = icmp eq __SZ__ %len, -1
   br i1 %len_is_max, label %overflow_fail, label %compute_bytes
 
 compute_bytes:
-  %bytes = add i64 %len, 1
-  %buf = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
-  %is_nonzero = icmp ne i64 %len, 0
+  %bytes = add __SZ__ %len, 1
+  %buf = call ptr @loi_alloc(__SZ__ %bytes, i64 %line, i64 %column)
+  %is_nonzero = icmp ne __SZ__ %len, 0
   br i1 %is_nonzero, label %copy, label %done
 
 copy:
-  call ptr @memcpy(ptr %buf, ptr %data, i64 %len)
+  call ptr @memcpy(ptr %buf, ptr %data, __SZ__ %len)
   br label %done
 
 done:
-  %null_ptr = getelementptr inbounds i8, ptr %buf, i64 %len
+  %null_ptr = getelementptr inbounds i8, ptr %buf, __SZ__ %len
   store i8 0, ptr %null_ptr
   ret ptr %buf
 
 overflow_fail:
-  %msg = getelementptr inbounds [26 x i8], ptr @.loi_slice_to_cstr_overflow, i64 0, i64 0
+  %msg = getelementptr inbounds [26 x i8], ptr @.loi_slice_to_cstr_overflow, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
   unreachable
 }
 
 ; Concatena dois slices do mesmo tipo de elemento num novo slice alocado
 ; * na arena atual. 
-define %LoiSlice @loi_slice_concat(%LoiSlice %a, %LoiSlice %b, i64 %element_size, i64 %line, i64 %column) {
+define %LoiSlice @loi_slice_concat(%LoiSlice %a, %LoiSlice %b, __SZ__ %element_size, i64 %line, i64 %column) {
 entry:
   %a_data = extractvalue %LoiSlice %a, 0
   %a_len = extractvalue %LoiSlice %a, 1
   %b_data = extractvalue %LoiSlice %b, 0
   %b_len = extractvalue %LoiSlice %b, 1
-  %total = add i64 %a_len, %b_len
-  %len_overflow = icmp ugt i64 %total, %a_len
+  %total = add __SZ__ %a_len, %b_len
+  %len_overflow = icmp ugt __SZ__ %total, %a_len
   br i1 %len_overflow, label %overflow_fail, label %check_bytes
 
 check_bytes:
-  %elem_not_zero = icmp ne i64 %element_size, 0
+  %elem_not_zero = icmp ne __SZ__ %element_size, 0
   br i1 %elem_not_zero, label %check_bytes_overflow, label %compute_bytes
 
 check_bytes_overflow:
-  %max_size = add i64 -1, 0
-  %max_div_elem = udiv i64 %max_size, %element_size
-  %bytes_overflow = icmp ugt i64 %total, %max_div_elem
+  %max_size = add __SZ__ -1, 0
+  %max_div_elem = udiv __SZ__ %max_size, %element_size
+  %bytes_overflow = icmp ugt __SZ__ %total, %max_div_elem
   br i1 %bytes_overflow, label %overflow_fail, label %compute_bytes
 
 compute_bytes:
-  %bytes = mul i64 %total, %element_size
-  %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
-  %a_bytes = mul i64 %a_len, %element_size
-  %a_nonzero = icmp ne i64 %a_len, 0
+  %bytes = mul __SZ__ %total, %element_size
+  %data = call ptr @loi_alloc(__SZ__ %bytes, i64 %line, i64 %column)
+  %a_bytes = mul __SZ__ %a_len, %element_size
+  %a_nonzero = icmp ne __SZ__ %a_len, 0
   br i1 %a_nonzero, label %copy_a, label %skip_a
 
 copy_a:
-  call ptr @memcpy(ptr %data, ptr %a_data, i64 %a_bytes)
+  call ptr @memcpy(ptr %data, ptr %a_data, __SZ__ %a_bytes)
   br label %skip_a
 
 skip_a:
-  %b_nonzero = icmp ne i64 %b_len, 0
+  %b_nonzero = icmp ne __SZ__ %b_len, 0
   br i1 %b_nonzero, label %copy_b, label %skip_b
 
 copy_b:
-  %b_bytes = mul i64 %b_len, %element_size
-  %dest = getelementptr i8, ptr %data, i64 %a_bytes
-  call ptr @memcpy(ptr %dest, ptr %b_data, i64 %b_bytes)
+  %b_bytes = mul __SZ__ %b_len, %element_size
+  %dest = getelementptr i8, ptr %data, __SZ__ %a_bytes
+  call ptr @memcpy(ptr %dest, ptr %b_data, __SZ__ %b_bytes)
   br label %skip_b
 
 skip_b:
   %with_data_s = insertvalue %LoiSlice undef, ptr %data, 0
-  %result_s = insertvalue %LoiSlice %with_data_s, i64 %total, 1
+  %result_s = insertvalue %LoiSlice %with_data_s, __SZ__ %total, 1
   ret %LoiSlice %result_s
 
 overflow_fail:
-  %msg = getelementptr inbounds [28 x i8], ptr @.loi_slice_concat_overflow, i64 0, i64 0
+  %msg = getelementptr inbounds [28 x i8], ptr @.loi_slice_concat_overflow, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
   unreachable
 }
 
 ; Repete um slice n vezes num novo slice alocado na arena atual. 
-define %LoiSlice @loi_slice_repeat(%LoiSlice %slice, i64 %count, i64 %element_size, i64 %line, i64 %column) {
+define %LoiSlice @loi_slice_repeat(%LoiSlice %slice, __SZ__ %count, __SZ__ %element_size, i64 %line, i64 %column) {
 entry:
   %slice_data = extractvalue %LoiSlice %slice, 0
   %slice_len = extractvalue %LoiSlice %slice, 1
-  %slice_is_zero = icmp eq i64 %slice_len, 0
-  %count_is_zero = icmp eq i64 %count, 0
+  %slice_is_zero = icmp eq __SZ__ %slice_len, 0
+  %count_is_zero = icmp eq __SZ__ %count, 0
   %early_return = or i1 %slice_is_zero, %count_is_zero
   br i1 %early_return, label %zero_result, label %check_overflow
 
 check_overflow:
-  %elem_not_zero = icmp ne i64 %element_size, 0
+  %elem_not_zero = icmp ne __SZ__ %element_size, 0
   br i1 %elem_not_zero, label %check_count_overflow, label %compute_total
 
 check_count_overflow:
-  %max_size = add i64 -1, 0
-  %max_div_elem = udiv i64 %max_size, %element_size
-  %count_overflow = icmp ugt i64 %count, %max_div_elem
+  %max_size = add __SZ__ -1, 0
+  %max_div_elem = udiv __SZ__ %max_size, %element_size
+  %count_overflow = icmp ugt __SZ__ %count, %max_div_elem
   br i1 %count_overflow, label %overflow_fail, label %compute_total
 
 compute_total:
-  %total = mul i64 %slice_len, %count
-  %bytes = mul i64 %total, %element_size
-  %data = call ptr @loi_alloc(i64 %bytes, i64 %line, i64 %column)
+  %total = mul __SZ__ %slice_len, %count
+  %bytes = mul __SZ__ %total, %element_size
+  %data = call ptr @loi_alloc(__SZ__ %bytes, i64 %line, i64 %column)
   br label %done
 
 overflow_fail:
-  %msg = getelementptr inbounds [26 x i8], ptr @.loi_slice_repeat_overflow, i64 0, i64 0
+  %msg = getelementptr inbounds [26 x i8], ptr @.loi_slice_repeat_overflow, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %msg, i64 %line, i64 %column)
   unreachable
 
 zero_result:
-  %zero_data = call ptr @loi_alloc(i64 0, i64 %line, i64 %column)
+  %zero_data = call ptr @loi_alloc(__SZ__ 0, i64 %line, i64 %column)
   %with_data_z = insertvalue %LoiSlice undef, ptr %zero_data, 0
-  %result_z = insertvalue %LoiSlice %with_data_z, i64 0, 1
+  %result_z = insertvalue %LoiSlice %with_data_z, __SZ__ 0, 1
   ret %LoiSlice %result_z
 
 done:
   %with_data_d = insertvalue %LoiSlice undef, ptr %data, 0
-  %result_d = insertvalue %LoiSlice %with_data_d, i64 %total, 1
+  %result_d = insertvalue %LoiSlice %with_data_d, __SZ__ %total, 1
   ret %LoiSlice %result_d
 }
 
-define ptr @loi_index(%LoiSlice %slice, i64 %index, i64 %element_size, i64 %line, i64 %column) {
+define ptr @loi_index(%LoiSlice %slice, __SZ__ %index, __SZ__ %element_size, i64 %line, i64 %column) {
 entry:
   %length = extractvalue %LoiSlice %slice, 1
-  %outside = icmp uge i64 %index, %length
+  %outside = icmp uge __SZ__ %index, %length
   br i1 %outside, label %fail, label %ok
 
 fail:
-  %message = getelementptr inbounds [26 x i8], ptr @.loi_index_fail, i64 0, i64 0
+  %message = getelementptr inbounds [26 x i8], ptr @.loi_index_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %message, i64 %line, i64 %column)
   unreachable
 
 ok:
   %data = extractvalue %LoiSlice %slice, 0
-  %offset = mul i64 %index, %element_size
-  %pointer = getelementptr i8, ptr %data, i64 %offset
+  %offset = mul __SZ__ %index, %element_size
+  %pointer = getelementptr i8, ptr %data, __SZ__ %offset
   ret ptr %pointer
 }
 
@@ -6739,17 +6882,17 @@ define i1 @loi_slice_eq(%LoiSlice %left, %LoiSlice %right) {
 entry:
   %left_len = extractvalue %LoiSlice %left, 1
   %right_len = extractvalue %LoiSlice %right, 1
-  %same = icmp eq i64 %left_len, %right_len
+  %same = icmp eq __SZ__ %left_len, %right_len
   br i1 %same, label %bytes, label %false
 
 bytes:
-  %empty = icmp eq i64 %left_len, 0
+  %empty = icmp eq __SZ__ %left_len, 0
   br i1 %empty, label %true, label %compare
 
 compare:
   %left_data = extractvalue %LoiSlice %left, 0
   %right_data = extractvalue %LoiSlice %right, 0
-  %cmp = call i32 @memcmp(ptr %left_data, ptr %right_data, i64 %left_len)
+  %cmp = call i32 @memcmp(ptr %left_data, ptr %right_data, __SZ__ %left_len)
   %equal = icmp eq i32 %cmp, 0
   br label %done
 
@@ -6764,26 +6907,31 @@ done:
   ret i1 %result
 }
 
-define %LoiSlice @loi_view(%LoiSlice %source, i64 %start, i64 %end, i64 %element_size, i64 %line, i64 %column) {
+define %LoiSlice @loi_view(%LoiSlice %source, __SZ__ %start, __SZ__ %end, __SZ__ %element_size, i64 %line, i64 %column) {
 entry:
   %length = extractvalue %LoiSlice %source, 1
-  %ordered = icmp ule i64 %start, %end
-  %bounded = icmp ule i64 %end, %length
+  %ordered = icmp ule __SZ__ %start, %end
+  %bounded = icmp ule __SZ__ %end, %length
   %valid = and i1 %ordered, %bounded
   br i1 %valid, label %ok, label %fail
 
 fail:
-  %message = getelementptr inbounds [25 x i8], ptr @.loi_view_fail, i64 0, i64 0
+  %message = getelementptr inbounds [25 x i8], ptr @.loi_view_fail, __SZ__ 0, __SZ__ 0
   call void @loi_runtime_fail(ptr %message, i64 %line, i64 %column)
   unreachable
 
 ok:
   %data = extractvalue %LoiSlice %source, 0
-  %skip = mul i64 %start, %element_size
-  %pointer = getelementptr i8, ptr %data, i64 %skip
-  %view_len = sub i64 %end, %start
+  %skip = mul __SZ__ %start, %element_size
+  %pointer = getelementptr i8, ptr %data, __SZ__ %skip
+  %view_len = sub __SZ__ %end, %start
   %with_data = insertvalue %LoiSlice undef, ptr %pointer, 0
-  %result = insertvalue %LoiSlice %with_data, i64 %view_len, 1
+  %result = insertvalue %LoiSlice %with_data, __SZ__ %view_len, 1
   ret %LoiSlice %result
 }
-"#;
+"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    if sz == "i32" {
+        s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
+        s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+    }
+    s }

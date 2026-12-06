@@ -124,7 +124,17 @@ fn build_server(
     fs::create_dir_all(&lib).map_err(|error| format!("{}: {error}", lib.display()))?;
     fs::write(examples.join("loi-lsp.loi"), SERVER_SOURCE)
         .map_err(|error| format!("could not write the server source: {error}"))?;
-    for (name, source) in LIB_FILES.iter().chain(SHIM_FILES) {
+    // Write all .loi files (library sources)
+    for (name, source) in LIB_FILES.iter().chain(SHIM_FILES.iter().filter(|(n, _)| n.ends_with(".loi"))) {
+        let target = lib.join(name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
+        }
+        fs::write(&target, source)
+            .map_err(|error| format!("could not write {}: {error}", target.display()))?;
+    }
+    // Write all .c files (C shims needed by --c-source)
+    for (name, source) in SHIM_FILES.iter().filter(|(n, _)| n.ends_with(".c")) {
         let target = lib.join(name);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
@@ -143,7 +153,11 @@ fn build_server(
         .arg("--error-format=short")
         .arg("--color=never")
         .current_dir(&staging);
-    for (name, _) in SHIM_FILES {
+    // Pass --c-source for C shims. Skip facade shims at stdlib root that duplicate
+    // subdirectory implementations (e.g., process_shim.c at root vs os/process_shim.c).
+    for (name, _) in SHIM_FILES.iter().filter(|(n, _)| {
+        n.ends_with(".c") && *n != "process_shim.c"
+    }) {
         command.arg("--c-source").arg(format!("stdlib/{name}"));
     }
     let output = command

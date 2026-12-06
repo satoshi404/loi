@@ -4,6 +4,9 @@ use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use std::collections::{HashMap, HashSet};
 
@@ -74,7 +77,8 @@ GENERATE AND BUILD
   --source-map FILE                       JSON Lines source map (gen, build)
   --emit-ir FILE                          emit the draft IR (gen)
   --emit-llvm-ir FILE                     emit LLVM IR (gen)
-  --backend c|llvm                        backend for build (default: c)
+  --backend c|llvm|wasm                   backend for build (default: c)
+      --target TARGET                     target for LLVM backend (e.g. wasm32-wasi)
   -g, --debug                             compile with debug info
   -O0..-O3, -Os, -Oz, -O LEVEL            optimization level (default: debug)
       --release                           compile with -O2
@@ -163,14 +167,28 @@ fn main() {
     };
 
     if options.mode == "build" {
+        let requested_target = options.target.as_deref().map(str::to_string);
         let resolved_backend = match options.backend.as_deref() {
             Some("auto") => resolve_auto_backend(&options, primary_path),
+            Some("wasm") => "llvm".to_string(),
             Some(other) => other.to_string(),
-            None => "c".to_string(),
+            None => if requested_target.as_deref().is_some_and(|t| t.starts_with("wasm32")) { "llvm".to_string() } else { "c".to_string() },
+        };
+        let llvm_target = match requested_target.as_deref() {
+            Some("wasm32-wasi") | Some("wasm32") | Some("wasi") => loi::LlvmTarget::Wasm32Wasi,
+            Some(other) => {
+                eprintln!("loi: unknown target '{other}' (supported: wasm32-wasi)");
+                process::exit(2);
+            }
+            None => loi::LlvmTarget::Native,
         };
         if resolved_backend == "llvm" {
-            build_llvm_source(&options, primary_path, &source, diagnostics);
+            build_llvm_source(&options, primary_path, &source, diagnostics, llvm_target);
             return;
+        }
+        if resolved_backend != "llvm" && llvm_target != loi::LlvmTarget::Native {
+            eprintln!("loi: --target is only supported with --backend llvm/wasm");
+            process::exit(2);
         }
         if resolved_backend == "tcc" {
             if !command_available("tcc") {
@@ -231,27 +249,35 @@ fn main() {
             diagnostics,
             &options.lib_dirs,
         ),
-        "build" => build_source(
-            &options.paths,
-            primary_path,
-            BuildRequest {
-                output: options.output.as_deref(),
-                obj_dir: options.obj_dir.as_deref(),
-                kind: options.build_kind,
-                profile: options.profile,
-                rebuild: options.rebuild,
-                emit_c: options.emit_c.as_deref(),
-                emit_h: options.emit_h.as_deref(),
-                arena_size: options.arena_size,
-                source_map: options.source_map.as_deref(),
-                emit_ir: options.emit_ir.as_deref(),
-                cc_flags: &options.cc_flags,
-                c_sources: &options.c_sources,
-                auto_c_source: options.auto_c_source,
-                lib_dirs: &options.lib_dirs,
-            },
-            diagnostics,
-        ),
+        "build" => {
+            let mut timings = Timings::new(options.timings);
+            let jobs = options.jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+            build_source(
+                &options.paths,
+                primary_path,
+                BuildRequest {
+                    output: options.output.as_deref(),
+                    obj_dir: options.obj_dir.as_deref(),
+                    kind: options.build_kind,
+                    profile: options.profile,
+                    rebuild: options.rebuild,
+                    emit_c: options.emit_c.as_deref(),
+                    emit_h: options.emit_h.as_deref(),
+                    arena_size: options.arena_size,
+                    source_map: options.source_map.as_deref(),
+                    emit_ir: options.emit_ir.as_deref(),
+                    cc_flags: &options.cc_flags,
+                    c_sources: &options.c_sources,
+                    auto_c_source: options.auto_c_source,
+                    lib_dirs: &options.lib_dirs,
+                    jobs,
+                    unity: options.unity,
+                },
+                diagnostics,
+                &mut timings,
+            );
+            timings.print();
+        },
         other => {
             eprintln!(
                 "loi: unknown mode '{other}' (expected 'lex', 'parse', 'fmt', 'check', 'complete', 'lsp-info', 'semantic-info', 'gen', 'build', 'clean', 'init' or 'make')"
@@ -328,6 +354,7 @@ impl BuildKind {
 
 /// An external tool such as the C compiler, optionally preceded by extra
 /// arguments taken from `CC`/`AR` (for example `ccache cc`).
+#[derive(Clone)]
 struct Tool {
     program: OsString,
     args: Vec<OsString>,
@@ -445,6 +472,7 @@ struct Options {
     emit_ir: Option<PathBuf>,
     emit_llvm_ir: Option<PathBuf>,
     backend: Option<String>,
+    target: Option<String>,
     cc_flags: Vec<String>,
     c_sources: Vec<PathBuf>,
     auto_c_source: bool,
@@ -457,6 +485,9 @@ struct Options {
     uri: Option<String>,
     new_name: Option<String>,
     buffer: Option<PathBuf>,
+    timings: bool,
+    jobs: Option<usize>,
+    unity: bool,
 }
 
 impl Options {
@@ -494,6 +525,7 @@ impl Options {
         let mut emit_ir = None;
         let mut emit_llvm_ir = None;
         let mut backend = None;
+        let mut target = None;
         let mut cc_flags = Vec::new();
         let mut c_sources = Vec::new();
         let mut auto_c_source = false;
@@ -506,6 +538,9 @@ impl Options {
         let mut uri = None;
         let mut new_name = None;
         let mut buffer = None;
+        let mut timings = false;
+        let mut jobs = None;
+        let mut unity = false;
         let mut index = 1;
 
         while index < args.len() {
@@ -723,15 +758,26 @@ impl Options {
                 "--backend" => {
                     index += 1;
                     let Some(value) = args.get(index) else {
-                        eprintln!("loi: '--backend' requires 'c' or 'llvm'");
+                        eprintln!("loi: '--backend' requires 'c', 'llvm', 'wasm' or 'tcc'");
                         process::exit(2);
                     };
-                    if value != "c" && value != "llvm" && value != "tcc" && value != "auto" {
-                        eprintln!("loi: unknown backend '{value}' (expected 'c', 'llvm', 'tcc' or 'auto')");
+                    if value != "c" && value != "llvm" && value != "tcc" && value != "auto" && value != "wasm" {
+                        eprintln!("loi: unknown backend '{value}' (expected 'c', 'llvm', 'wasm', 'tcc' or 'auto')");
                         process::exit(2);
                     }
                     if backend.replace(value.clone()).is_some() {
                         eprintln!("loi: backend specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--target" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--target' requires a value (e.g. wasm32-wasi)");
+                        process::exit(2);
+                    };
+                    if target.replace(value.clone()).is_some() {
+                        eprintln!("loi: target specified more than once");
                         process::exit(2);
                     }
                 }
@@ -763,6 +809,25 @@ impl Options {
                         process::exit(2);
                     }
                     auto_c_source = true;
+                }
+                "--timings" => {
+                    timings = true;
+                }
+                "--unity" => {
+                    unity = true;
+                }
+                "--jobs" | "-j" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--jobs' requires a number");
+                        process::exit(2);
+                    };
+                    let parsed = value.parse::<usize>().unwrap_or(0);
+                    if parsed == 0 {
+                        eprintln!("loi: invalid --jobs value '{value}'");
+                        process::exit(2);
+                    }
+                    jobs = Some(parsed);
                 }
                 "--lib-dir" | "--stdlib-dir" => {
                     index += 1;
@@ -974,6 +1039,10 @@ impl Options {
             eprintln!("loi: '--backend' is only supported by 'build'");
             process::exit(2);
         }
+        if target.is_some() && mode != "build" {
+            eprintln!("loi: '--target' is only supported by 'build'");
+            process::exit(2);
+        }
         if source_map.is_some() && !matches!(mode.as_str(), "gen" | "build") {
             eprintln!("loi: '--source-map' is only supported by 'gen' and 'build'");
             process::exit(2);
@@ -1086,6 +1155,7 @@ impl Options {
             emit_ir,
             emit_llvm_ir,
             backend,
+            target,
             cc_flags,
             c_sources,
             auto_c_source,
@@ -1098,6 +1168,9 @@ impl Options {
             uri,
             new_name,
             buffer,
+            timings,
+            jobs,
+            unity,
         }
     }
 }
@@ -1307,28 +1380,16 @@ fn make_project() {
     let key_file = cache_dir.join("make-runner.key");
 
     fn metadata_key(path: &Path) -> String {
-        let content_hash = fs::read(path)
-            .map(|bytes| {
-                use std::hash::{Hash, Hasher};
-                let mut hasher = std::collections::hash_map::DefaultHasher::new();
-                bytes.hash(&mut hasher);
-                format!("{:x}", hasher.finish())
-            })
-            .unwrap_or_default();
         match fs::metadata(path) {
-            Ok(m) => format!(
-                "{}:{}:{}:{}",
-                m.len(),
-                m.modified()
-                    .map(|t| t
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_secs())
-                        .unwrap_or(0))
-                    .unwrap_or(0),
-                content_hash,
-                path.display()
-            ),
-            Err(_) => content_hash,
+            Ok(m) => {
+                let mtime = m.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0);
+                format!("{}:{}:{}:{}", path.display(), m.len(), mtime, m.is_file())
+            }
+            Err(_) => format!("{}:missing", path.display()),
         }
     }
 
@@ -1336,7 +1397,12 @@ fn make_project() {
         if let Ok(entries) = fs::read_dir(dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
+                let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if path.is_dir() {
+                    // skip build artifacts / VCS / cache
+                    if name == ".git" || name == ".loi" || name == "output" || name == "target" || name == "node_modules" {
+                        continue;
+                    }
                     collect_files(&path, out);
                 } else {
                     out.push(path);
@@ -1382,8 +1448,6 @@ fn make_project() {
             .arg(&runner)
             .arg("--debug")
             .arg("--auto-c-source")
-            .arg("--c-source")
-            .arg(&process_shim)
             .arg("--lib-dir")
             .arg(&lib_dir);
         if command_available("tcc") {
@@ -2637,7 +2701,184 @@ struct BuildRequest<'a> {
     c_sources: &'a [PathBuf],
     auto_c_source: bool,
     lib_dirs: &'a [PathBuf],
+    jobs: usize,
+    unity: bool,
 }
+
+/// Simple timing collector for --timings flag.
+struct Timings {
+    enabled: bool,
+    phases: Vec<(String, Duration)>,
+    last: Instant,
+}
+
+impl Timings {
+    fn new(enabled: bool) -> Self {
+        Self { enabled, phases: Vec::new(), last: Instant::now() }
+    }
+    fn mark(&mut self, name: &str) {
+        if !self.enabled { return; }
+        let now = Instant::now();
+        self.phases.push((name.to_string(), now - self.last));
+        self.last = now;
+    }
+    fn finish(&mut self, name: &str) {
+        if !self.enabled { return; }
+        let now = Instant::now();
+        self.phases.push((name.to_string(), now - self.last));
+        self.last = now;
+    }
+    fn print(&self) {
+        if !self.enabled { return; }
+        let total: Duration = self.phases.iter().map(|(_, d)| *d).sum();
+        eprintln!("
+=== Build Timings ===");
+        for (name, dur) in &self.phases {
+            let pct = if total.as_nanos() > 0 { dur.as_nanos() as f64 / total.as_nanos() as f64 * 100.0 } else { 0.0 };
+            eprintln!("  {:>25}: {:>8.3}s ({:5.1}%)", name, dur.as_secs_f64(), pct);
+        }
+        eprintln!("  {:>25}: {:>8.3}s (100.0%)", "TOTAL", total.as_secs_f64());
+    }
+}
+
+
+/// Unity build: merge all sources into a single translation unit for fast clean builds.
+fn build_unity(
+    paths: &[PathBuf],
+    primary_path: &Path,
+    output: Option<&Path>,
+    kind: BuildKind,
+    profile: Option<BuildProfile>,
+    cc_flags: &[String],
+    c_sources: &[PathBuf],
+    auto_c_source: bool,
+    arena_size: Option<u64>,
+    lib_dirs: &[PathBuf],
+    diagnostics: DiagnosticOptions,
+    timings: &mut Timings,
+) {
+    // Load all modules into a single program
+    let mut registry = ModuleRegistry::default();
+    let mut all_sources = String::new();
+    for input_path in paths {
+        let source = match fs::read_to_string(input_path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
+        all_sources.push_str(&source);
+        all_sources.push_str("\n");
+        load_module(
+            &source,
+            input_path,
+            diagnostics,
+            lib_dirs,
+            &mut registry,
+            &mut Vec::new(),
+            false,
+        );
+        if let Some(&id) = registry.by_path.get(&canonical_key(input_path)) {
+            registry.roots.push(id);
+        }
+    }
+    let (merged_items, _) = resolve_and_flatten(&registry, diagnostics);
+    let mut merged = loi::Program { items: merged_items };
+    loi::monomorphize::monomorphize(&mut merged);
+    loi::optimize::optimize_program(&mut merged);
+    timings.mark("resolve+check");
+
+    // Check the merged program
+    let primary_source = fs::read_to_string(primary_path).unwrap_or_default();
+    let primary_id = registry.by_path.get(&canonical_key(primary_path)).copied().unwrap_or(0);
+    let primary = loi::Program { items: registry.modules[primary_id].items.clone() };
+    report_diagnostics(
+        primary_path,
+        &primary_source,
+        &loi::check_with_warnings_from(&merged, &primary),
+        diagnostics,
+    );
+    timings.mark("check");
+
+    // Generate C for the whole program
+    let c_source = match loi::generate_c(&merged, None) {
+        Ok(c_source) => c_source,
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    };
+    timings.mark("codegen");
+
+    // Collect extern flows and link sources
+    let extern_flows = collect_extern_flows(&all_sources, primary_path, lib_dirs);
+    let link_sources = with_auto_c_sources(c_sources, auto_c_source, &extern_flows, lib_dirs, diagnostics);
+
+    let output_path = output.map(Path::to_path_buf).unwrap_or_else(|| kind.default_output(primary_path));
+    ensure_distinct_output(primary_path, &output_path);
+
+    let compiler = Tool::from_env("CC", "cc");
+    let archiver = (kind == BuildKind::Library).then(|| Tool::from_env("AR", "ar"));
+    let profile_flag = profile.map(|p| p.cc_flag());
+    let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
+
+    // Write C source
+    let c_path = temporary_c_path();
+    if let Err(error) = fs::write(&c_path, &c_source) {
+        eprintln!("loi: {}: {error}", c_path.display());
+        process::exit(1);
+    }
+
+    // Compile and link
+    timings.mark("compile+link");
+    let success = match kind {
+        BuildKind::Exe => {
+            let exe_link_context = LinkContext {
+                extern_flows: extern_flows.clone(),
+                options: diagnostics,
+            };
+            compile_c(
+                &compiler,
+                profile,
+                cc_flags,
+                arena_flag.as_deref(),
+                &output_path,
+                &c_path,
+                &link_sources,
+                false,
+                Some(&exe_link_context),
+            )
+        }
+        BuildKind::Object => compile_c(
+            &compiler,
+            profile,
+            cc_flags,
+            arena_flag.as_deref(),
+            &output_path,
+            &c_path,
+            &[],
+            true,
+            None,
+        ),
+        BuildKind::Library => build_library(
+            &compiler,
+            archiver.as_ref().expect("archiver is configured for libraries"),
+            profile,
+            cc_flags,
+            arena_flag.as_deref(),
+            &output_path,
+            &c_path,
+            &link_sources,
+        ),
+    };
+    if !success {
+        process::exit(1);
+    }
+    let _ = fs::remove_file(&c_path);
+    timings.finish("done");
+}
+
 
 fn clean_source(options: &Options) {
     let primary_path = options.paths.first().expect("path should exist");
@@ -2709,10 +2950,11 @@ fn build_llvm_source(
     input_path: &Path,
     source: &str,
     diagnostics: DiagnosticOptions,
+    target: loi::LlvmTarget,
 ) {
     // Use multi-object pipeline for multiple files or when --obj-dir is specified.
     if options.paths.len() > 1 || options.obj_dir.is_some() {
-        build_llvm_multifile(options, input_path, diagnostics);
+        build_llvm_multifile(options, input_path, diagnostics, target);
         return;
     }
 
@@ -2760,11 +3002,12 @@ fn build_llvm_source(
     );
     let provided_symbols = loi::helper_symbols_in_c_sources(&link_sources);
     let source_file = input_path.display().to_string();
-    let ir = match loi::generate_llvm_ir_with(
+    let ir = match loi::generate_llvm_ir_with_source_target(
         &program,
         &provided_symbols,
         Some(&source_file),
         options.profile.is_none() || options.profile.map(|p| p.is_debug()).unwrap_or(true),
+        target,
     ) {
         Ok(ir) => ir,
         Err(error) => {
@@ -2788,15 +3031,23 @@ fn build_llvm_source(
     let compiler = Tool::from_env("CC", "clang");
     let mut command = compiler.command();
     command.arg("-Wno-override-module");
-    command.arg("-std=c11");
-    command.arg("-D_GNU_SOURCE");
-    command.arg("-D_DEFAULT_SOURCE");
-    command.arg("-I/usr/lib/gcc/x86_64-linux-gnu/13/include");
-    command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/bindgen/include"));
-    command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/sokol"));
-    command.arg("-include").arg("string.h");
-    command.arg("-include").arg("stddef.h");
-    command.arg("-include").arg("stdbool.h");
+    if target == loi::LlvmTarget::Native {
+        command.arg("-std=c11");
+        command.arg("-D_GNU_SOURCE");
+        command.arg("-D_DEFAULT_SOURCE");
+        command.arg("-I/usr/lib/gcc/x86_64-linux-gnu/13/include");
+        command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/bindgen/include"));
+        command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/sokol"));
+        command.arg("-include").arg("string.h");
+        command.arg("-include").arg("stddef.h");
+        command.arg("-include").arg("stdbool.h");
+    } else {
+        command.arg("--target=wasm32-wasi");
+        if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
+            command.arg(format!("--sysroot={sysroot}"));
+        }
+        command.arg("-std=c11");
+    }
     if let Some(profile) = options.profile {
         command.arg(profile.cc_flag());
     }
@@ -2810,7 +3061,7 @@ fn build_llvm_source(
     let has_sokol = link_sources.iter().any(|p| {
         p.to_string_lossy().to_lowercase().contains("sokol")
     });
-    if has_sokol {
+    if has_sokol && target == loi::LlvmTarget::Native {
         command.arg("-DSOKOL_IMPL");
         command.arg("-D_POSIX_C_SOURCE=199309L");
         command.arg("-DSOKOL_GLCORE");
@@ -2819,7 +3070,9 @@ fn build_llvm_source(
     for flag in &options.cc_flags {
         command.arg(flag);
     }
-    command.arg("-lm");
+    if target == loi::LlvmTarget::Native {
+        command.arg("-lm");
+    }
     let success = run_tool(&compiler, "LLVM compiler", &mut command);
     let _ = fs::remove_file(&ir_path);
     if !success {
@@ -2829,7 +3082,7 @@ fn build_llvm_source(
 
 /// Multi-file LLVM build: check the merged program once, then emit one
 /// LLVM IR module per input, compile each to an object file, and link.
-fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: DiagnosticOptions) {
+fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: DiagnosticOptions, target: loi::LlvmTarget) {
     let reject = |message: &str| -> ! {
         eprintln!("loi: LLVM backend {message}");
         process::exit(2);
@@ -2961,6 +3214,13 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
     let mut object_files = Vec::new();
     let mut object_stems: HashMap<String, usize> = HashMap::new();
 
+    // Emit IR and compile objects. Independent units are compiled in parallel.
+    struct LlvmJob {
+        input_path: PathBuf,
+        object_path: PathBuf,
+        ir_path: PathBuf,
+    }
+    let mut jobs: Vec<LlvmJob> = Vec::new();
     for (input_path, defined, _source) in &units {
         let mut unit_defined = defined.clone();
         for (instance, base) in &instance_bases {
@@ -2975,6 +3235,7 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
             Some(&unit_defined),
             Some(&input_path.display().to_string()),
             options.profile != Some(BuildProfile::Release),
+            target,
         ) {
             Ok(ir) => ir,
             Err(error) => {
@@ -3007,26 +3268,55 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
             eprintln!("loi: {}: {error}", ir_path.display());
             process::exit(1);
         }
+        jobs.push(LlvmJob { input_path: input_path.clone(), object_path, ir_path });
+    }
 
-        // Compile the LLVM IR to an object file.
-        let mut command = compiler.command();
-        command.arg("-Wno-override-module");
-        command.arg("-std=c11");
-        if let Some(profile) = options.profile {
-            command.arg(profile.cc_flag());
+    let profile = options.profile;
+    let jobs_n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1);
+    let mut handles = Vec::new();
+    for chunk in jobs.chunks((jobs.len() + jobs_n - 1) / jobs_n.max(1)) {
+        let chunk: Vec<LlvmJob> = chunk.iter().map(|j| LlvmJob { input_path: j.input_path.clone(), object_path: j.object_path.clone(), ir_path: j.ir_path.clone() }).collect();
+        let compiler = compiler.clone();
+        handles.push(std::thread::spawn(move || {
+            for job in chunk {
+                let mut command = compiler.command();
+                command.arg("-Wno-override-module");
+                if target == loi::LlvmTarget::Native {
+                    command.arg("-std=c11");
+                } else {
+                    command.arg("--target=wasm32-wasi");
+                    if let Ok(sysroot) = std::env::var("WASI_SYSROOT") { command.arg(format!("--sysroot={sysroot}")); }
+                }
+                if let Some(profile) = profile {
+                    command.arg(profile.cc_flag());
+                }
+                command
+                    .arg("-c")
+                    .arg("-x")
+                    .arg("ir")
+                    .arg("-o")
+                    .arg(&job.object_path)
+                    .arg(&job.ir_path);
+                if !run_tool(&compiler, "LLVM compiler", &mut command) {
+                    let _ = fs::remove_file(&job.ir_path);
+                    return Err(job.input_path);
+                }
+                let _ = fs::remove_file(&job.ir_path);
+            }
+            Ok(())
+        }));
+    }
+    let mut failed = false;
+    for h in handles {
+        match h.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(path)) => { eprintln!("loi: failed to compile {}", path.display()); failed = true; }
+            Err(_) => { eprintln!("loi: compiler worker panicked"); failed = true; }
         }
-        command
-            .arg("-c")
-            .arg("-x")
-            .arg("ir")
-            .arg("-o")
-            .arg(&object_path)
-            .arg(&ir_path);
-        if !run_tool(&compiler, "LLVM compiler", &mut command) {
-            process::exit(1);
-        }
-        let _ = fs::remove_file(&ir_path);
-        object_files.push(object_path);
+    }
+    if failed { process::exit(1); }
+    for job in &jobs {
+        object_files.push(job.object_path.clone());
     }
 
     // Link the object files.
@@ -3037,6 +3327,10 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
     ensure_distinct_output(primary_path, &output_path);
 
     let mut command = compiler.command();
+    if target != loi::LlvmTarget::Native {
+        command.arg("--target=wasm32-wasi");
+        if let Ok(sysroot) = std::env::var("WASI_SYSROOT") { command.arg(format!("--sysroot={sysroot}")); }
+    }
     if let Some(profile) = options.profile {
         command.arg(profile.cc_flag());
     }
@@ -3050,7 +3344,9 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
         command.arg(source);
     }
     command.arg("-o").arg(&output_path);
-    command.arg("-lm");
+    if target == loi::LlvmTarget::Native {
+        command.arg("-lm");
+    }
     let success = run_tool(&compiler, "LLVM linker", &mut command);
 
     // Clean up temporary object directory if we created it.
@@ -3068,6 +3364,7 @@ fn build_source(
     primary_path: &Path,
     request: BuildRequest<'_>,
     diagnostics: DiagnosticOptions,
+    timings: &mut Timings,
 ) {
     let BuildRequest {
         output,
@@ -3084,6 +3381,8 @@ fn build_source(
         c_sources,
         auto_c_source,
         lib_dirs,
+        jobs,
+        unity,
     } = request;
 
     if (!c_sources.is_empty() || auto_c_source) && kind == BuildKind::Object {
@@ -3103,6 +3402,13 @@ fn build_source(
     // incremental logic. An explicit object directory opts into the
     // multi-object pipeline even for one source, so build scripts get the same
     // path for one file and many files.
+    timings.mark("resolve+check");
+
+    // Unity build: emit single C file for all inputs (fast clean builds, no incremental)
+    if unity && paths.len() > 1 {
+        return build_unity(paths, primary_path, output, kind, profile, cc_flags, c_sources, auto_c_source, arena_size, lib_dirs, diagnostics, timings);
+    }
+
     if paths.len() == 1 && obj_dir.is_none() {
         let input_path = &paths[0];
         let source = match fs::read_to_string(input_path) {
@@ -3244,17 +3550,20 @@ fn build_source(
                     Some(&exe_link_context),
                 )
             }
-            BuildKind::Object => compile_c(
-                &compiler,
-                profile,
-                cc_flags,
-                arena_flag.as_deref(),
-                &output_path,
-                &c_path,
-                &[],
-                true,
-                None,
-            ),
+            BuildKind::Object => {
+                timings.mark("compile");
+                compile_c(
+                    &compiler,
+                    profile,
+                    cc_flags,
+                    arena_flag.as_deref(),
+                    &output_path,
+                    &c_path,
+                    &[],
+                    true,
+                    None,
+                )
+            }
             BuildKind::Library => build_library(
                 &compiler,
                 archiver
@@ -3268,12 +3577,14 @@ fn build_source(
                 &link_sources,
             ),
         };
-        if temporary {
-            let _ = fs::remove_file(&c_path);
-        }
-
+        timings.mark("link");
         if !success {
             process::exit(1);
+        }
+
+        timings.finish("done");
+        if temporary {
+            let _ = fs::remove_file(&c_path);
         }
 
         let _ = fs::write(&stamp_path, stamp_contents(&fingerprint, emit_c));
@@ -3358,6 +3669,7 @@ fn build_source(
     let primary = loi::Program {
         items: registry.modules[primary_id].items.clone(),
     };
+    timings.mark("resolve+check");
     report_diagnostics(
         primary_path,
         primary_source,
@@ -3374,7 +3686,17 @@ fn build_source(
         diagnostics,
     );
 
-    let mut object_files = Vec::new();
+    timings.mark("codegen");
+    
+    // Prepare compilation jobs
+    struct CompileJob {
+        input_path: PathBuf,
+        c_source: String,
+        object_path: PathBuf,
+        header_path: PathBuf,
+        c_path: PathBuf,
+    }
+    let mut jobs_list: Vec<CompileJob> = Vec::new();
     for (input_path, defined, _source) in &units {
         let mut unit_defined = defined.clone();
         for (instance, base) in &instance_bases {
@@ -3419,10 +3741,6 @@ fn build_source(
         ensure_distinct_output(input_path, &object_path);
 
         let c_path = temporary_c_path();
-        if let Err(error) = fs::write(&c_path, &c_source) {
-            eprintln!("loi: {}: {error}", c_path.display());
-            process::exit(1);
-        }
 
         ensure_distinct_output(input_path, &header_path);
         match loi::generate_header_named(&merged, None, Some(header_path.as_path())) {
@@ -3438,24 +3756,89 @@ fn build_source(
             }
         }
 
-        // Compile the C to an object file.
-        let mut command = compiler.command();
-        command.arg("-std=c11");
-        if let Some(flag) = &profile_flag {
-            command.arg(flag);
+        jobs_list.push(CompileJob {
+            input_path: input_path.clone(),
+            c_source,
+            object_path,
+            header_path,
+            c_path,
+        });
+    }
+
+    // Run compilation in parallel
+    let compile_start = Instant::now();
+    use std::sync::mpsc;
+    let (tx, rx) = mpsc::channel();
+    let jobs_count = jobs;
+    let profile_flag = profile.map(|p| p.cc_flag());
+    let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
+    
+    // Split jobs into chunks for each thread
+    let chunk_size = (jobs_list.len() + jobs_count - 1) / jobs_count.max(1);
+    let mut handles = Vec::new();
+    for chunk in jobs_list.chunks(chunk_size) {
+        let chunk: Vec<CompileJob> = chunk.iter().map(|j| CompileJob {
+            input_path: j.input_path.clone(),
+            c_source: j.c_source.clone(),
+            object_path: j.object_path.clone(),
+            header_path: j.header_path.clone(),
+            c_path: j.c_path.clone(),
+        }).collect();
+        let compiler = compiler.clone();
+        let cc_flags = cc_flags.to_vec();
+        let profile_flag = profile_flag.clone();
+        let arena_flag = arena_flag.clone();
+        let tx = tx.clone();
+        handles.push(std::thread::spawn(move || {
+            for job in chunk {
+                // Write C source
+                if let Err(error) = fs::write(&job.c_path, &job.c_source) {
+                    let _ = tx.send(Err(format!("loi: {}: {error}", job.c_path.display())));
+                    return;
+                }
+                
+                // Compile
+                let mut command = compiler.command();
+                command.arg("-std=c11");
+                if let Some(flag) = &profile_flag {
+                    command.arg(flag);
+                }
+                if let Some(flag) = &arena_flag {
+                    command.arg(flag);
+                }
+                for flag in &cc_flags {
+                    command.arg(flag);
+                }
+                command.arg("-c").arg("-o").arg(&job.object_path).arg(&job.c_path);
+                if !run_tool(&compiler, "C compiler", &mut command) {
+                    let _ = tx.send(Err(format!("loi: failed to compile {}", job.input_path.display())));
+                    return;
+                }
+                let _ = fs::remove_file(&job.c_path);
+                let _ = tx.send(Ok(job.object_path));
+            }
+        }));
+    }
+    drop(tx);
+    
+    let mut object_files = Vec::new();
+    let mut failed = false;
+    for result in rx {
+        match result {
+            Ok(obj) => object_files.push(obj),
+            Err(e) => { eprintln!("{e}"); failed = true; }
         }
-        if let Some(flag) = &arena_flag {
-            command.arg(flag);
-        }
-        for flag in cc_flags {
-            command.arg(flag);
-        }
-        command.arg("-c").arg("-o").arg(&object_path).arg(&c_path);
-        if !run_tool(&compiler, "C compiler", &mut command) {
-            process::exit(1);
-        }
-        let _ = fs::remove_file(&c_path);
-        object_files.push(object_path);
+    }
+    for h in handles {
+        let _ = h.join();
+    }
+    if failed {
+        process::exit(1);
+    }
+
+    let compile_dur = compile_start.elapsed();
+    if timings.enabled {
+        timings.phases.push(("compile".to_string(), compile_dur));
     }
 
     if kind == BuildKind::Library && !link_sources.is_empty() {
@@ -3500,6 +3883,7 @@ fn build_source(
             if !run_c_link(&compiler, &mut command, &link_context) {
                 process::exit(1);
             }
+            timings.mark("link");
         }
         BuildKind::Object => {
             // One object per input was written to the object directory (or
@@ -3525,8 +3909,10 @@ fn build_source(
             if !archived {
                 process::exit(1);
             }
+            timings.mark("link");
         }
     }
+    timings.finish("done");
 }
 
 /// An `extern flow` declaration emitted by the C backend as a foreign symbol.
@@ -5183,6 +5569,17 @@ fn resolve_auto_backend(options: &Options, primary_path: &std::path::Path) -> St
         Some(BuildProfile::Size) => "size",
         _ => "debug",
     };
+    // Prefer tcc for fast debug builds if available, otherwise llvm for release, c as fallback.
+    if profile == "debug" && available.contains(&"tcc") {
+        return "tcc".to_string();
+    }
+    if profile != "debug" && available.contains(&"llvm") {
+        return "llvm".to_string();
+    }
+    if available.contains(&"c") {
+        return "c".to_string();
+    }
+
     let key_input = format!(
         "{}\n{}\n{}",
         std::fs::read_to_string(primary_path).unwrap_or_default(),

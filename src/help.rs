@@ -53,6 +53,9 @@ pub fn help_for_option(topic: &str) -> Option<&'static str> {
         "--obj-dir" => Some(OBJ_DIR),
         "--c-source" => Some(C_SOURCE),
         "--auto-c-source" => Some(AUTO_C_SOURCE),
+        "--timings" => Some(TIMINGS),
+        "--jobs" | "-j" => Some(JOBS),
+        "--unity" => Some(UNITY),
         _ => None,
     }
 }
@@ -482,14 +485,21 @@ const BACKEND: &str = r#"loi --backend BACKEND — Select the compiler backend
 USAGE:
     loi build FILE --backend c
     loi build FILE --backend llvm
+    loi build FILE --backend tcc
+    loi build FILE --backend wasm
+    loi build FILE --backend auto
 
 About:
-    `c` (default) is the reference, regression and compatibility backend.
+    `c` is the reference, regression and compatibility backend.
     `llvm` is preferred for new programs, is opt-in and supports single-file
-    executables only. `loi check` has no backend flag.
+    executables only; `wasm` is an alias for `llvm` targeting wasm32-wasi.
+    `tcc` uses Tiny C Compiler for fast debug builds.
+    `auto` (default) picks `tcc` for debug, `llvm` for release, `c` otherwise.
+    `loi check` has no backend flag.
 
 Example:
     loi build main.loi --backend llvm -o main-llvm
+    loi build main.loi --backend tcc -g -o main
 "#;
 
 const DEBUG: &str = r#"loi -g, --debug — Compile with debug information
@@ -597,4 +607,49 @@ About:
 
 Example:
     loi build main.loi --auto-c-source -o main
+"#;
+
+const TIMINGS: &str = r#"loi --timings — Print build phase timings
+
+USAGE:
+    loi build FILE --timings
+    loi make --timings
+
+About:
+    Print a breakdown of time spent in each build phase (resolve, check,
+    monomorphize, codegen, compile, link). Useful for profiling and finding
+    bottlenecks.
+
+Example:
+    loi build main.loi --timings -o main
+"#;
+
+const JOBS: &str = r#"loi --jobs, -j N — Parallel compilation jobs
+
+USAGE:
+    loi build FILE --jobs 4
+    loi build FILE -j 4
+
+About:
+    Set the number of parallel jobs for compiling multiple object files.
+    Defaults to the number of logical CPUs. Applies to multi-file builds
+    with --obj-dir or multiple input files.
+
+Example:
+    loi build src/*.loi --obj-dir build/objs -j 8 -o main
+"#;
+
+const UNITY: &str = r#"loi --unity — Emit single translation unit
+
+USAGE:
+    loi build FILE --unity
+    loi build FILE... --unity
+
+About:
+    Emit all code as a single C translation unit instead of one per input.
+    Much faster for clean builds, but disables incremental recompilation.
+    Best for small-to-medium projects or release builds.
+
+Example:
+    loi build main.loi --unity -o main
 "#;
