@@ -1937,7 +1937,7 @@ python3 tools/bindgen/bindgen.py \
 - Calls needing layout conversion are emitted as `extern flow ... as
   loi_bind_<module>_<name>` and implemented in the generated shim with
   `memcpy` plus `_Static_assert` size/alignment checks.
-- Unsupported declarations are never guessed: callbacks, variadics, unions,
+- Unsupported declarations are never guessed: variadics, unions,
   bitfields, inline arrays, pointer-to-pointer, wide strings, pointer results
   and pointers to unsafe records are skipped and listed in the skip report.
 

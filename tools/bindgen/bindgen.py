@@ -13,9 +13,10 @@ the bound header(s) to Loi, and writes:
   not bound.
 
 The output is intentionally conservative: anything the generator cannot map
-without guessing is skipped and reported.  In particular, callbacks,
-variadics, unions, bitfields, inline arrays, pointer-to-pointer parameters,
-wide strings, pointer results and pointers to unsafe records are not bound.
+without guessing is skipped and reported.  In particular, variadics, unions, bitfields, inline arrays,
+pointer-to-pointer parameters, wide strings, pointer results and pointers to
+unsafe records are not bound.  Function-pointer parameters and struct fields
+are bound as `callback(...)` types, including through typedef aliases.
 Read-only ``const T *`` and writable ``char *`` parameters map to Loi slices.
 Callbacks can be declared with a hand-written ``extern flow`` whose parameter
 uses the fixed ``callback`` type; see ``SINTAXE.md``.
@@ -707,7 +708,8 @@ class Bindgen:
             seen.add(base)
             target = typedef.target
             _, target_pointers = base_and_pointers(target)
-            if target_pointers == 0 and "[" not in target:
+            is_function_pointer = "(*" in target
+            if target_pointers == 0 and "[" not in target and not is_function_pointer:
                 return current
             current = target
 

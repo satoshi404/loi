@@ -62,28 +62,33 @@ open flow main
 {
     a <- Rect[ w: 3, h: 4 ]
     mut b <- Rect[ w: 0, h: 0 ]
-    sample_copy_rect(a, <-> b)
+    unsafe { sample_copy_rect(a, <-> b) }
     if b.w != 3 { => 1 }
     if b.h != 4 { => 2 }
 
-    handle <- sample_open("probe")
+    mut handle: Opaque
+    unsafe { handle = sample_open("probe") }
     mut w <- 0
     mut h <- 0
-    code <- sample_get_size(handle, -> w, -> h)
-    sample_close(handle)
+    mut code: i32
+    unsafe { code = sample_get_size(handle, -> w, -> h) }
+    unsafe { sample_close(handle) }
     if code != 0 { => 3 }
     if w != 640 { => 4 }
     if h != 480 { => 5 }
 
-    thing <- sample_make(7, 2.5)
+    mut thing: Thing
+    unsafe { thing = sample_make(7, 2.5) }
     if thing.x != 7 { => 6 }
     if thing.y != 2.5 { => 7 }
 
-    rect <- sample_rect(3, 4)
+    mut rect: Rect
+    unsafe { rect = sample_rect(3, 4) }
     if rect.w != 3 { => 8 }
     if rect.h != 4 { => 9 }
 
-    init <- sample_init(SAMPLE_FLAG + (SAMPLE_SHIFT as u32))
+    mut init: u32
+    unsafe { init = sample_init(SAMPLE_FLAG + (SAMPLE_SHIFT as u32)) }
     if init != 8 { => 10 }
 
     if MODE_A != 0 { => 11 }
@@ -91,21 +96,26 @@ open flow main
     if SPARSE_B != 2 { => 13 }
     m <- Mode.MODE_A
     if m != Mode.MODE_A { => 14 }
-    n <- sample_next_mode(m)
+    mut n: Mode
+    unsafe { n = sample_next_mode(m) }
     if n != Mode.MODE_B { => 15 }
-    mode_code <- sample_mode_code(n)
+    mut mode_code: i32
+    unsafe { mode_code = sample_mode_code(n) }
     if mode_code != 1 { => 16 }
 
     protect {
         bytes: [u8] <- [u8: 1, 2, 3]
-        checksum <- sample_checksum(bytes, bytes.len)
+        mut checksum: i32
+        unsafe { checksum = sample_checksum(bytes, bytes.len) }
         if checksum != 6 { => 17 }
         values: [i32] <- [i32: 4, 5]
-        total <- sample_sum_i32(values, values.len)
+        mut total: i32
+        unsafe { total = sample_sum_i32(values, values.len) }
         if total != 9 { => 18 }
         mut buffer: [u8] <- [u8: 0, 0, 0]
         count <- buffer.len as i32
-        filled <- sample_fill(<-> buffer, count)
+        mut filled: i32
+        unsafe { filled = sample_fill(<-> buffer, count) }
         if filled != 3 { => 19 }
         if buffer[0] != 120 { => 20 }
     }
