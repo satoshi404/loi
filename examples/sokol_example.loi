@@ -13,6 +13,8 @@ open import sokol::sokol_time
 open flow main
     => i32
 {
-    t <- stm_now()
+    unsafe {
+        t <- stm_now()
+    }
     => 0
 }

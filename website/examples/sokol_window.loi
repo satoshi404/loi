@@ -26,6 +26,8 @@ flow frame
 open flow main
     => i32
 {
-    sokol_window_run(callback(init), callback(frame))
+    unsafe {
+        sokol_window_run(callback(init), callback(frame))
+    }
     => 0
 }

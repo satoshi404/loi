@@ -20,12 +20,11 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
   `stdlib/net/socket.loi`, `stdlib/lsp/shim.loi`,
   `stdlib/build/{cache,exec}.loi`; `examples/{audio_visualizer,raylib_web,raylib_window,sound_synth,text_editor}.loi`;
   `tests/{callback_signatures,cli,codegen,comparison}.rs`), sem alterar a regra
-  do checker nem os `extern flow`. Evidência: `cargo test --all-targets` verde
-  em todas as suítes exceto `tests/errors.rs::every_example_checks_cleanly`,
-  que continua a falhar só nos exemplos Sokol por falta dos bindings
-  `vendor/sokol/*.loi` (gerados e ignorados pelo git); `loi make` num projeto
-  novo imprime `hello, demo` e sai com 0; `loi-lsp` responde a `initialize`.
-  `python3 tools/sync_examples.py` regenerou `website/examples/`.
+  do checker nem os `extern flow`.   Evidência: `cargo test --all-targets` verde em todas as suítes, incluindo
+  `tests/errors.rs::every_example_checks_cleanly` (bindings Sokol gerados em
+  `vendor/sokol/*.loi` a partir de `tools/bindgen/bindgen.py`); `loi make` num
+  projeto novo imprime `hello, demo` e sai com 0; `loi-lsp` responde a
+  `initialize`. `python3 tools/sync_examples.py` regenerou `website/examples/`.
 - **DECISIONS index (`2026-12-05`):** `development/DECISIONS.md` is now a one-line index; full records moved to `development/decisions/2026-11.md` and `development/decisions/2026-12.md`. Failing-first: `cargo test --test docs` failed with `DECISIONS.md invariants failed` (missing details links and non-standard statuses); green after the change: `cargo test --test docs` reported `1 passed; 0 failed`. `cargo build` finished successfully. No compiler, syntax, spec or ABI change.
 - **`loi make` declarativo (`2026-12-05`):**
   `loi init` passou a gerar um `build.loi` com `build::model` +
