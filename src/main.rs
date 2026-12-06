@@ -1347,25 +1347,44 @@ fn run_tests(paths: &[PathBuf]) {
     // Discover test files when none are given.
     let mut files: Vec<PathBuf> = paths.to_vec();
     if files.is_empty() {
-        if let Ok(entries) = fs::read_dir("tests") {
-            for entry in entries.flatten() {
-                let p = entry.path();
-                if p.extension().and_then(|e| e.to_str()) == Some("loi") {
-                    files.push(p);
-                }
-            }
-        }
-        if files.is_empty() {
-            if let Ok(entries) = fs::read_dir(".") {
+        // Recursively collect *.loi under tests/ (any depth).
+        fn walk(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+            if let Ok(entries) = fs::read_dir(dir) {
                 for entry in entries.flatten() {
                     let p = entry.path();
-                    if let Some(name) = p.file_name().and_then(|n| n.to_str())
-                        && name.ends_with("_test.loi")
-                    {
-                        files.push(p);
+                    if p.is_dir() {
+                        walk(&p, out);
+                    } else if p.extension().and_then(|e| e.to_str()) == Some("loi") {
+                        out.push(p);
                     }
                 }
             }
+        }
+        if std::path::Path::new("tests").is_dir() {
+            walk(std::path::Path::new("tests"), &mut files);
+        }
+        if files.is_empty() {
+            // Recursively collect *_test.loi anywhere in cwd.
+            fn walk_test(dir: &std::path::Path, out: &mut Vec<PathBuf>) {
+                if let Ok(entries) = fs::read_dir(dir) {
+                    for entry in entries.flatten() {
+                        let p = entry.path();
+                        if p.is_dir() {
+                            // Skip the tests/ dir already handled and hidden dirs.
+                            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                            if name.starts_with('.') {
+                                continue;
+                            }
+                            walk_test(&p, out);
+                        } else if let Some(name) = p.file_name().and_then(|n| n.to_str())
+                            && name.ends_with("_test.loi")
+                        {
+                            out.push(p);
+                        }
+                    }
+                }
+            }
+            walk_test(std::path::Path::new("."), &mut files);
         }
     }
     files.sort();
@@ -1416,7 +1435,13 @@ fn run_tests(paths: &[PathBuf]) {
             .canonicalize()
             .unwrap_or_else(|_| file.clone());
         let mut content = String::new();
-        content.push_str(&format!("open import \"{}\"\n\n", abs.display()));
+        // Built-in assertion helpers available to every test_ flow without imports.
+        content.push_str("open flow assert\n    <- condition: bool\n    => i32\n{\n    if not condition {\n        print(\"assertion failed\\n\")\n        => 1\n    }\n    => 0\n}\n\n");
+        content.push_str("open flow assert_eq<T: Eq>\n    <- actual: T\n    <- expected: T\n    => i32\n{\n    if actual != expected {\n        print(\"assertion failed: not equal\\n\")\n        => 1\n    }\n    => 0\n}\n\n");
+        // Embed the test file's source so the assertion helpers above are in
+        // the same module scope as the test_ flows.
+        content.push_str(&source);
+        content.push_str("\n\n");
         content.push_str("open flow main\n    => i32\n{\n    mut failures: i32 <- 0\n");
         for name in &test_names {
             content.push_str(&format!("    mut r_{}: i32\n", name));
