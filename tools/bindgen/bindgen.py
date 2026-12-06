@@ -1964,9 +1964,13 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     import shlex
 
+    try:
+        script_path = os.path.relpath(__file__, os.getcwd())
+    except ValueError:
+        script_path = os.path.basename(__file__)
     command = " ".join(
         shlex.quote(part)
-        for part in [sys.executable, __file__, *sys.argv[1:]]
+        for part in [sys.executable, script_path, *sys.argv[1:]]
     )
 
     with tempfile.TemporaryDirectory(prefix="loi-bindgen-") as temporary:
@@ -2010,14 +2014,14 @@ def main(argv: Optional[list[str]] = None) -> int:
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(
-            generator.emit_loi(str(header), command), encoding="utf-8"
+            generator.emit_loi(args.header, command), encoding="utf-8"
         )
 
         if args.shim:
             shim_path = Path(args.shim)
             shim_path.parent.mkdir(parents=True, exist_ok=True)
             shim_path.write_text(
-                generator.emit_shim(str(header), command, str(shim_path)),
+                generator.emit_shim(args.header, command, args.shim),
                 encoding="utf-8",
             )
 

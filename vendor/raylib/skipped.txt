@@ -1,20 +1,17 @@
 Declarations skipped by tools/bindgen/bindgen.py
-Header: /root/loi/vendor/raylib/include/raylib.h
-Functions bound: 410
+Header: /workspace/chats/7b3ce1f7d06c06f7f6fbf478/vendor/raylib/include/raylib.h
+Functions bound: 431
 Constants bound: 312
-Shapes bound: 17
+Shapes bound: 20
 Opaque handles bound: 3
 
-AttachAudioMixedProcessor: parameter 'processor' has unsupported type 'AudioCallback'
 AttachAudioStreamProcessor: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 BeginShaderMode: parameter 'shader' is an unsafe record by value ('struct Shader')
-BeginVrStereoMode: parameter 'config' is an unsafe record by value ('struct VrStereoConfig')
 CompressData: returns unsupported pointer type 'unsigned char *'
 ComputeMD5: returns unsupported pointer type 'unsigned int *'
 ComputeSHA1: returns unsupported pointer type 'unsigned int *'
 DecodeDataBase64: returns unsupported pointer type 'unsigned char *'
 DecompressData: returns unsupported pointer type 'unsigned char *'
-DetachAudioMixedProcessor: parameter 'processor' has unsupported type 'AudioCallback'
 DetachAudioStreamProcessor: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 DrawMesh: parameter 'mesh' is an unsafe record by value ('struct Mesh')
 DrawMeshInstanced: parameter 'mesh' is an unsafe record by value ('struct Mesh')
@@ -30,7 +27,6 @@ DrawTextEx: parameter 'font' is an unsafe record by value ('struct Font')
 DrawTextPro: parameter 'font' is an unsafe record by value ('struct Font')
 EncodeDataBase64: returns unsupported pointer type 'char *'
 ExportAutomationEventList: parameter 'list' is an unsafe record by value ('struct AutomationEventList')
-ExportDataAsCode: parameter 'data' is a const pointer to a scalar
 ExportFontAsCode: parameter 'font' is an unsafe record by value ('struct Font')
 ExportImageToMemory: returns unsupported pointer type 'unsigned char *'
 ExportMesh: parameter 'mesh' is an unsafe record by value ('struct Mesh')
@@ -60,7 +56,6 @@ GetRayCollisionMesh: parameter 'mesh' is an unsafe record by value ('struct Mesh
 GetShaderLocation: parameter 'shader' is an unsafe record by value ('struct Shader')
 GetShaderLocationAttrib: parameter 'shader' is an unsafe record by value ('struct Shader')
 ImageDrawTextEx: parameter 'font' is an unsafe record by value ('struct Font')
-ImageKernelConvolution: parameter 'kernel' is a const pointer to a scalar
 ImageTextEx: parameter 'font' is an unsafe record by value ('struct Font')
 IsAudioStreamPlaying: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 IsAudioStreamProcessed: parameter 'stream' is an unsafe record by value ('struct AudioStream')
@@ -87,9 +82,7 @@ LoadFontData: returns a pointer to record 'struct GlyphInfo'
 LoadFontEx: returns unsafe record 'struct Font' by value
 LoadFontFromImage: returns unsafe record 'struct Font' by value
 LoadFontFromMemory: returns unsafe record 'struct Font' by value
-LoadImageAnimFromMemory: parameter 'fileData' is a const pointer to a scalar
 LoadImageColors: returns a pointer to record 'struct Color'
-LoadImageFromMemory: parameter 'fileData' is a const pointer to a scalar
 LoadImagePalette: returns a pointer to record 'struct Color'
 LoadMaterialDefault: returns unsafe record 'struct Material' by value
 LoadModel: returns unsafe record 'struct Model' by value
@@ -103,36 +96,28 @@ LoadSound: returns unsafe record 'struct Sound' by value
 LoadSoundAlias: returns unsafe record 'struct Sound' by value
 LoadSoundFromWave: returns unsafe record 'struct Sound' by value
 LoadUTF8: returns unsupported pointer type 'char *'
-LoadVrStereoConfig: returns unsafe record 'struct VrStereoConfig' by value
-LoadWaveFromMemory: parameter 'fileData' is a const pointer to a scalar
 LoadWaveSamples: returns unsupported pointer type 'float *'
 MeasureTextEx: parameter 'font' is an unsafe record by value ('struct Font')
 PauseAudioStream: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 PauseMusicStream: parameter 'music' is an unsafe record by value ('struct Music')
 PauseSound: parameter 'sound' is an unsafe record by value ('struct Sound')
 PlayAudioStream: parameter 'stream' is an unsafe record by value ('struct AudioStream')
-PlayAutomationEvent: parameter 'event' is an unsafe record by value ('struct AutomationEvent')
 PlayMusicStream: parameter 'music' is an unsafe record by value ('struct Music')
 PlaySound: parameter 'sound' is an unsafe record by value ('struct Sound')
 ResumeAudioStream: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 ResumeMusicStream: parameter 'music' is an unsafe record by value ('struct Music')
 ResumeSound: parameter 'sound' is an unsafe record by value ('struct Sound')
-SaveFileText: parameter 'text' is a mutable char buffer; use a vendored shim
 SeekMusicStream: parameter 'music' is an unsafe record by value ('struct Music')
 SetAudioStreamCallback: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 SetAudioStreamPan: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 SetAudioStreamPitch: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 SetAudioStreamVolume: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 SetAutomationEventList: parameter 'list' points to unsafe record 'struct AutomationEventList'
-SetLoadFileDataCallback: parameter 'callback' has unsupported type 'LoadFileDataCallback'
-SetLoadFileTextCallback: parameter 'callback' has unsupported type 'LoadFileTextCallback'
 SetMaterialTexture: parameter 'material' points to unsafe record 'struct Material'
 SetModelMeshMaterial: parameter 'model' points to unsafe record 'struct Model'
 SetMusicPan: parameter 'music' is an unsafe record by value ('struct Music')
 SetMusicPitch: parameter 'music' is an unsafe record by value ('struct Music')
 SetMusicVolume: parameter 'music' is an unsafe record by value ('struct Music')
-SetSaveFileDataCallback: parameter 'callback' has unsupported type 'SaveFileDataCallback'
-SetSaveFileTextCallback: parameter 'callback' has unsupported type 'SaveFileTextCallback'
 SetShaderValue: parameter 'shader' is an unsafe record by value ('struct Shader')
 SetShaderValueMatrix: parameter 'shader' is an unsafe record by value ('struct Shader')
 SetShaderValueTexture: parameter 'shader' is an unsafe record by value ('struct Shader')
@@ -140,12 +125,9 @@ SetShaderValueV: parameter 'shader' is an unsafe record by value ('struct Shader
 SetSoundPan: parameter 'sound' is an unsafe record by value ('struct Sound')
 SetSoundPitch: parameter 'sound' is an unsafe record by value ('struct Sound')
 SetSoundVolume: parameter 'sound' is an unsafe record by value ('struct Sound')
-SetTraceLogCallback: parameter 'callback' has unsupported type 'TraceLogCallback'
 StopAudioStream: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 StopMusicStream: parameter 'music' is an unsafe record by value ('struct Music')
 StopSound: parameter 'sound' is an unsafe record by value ('struct Sound')
-TextAppend: parameter 'text' is a mutable char buffer; use a vendored shim
-TextCopy: parameter 'dst' is a mutable char buffer; use a vendored shim
 TextFormat: variadic function
 TextInsert: returns unsupported pointer type 'char *'
 TextJoin: parameter 'textList' is a pointer-to-pointer
@@ -156,7 +138,6 @@ UnloadAudioStream: parameter 'stream' is an unsafe record by value ('struct Audi
 UnloadAutomationEventList: parameter 'list' is an unsafe record by value ('struct AutomationEventList')
 UnloadDirectoryFiles: parameter 'files' is an unsafe record by value ('struct FilePathList')
 UnloadDroppedFiles: parameter 'files' is an unsafe record by value ('struct FilePathList')
-UnloadFileText: parameter 'text' is a mutable char buffer; use a vendored shim
 UnloadFont: parameter 'font' is an unsafe record by value ('struct Font')
 UnloadMaterial: parameter 'material' is an unsafe record by value ('struct Material')
 UnloadMesh: parameter 'mesh' is an unsafe record by value ('struct Mesh')
@@ -167,8 +148,6 @@ UnloadMusicStream: parameter 'music' is an unsafe record by value ('struct Music
 UnloadShader: parameter 'shader' is an unsafe record by value ('struct Shader')
 UnloadSound: parameter 'sound' is an unsafe record by value ('struct Sound')
 UnloadSoundAlias: parameter 'alias' is an unsafe record by value ('struct Sound')
-UnloadUTF8: parameter 'text' is a mutable char buffer; use a vendored shim
-UnloadVrStereoConfig: parameter 'config' is an unsafe record by value ('struct VrStereoConfig')
 UpdateAudioStream: parameter 'stream' is an unsafe record by value ('struct AudioStream')
 UpdateMeshBuffer: parameter 'mesh' is an unsafe record by value ('struct Mesh')
 UpdateModelAnimation: parameter 'model' is an unsafe record by value ('struct Model')

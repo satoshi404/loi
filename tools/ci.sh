@@ -97,6 +97,13 @@ do_sync() {
     python3 tools/sync_examples.py --check
 }
 
+do_bindings() {
+    require python3
+    require clang
+    sh tools/gen_bindings.sh
+    git diff --exit-code
+}
+
 do_diff_check() {
     require git
     git diff --check
@@ -138,7 +145,7 @@ do_differential() {
 }
 
 case "$TARGET" in
-    all | tool-inventory | fmt | clippy | tests | goldens | msrv | examples | sync | diff-check | c11-strict | sanitizers | runtime | contracts | fuzz-smoke | differential) ;;
+    all | tool-inventory | fmt | clippy | tests | goldens | msrv | examples | sync | bindings | diff-check | c11-strict | sanitizers | runtime | contracts | fuzz-smoke | differential) ;;
     *)
         printf 'unknown step: %s\n' "$TARGET" >&2
         exit 2
@@ -153,6 +160,7 @@ run_step goldens do_goldens
 run_step msrv do_msrv
 run_step examples do_examples
 run_step sync do_sync
+run_step bindings do_bindings
 run_step diff-check do_diff_check
 run_step c11-strict do_c11_strict
 run_step sanitizers do_sanitizers
