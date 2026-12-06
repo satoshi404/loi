@@ -6581,8 +6581,8 @@ allocate:
   ret %LoiSlice %result
 }
 
-/* Converte uma cstr (i8*) num slice de bytes [u8]. O slice aponta diretamente
- * para o armazenamento da cstr; não copia nem é dono da memória. */
+; Converte uma cstr (i8*) num slice de bytes [u8]. O slice aponta diretamente
+; * para o armazenamento da cstr; não copia nem é dono da memória. 
 define %LoiSlice @loi_cstr_to_slice(ptr %cstr) {
 entry:
   %len = call i64 @strlen(ptr %cstr)
@@ -6591,9 +6591,9 @@ entry:
   ret %LoiSlice %result
 }
 
-/* Converte um slice de bytes [u8] numa cstr (i8* NUL-terminada).
- * O resultado é alocado na arena atual (@loi_arena_ptr) e deve ser usado
- * dentro de um protect. */
+; Converte um slice de bytes [u8] numa cstr (i8* NUL-terminada).
+; * O resultado é alocado na arena atual (@loi_arena_ptr) e deve ser usado
+; * dentro de um protect. 
 define ptr @loi_slice_to_cstr(ptr %data, i64 %len, i64 %line, i64 %column) {
 entry:
   %len_is_max = icmp eq i64 %len, -1
@@ -6620,8 +6620,8 @@ overflow_fail:
   unreachable
 }
 
-/* Concatena dois slices do mesmo tipo de elemento num novo slice alocado
- * na arena atual. */
+; Concatena dois slices do mesmo tipo de elemento num novo slice alocado
+; * na arena atual. 
 define %LoiSlice @loi_slice_concat(%LoiSlice %a, %LoiSlice %b, i64 %element_size, i64 %line, i64 %column) {
 entry:
   %a_data = extractvalue %LoiSlice %a, 0
@@ -6674,7 +6674,7 @@ overflow_fail:
   unreachable
 }
 
-/* Repete um slice n vezes num novo slice alocado na arena atual. */
+; Repete um slice n vezes num novo slice alocado na arena atual. 
 define %LoiSlice @loi_slice_repeat(%LoiSlice %slice, i64 %count, i64 %element_size, i64 %line, i64 %column) {
 entry:
   %slice_data = extractvalue %LoiSlice %slice, 0

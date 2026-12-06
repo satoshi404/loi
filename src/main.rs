@@ -2663,10 +2663,6 @@ fn build_llvm_source(
     if options.source_map.is_some() {
         reject("does not support '--source-map'");
     }
-    if options.auto_c_source {
-        reject("does not support '--auto-c-source'");
-    }
-
     let (program, primary) =
         load_program_with_imports(source, input_path, diagnostics, &options.lib_dirs, false);
     report_diagnostics(
@@ -2675,7 +2671,15 @@ fn build_llvm_source(
         &loi::check_with_warnings_from(&program, &primary),
         diagnostics,
     );
-    let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
+    let extern_flows = collect_extern_flows(source, input_path, &options.lib_dirs);
+    let link_sources = with_auto_c_sources(
+        &options.c_sources,
+        options.auto_c_source,
+        &extern_flows,
+        &options.lib_dirs,
+        diagnostics,
+    );
+    let provided_symbols = loi::helper_symbols_in_c_sources(&link_sources);
     let source_file = input_path.display().to_string();
     let ir = match loi::generate_llvm_ir_with(
         &program,
@@ -2706,6 +2710,14 @@ fn build_llvm_source(
     let mut command = compiler.command();
     command.arg("-Wno-override-module");
     command.arg("-std=c11");
+    command.arg("-D_GNU_SOURCE");
+    command.arg("-D_DEFAULT_SOURCE");
+    command.arg("-I/usr/lib/gcc/x86_64-linux-gnu/13/include");
+    command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/bindgen/include"));
+    command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/sokol"));
+    command.arg("-include").arg("string.h");
+    command.arg("-include").arg("stddef.h");
+    command.arg("-include").arg("stdbool.h");
     if let Some(profile) = options.profile {
         command.arg(profile.cc_flag());
     }
@@ -2713,7 +2725,7 @@ fn build_llvm_source(
     // Reset the input language so user-supplied object or source files in
     // --cc-flag are not parsed as LLVM IR.
     command.arg("-x").arg("none");
-    for source in &options.c_sources {
+    for source in &link_sources {
         command.arg(source);
     }
     command.arg("-o").arg(&output_path);
