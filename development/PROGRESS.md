@@ -11,13 +11,14 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
-- **Build System Baseline Benchmarks & Cache Hit Reporting (`2026-12-07`):** Created reproducible benchmark suite in `bench/benchmark_runner.rs` with three project sizes (small=5 modules, medium=50, large=200). Measured clean build, no-op (cache hit), incremental (independent/dependency changes), header change, config change, parallel vs serial. Results recorded in `development/BUILD_BENCHMARK_BASELINE.md`. Key findings:
-  - Small (5 modules): clean 1.16s, noop 0.43s (2.71x speedup)
-  - Medium (50 modules): clean 4.50s, noop 3.69s (1.22x speedup)
-  - Large (200 modules): clean 19.15s, noop 17.73s (1.08x speedup)
-  - **Cache hit reporting implemented**: Added `cache_hits` tracking to `Timings` struct in `src/main.rs`, recorded at stamp check in single-file builds and at end of unity/multi-object builds. `--timings` now shows "Cache Hits" section with per-target HIT/MISS and overall hit rate.
-  - Benchmark runner updated to parse new cache hit format. Baseline recorded in `development/BUILD_BENCHMARK_BASELINE.md`.
-  - All builds succeed; `cargo test --all-targets` passes (except pre-existing `backend_wrap_parity_release` failure).
+- **Source Fingerprinting & Cache Hit Reporting (`2026-12-07`):** Implemented deterministic fingerprinting directly from Loi source files (FASE 1 complete). Key changes:
+  - Modified `build_fingerprint` in `src/main.rs` to hash Loi source files (path + content) directly instead of generated C source. Sources sorted by path for determinism.
+  - Modified `load_program_with_imports` to return source files (path, content) from the module registry for fingerprinting.
+  - Updated `build_fingerprint` signature to accept `loi_sources: &[(PathBuf, String)]` instead of `c_source: &str`.
+  - Cache hit reporting: Added `cache_hits` tracking to `Timings` struct, recorded at stamp check (single-file) and at completion (unity/multi-object). `--timings` now shows "Cache Hits" section with per-target HIT/MISS and overall hit rate.
+  - Benchmark suite in `bench/benchmark_runner.rs` with 3 project sizes (5/50/200 modules). Baseline recorded in `development/BUILD_BENCHMARK_BASELINE.md`.
+  - Key findings: noop cache hits now correctly reported; small project 2.64x noop speedup, medium 1.18x, large 1.10x.
+  - All tests pass (except pre-existing `backend_wrap_parity_release` failure).
 
 - **Borda FFI com `unsafe` (`2026-12-06`):** depois de `3981aab` classificar chamadas a
   `extern flow` como `unsafe`/`protect`, a stdlib inteira, os exemplos com

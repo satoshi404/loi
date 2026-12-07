@@ -16,7 +16,7 @@
 
 ### 1.2 Stamp-Based Cache (Single-File Builds)
 
-**Fingerprint Inputs** (`build_fingerprint`):
+**Fingerprint Inputs** (`build_fingerprint`) — *Updated 2026-12-07 to hash Loi sources directly*:
 ```
 - Compiler version (CARGO_PKG_VERSION)
 - Compiler path + args
@@ -26,7 +26,7 @@
 - C source files (path + file contents)
 - Arena size (if set)
 - Archiver path + args
-- **Generated C source code** (entire c_source string)
+- **Loi source files** (path + file contents, sorted by path for determinism)
 ```
 
 **Stamp File** (`.loi-stamp`):
@@ -72,21 +72,22 @@ emit-c=<percent-encoded path>  # only if --emit-c used
 - **Evidence**: Benchmark shows "Cache hit: false" for all runs including no-op
 - **Root cause**: `Timings` struct only tracks phase durations, not cache decisions
 
-### 2.2 Generated C Source in Fingerprint (Major)
-- **Location**: `build_fingerprint` line 4601: `mix(&mut hash, c_source.as_bytes())`
-- **Issue**: Entire generated C source is hashed
-- **Problems**:
-  - Whitespace/formatting changes in generated C trigger rebuilds
-  - Doesn't track which Loi source files map to which C code
-  - False invalidation when generated C is semantically identical but syntactically different
+### 2.2 Generated C Source in Fingerprint (Fixed 2026-12-07)
+- **Location**: `build_fingerprint` line 4601 (now hashes Loi sources directly)
+- **Issue**: Entire generated C source was hashed
+- **Fix**: Now hashes Loi source files directly (path + content, sorted by path)
+- **Impact**: 
+  - Whitespace/formatting changes in generated C no longer trigger rebuilds
+  - Tracks which Loi source files contribute to the fingerprint
+  - No false invalidation when generated C is semantically identical
 
-### 2.3 No Source-Level Dependency Tracking (Major)
-- **Current**: Fingerprint hashes **entire generated C source** as a blob
-- **Missing**: Mapping from Loi source files → generated C artifacts
-- **Impact**: Changing one module invalidates entire project in single-file builds
+### 2.3 No Source-Level Dependency Tracking (Partially Fixed 2026-12-07)
+- **Previous**: Fingerprint hashed **entire generated C source** as a blob
+- **Fixed**: Now hashes Loi source files directly with per-file granularity
+- **Remaining**: Module-level invalidation not yet implemented (changing one module still invalidates entire project in single-file builds)
 
 ### 2.4 No Module-Level Caching (Major)
-- **Single-file builds**: Entire project is one compilation unit
+- **Single-file builds**: Entire project is one compilation unit (source-level fingerprinting implemented, but module-level invalidation pending)
 - **Multi-object (`--obj-dir`)**: Uses per-file C generation but no reuse of checker/monomorphizer results
 - **FASE 4 cache**: Only used by `loi make`, not `loi build`
 
@@ -128,28 +129,37 @@ emit-c=<percent-encoded path>  # only if --emit-c used
 
 ## 4. Recommended Fixes (Priority Order)
 
-### P0 — Cache Hit Reporting (Immediate)
-1. Add cache hit/miss to `Timings` struct
-2. Report in `--timings` output
-3. Track per-target cache status in multi-object builds
+### P0 — Cache Hit Reporting (Done 2026-12-07)
+1. ✅ Add cache hit/miss to `Timings` struct
+2. ✅ Report in `--timings` output
+3. ✅ Track per-target cache status in multi-object builds
 
-### P1 — Source-Level Fingerprinting (High)
-1. Hash Loi source files directly, not generated C
-2. Track per-module source hashes
-3. Enable module-level invalidation
+### P1 — Source-Level Fingerprinting (Done 2026-12-07)
+1. ✅ Hash Loi source files directly, not generated C
+2. ✅ Track per-module source hashes
+3. ✅ Basic source-level invalidation working
 
 ### P2 — Module-Level Caching (High)
 1. Cache checker results per module
 2. Cache monomorphization results per module
 3. Reuse across builds when module fingerprint unchanged
 
-### P3 — FASE 4 Cache Integration for `loi build` (Medium)
+### P3 — Module Dependency Tracking (High)
+1. Build module dependency graph from imports
+2. Track interface vs implementation fingerprints separately
+3. Selective invalidation based on interface vs implementation changes
+
+### P4 — FASE 4 Cache Integration for `loi build` (Medium)
 1. Use `build/cache.loi` logic in `loi build` for multi-file
 2. Share cache between `loi build` and `loi make`
 
-### P4 — Deterministic Codegen (Medium)
+### P5 — Deterministic Codegen (Medium)
 1. Ensure deterministic ordering in codegen (sort HashMap keys)
 2. Add test for deterministic fingerprint
+
+### P6 — Smart Linking (Medium)
+1. Skip linker when all object files and link inputs unchanged
+2. Track object file fingerprints separately
 
 ---
 

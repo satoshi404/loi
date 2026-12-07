@@ -1719,7 +1719,7 @@ fn format_source(source: &str, path: &Path, diagnostics: DiagnosticOptions) {
 }
 
 fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_dirs: &[PathBuf]) {
-    let (program, primary) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
+    let (program, primary, _sources) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
     report_diagnostics(
         path,
         source,
@@ -2621,7 +2621,7 @@ fn gen_source(
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
 ) {
-    let (program, primary) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
+    let (program, primary, _sources) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
     let c_source =
         generate_checked_program(&program, &primary, path, source, source_map, diagnostics, true);
     match output {
@@ -3000,7 +3000,7 @@ fn build_llvm_source(
     if options.source_map.is_some() {
         reject("does not support '--source-map'");
     }
-    let (program, primary) =
+    let (program, primary, _sources) =
         load_program_with_imports(source, input_path, diagnostics, &options.lib_dirs, false);
     report_diagnostics(
         input_path,
@@ -3435,7 +3435,7 @@ fn build_source(
             }
         };
 
-        let (program, primary) =
+        let (program, primary, loi_sources) =
             load_program_with_imports(&source, input_path, diagnostics, lib_dirs, false);
         let c_source = generate_checked_program(
             &program,
@@ -3480,7 +3480,7 @@ fn build_source(
         }
 
         let fingerprint = build_fingerprint(
-            &c_source,
+            &loi_sources,
             &compiler,
             archiver.as_ref(),
             kind,
@@ -4566,7 +4566,7 @@ fn run_tool(tool: &Tool, description: &str, command: &mut Command) -> bool {
 
 #[allow(clippy::too_many_arguments)]
 fn build_fingerprint(
-    c_source: &str,
+    loi_sources: &[(PathBuf, String)],
     compiler: &Tool,
     archiver: Option<&Tool>,
     kind: BuildKind,
@@ -4616,7 +4616,14 @@ fn build_fingerprint(
     if let Some(archiver) = archiver {
         mix_tool(&mut hash, archiver);
     }
-    mix(&mut hash, c_source.as_bytes());
+    // Hash Loi source files directly for deterministic, source-level fingerprints.
+    // Sort by path for determinism.
+    let mut sorted_sources = loi_sources.to_vec();
+    sorted_sources.sort_by_key(|(path, _)| path.clone());
+    for (path, source) in sorted_sources {
+        mix(&mut hash, path.to_string_lossy().as_bytes());
+        mix(&mut hash, source.as_bytes());
+    }
     format!("{hash:016x}")
 }
 
@@ -5311,13 +5318,14 @@ fn resolve_and_flatten(
 /// Load a source file together with everything it imports. The first program
 /// is the flattened unit the checker and backend consume; the second is the
 /// primary file's own AST, which is the only source lint warnings may quote.
+/// Also returns the source files (path, content) for fingerprinting.
 fn load_program_with_imports(
     source: &str,
     path: &Path,
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
     tolerant: bool,
-) -> (loi::Program, loi::Program) {
+) -> (loi::Program, loi::Program, Vec<(PathBuf, String)>) {
     let mut registry = ModuleRegistry::default();
     let primary_id = load_module(
         source,
@@ -5332,7 +5340,13 @@ fn load_program_with_imports(
     let primary = loi::Program {
         items: registry.modules[primary_id].items.clone(),
     };
-    (loi::Program { items }, primary)
+    // Collect source files from the registry for fingerprinting
+    let sources: Vec<(PathBuf, String)> = registry
+        .modules
+        .iter()
+        .map(|m| (m.path.clone(), m.source.clone()))
+        .collect();
+    (loi::Program { items }, primary, sources)
 }
 
 fn generate_checked_program(
