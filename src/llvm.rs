@@ -492,6 +492,12 @@ impl<'a> Emitter<'a> {
                 self.validate_slice_element(element)?;
                 Ok(())
             }
+            Type::Generic(name, args, _) if name == "ptr" => {
+                if args.len() != 1 {
+                    return Err("LLVM backend: 'ptr' requires exactly one type argument".to_string());
+                }
+                self.validate_type(&args[0])
+            }
             Type::Generic(_, _, _) => {
                 Err("LLVM backend does not support unresolved generic declarations".to_string())
             }
@@ -567,6 +573,7 @@ impl<'a> Emitter<'a> {
                 | Ty::FloatLiteral
                 | Ty::Mark(_)
                 | Ty::Opaque(_)
+                | Ty::Ptr(_)
         )
     }
 
@@ -643,6 +650,7 @@ impl<'a> Emitter<'a> {
             Type::Named(name, _) if self.choices.contains_key(name) => self.validate_choice(name),
             Type::Named(_, _) => self.validate_type(element),
             Type::Slice(_, _) => self.validate_type(element),
+            Type::Generic(name, _, _) if name == "ptr" => self.validate_type(element),
             Type::Generic(_, _, _) => {
                 Err("LLVM backend does not support unresolved generic declarations".to_string())
             }
@@ -723,10 +731,17 @@ impl<'a> Emitter<'a> {
             StmtKind::Assign { target, value, .. } => {
                 self.validate_expr(target)?;
                 self.validate_expr(value)?;
-                if !matches!(
-                    target.kind,
-                    ExprKind::Ident(_) | ExprKind::Index { .. } | ExprKind::Member { .. }
-                ) {
+                let is_deref = matches!(
+                    &target.kind,
+                    ExprKind::Call { callee, .. }
+                        if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref")
+                );
+                if !is_deref
+                    && !matches!(
+                        target.kind,
+                        ExprKind::Ident(_) | ExprKind::Index { .. } | ExprKind::Member { .. }
+                    )
+                {
                     return Err(
                         "LLVM backend only supports assignment to a binding, slice element or shape field"
                             .to_string(),
@@ -848,10 +863,21 @@ impl<'a> Emitter<'a> {
                 args,
                 ..
             } => {
-                if !type_args.is_empty() {
+                let is_ptr_null =
+                    matches!(&callee.kind, ExprKind::Ident(name) if name == "ptr_null");
+                if !type_args.is_empty() && !is_ptr_null {
                     return Err(
                         "LLVM backend does not support unresolved generic declarations".to_string(),
                     );
+                }
+                if is_ptr_null {
+                    if type_args.len() != 1 {
+                        return Err(
+                            "LLVM backend: 'ptr_null' requires exactly one type argument"
+                                .to_string(),
+                        );
+                    }
+                    self.validate_type(&type_args[0])?;
                 }
                 if let Some((_, _, value)) = self.choice_constructor(expr) {
                     self.validate_expr(value)?;
@@ -1970,7 +1996,9 @@ impl<'a> Emitter<'a> {
                 args,
                 ..
             } => {
-                if !type_args.is_empty() {
+                let is_ptr_null =
+                    matches!(&callee.kind, ExprKind::Ident(name) if name == "ptr_null");
+                if !type_args.is_empty() && !is_ptr_null {
                     return Err(
                         "LLVM backend does not support unresolved generic declarations".to_string(),
                     );
@@ -1985,7 +2013,7 @@ impl<'a> Emitter<'a> {
                     );
                 };
                 if SUPPORTED_INTRINSICS.contains(&name.as_str()) {
-                    self.gen_intrinsic(name, args, &expr.span)
+                    self.gen_intrinsic(name, type_args, args, &expr.span)
                 } else {
                     let decl = *self.functions.get(name).ok_or_else(|| {
                         format!("LLVM backend could not resolve function '{name}'")
@@ -2511,10 +2539,82 @@ impl<'a> Emitter<'a> {
     fn gen_intrinsic(
         &mut self,
         name: &str,
+        type_args: &[Type],
         args: &[CallArg],
         span: &Span,
     ) -> Result<String, String> {
         match name {
+            "addr_of" => {
+                let arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'addr_of' requires one place".to_string())?;
+                let (address, _) = self.gen_place(&arg.value)?;
+                Ok(address)
+            }
+            "deref" => {
+                let arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'deref' requires a pointer".to_string())?;
+                let pointer_ty = self.infer(&arg.value, None)?;
+                let Ty::Ptr(inner) = pointer_ty else {
+                    return Err(format!(
+                        "LLVM backend: 'deref' expects a pointer, found {pointer_ty}"
+                    ));
+                };
+                let pointer = self.gen_expr(&arg.value, Some(&Ty::Ptr(inner.clone())))?;
+                Ok(self.load_raw(&pointer, &inner))
+            }
+            "ptr_offset" => {
+                let [pointer_arg, offset_arg] = args else {
+                    return Err(
+                        "LLVM backend: 'ptr_offset' requires a pointer and an offset".to_string()
+                    );
+                };
+                let pointer_ty = self.infer(&pointer_arg.value, None)?;
+                let Ty::Ptr(inner) = &pointer_ty else {
+                    return Err(format!(
+                        "LLVM backend: 'ptr_offset' expects a pointer, found {pointer_ty}"
+                    ));
+                };
+                let element = self.llvm_type(inner)?;
+                let pointer = self.gen_expr(&pointer_arg.value, Some(&pointer_ty))?;
+                let index_ty = self.infer(&offset_arg.value, Some(&self.size_ty()))?;
+                let index = self.gen_expr(&offset_arg.value, Some(&self.size_ty()))?;
+                let index = self.coerce(&index, &index_ty, &self.size_ty())?;
+                let result = self.fresh("%ptr.offset");
+                let sz = self.size_llvm();
+                self.current.line(format!(
+                    "{result} = getelementptr {element}, ptr {pointer}, {sz} {index}"
+                ));
+                Ok(result)
+            }
+            "ptr_is_null" => {
+                let arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'ptr_is_null' requires a pointer".to_string())?;
+                let pointer_ty = self.infer(&arg.value, None)?;
+                if !matches!(pointer_ty, Ty::Ptr(_)) {
+                    return Err(format!(
+                        "LLVM backend: 'ptr_is_null' expects a pointer, found {pointer_ty}"
+                    ));
+                }
+                let pointer = self.gen_expr(&arg.value, Some(&pointer_ty))?;
+                let result = self.fresh("%ptr.is_null");
+                self.current
+                    .line(format!("{result} = icmp eq ptr {pointer}, null"));
+                Ok(result)
+            }
+            "ptr_null" => {
+                let inner = type_args
+                    .first()
+                    .ok_or_else(|| {
+                        "LLVM backend: 'ptr_null' requires one type argument".to_string()
+                    })
+                    .and_then(|ty| self.ast_type(ty))?;
+                // Typed nulls all lower to the same opaque pointer value.
+                let _ = inner;
+                Ok("null".to_string())
+            }
             "callback" => {
                 let (decl, _) = self.callback_target(args)?;
                 // With opaque pointers, referencing the function symbol is the
@@ -3023,6 +3123,15 @@ impl<'a> Emitter<'a> {
                 Ok(Ty::Slice(Box::new(self.ast_type(element)?)))
             }
             Type::Never(_) => Ok(Ty::Never),
+            Type::Generic(name, args, _) if name == "ptr" => {
+                if args.len() != 1 {
+                    return Err(
+                        "LLVM backend: 'ptr' requires exactly one type argument".to_string()
+                    );
+                }
+                self.validate_type(ty)?;
+                Ok(Ty::Ptr(Box::new(self.ast_type(&args[0])?)))
+            }
             Type::Generic(_, _, _) => self.validate_type(ty).map(|()| Ty::Error),
             Type::Callback { params, result, .. } => {
                 let sig = self.callback_sig(params, result.as_deref())?;
@@ -3072,6 +3181,9 @@ impl<'a> Emitter<'a> {
             Ty::CStr => Ok("ptr".to_string()),
             // `opaque` handles are foreign pointers in the C11 ABI.
             Ty::Opaque(_) => Ok("ptr".to_string()),
+            // Raw pointers use LLVM's opaque pointer type; the pointee only
+            // matters for indexing and load/store typing.
+            Ty::Ptr(_) => Ok("ptr".to_string()),
             // Marks are payload-free tags; C11 emits them as `uint32_t`.
             Ty::Mark(_) => Ok("i32".to_string()),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok(llvm_type_name(name)),
@@ -3580,7 +3692,7 @@ impl<'a> Emitter<'a> {
             Ty::Bool => Ok("false".to_string()),
             Ty::F32 | Ty::F64 | Ty::FloatLiteral => Ok("0.0".to_string()),
             Ty::Slice(_) => Ok("{ ptr null, i64 0 }".to_string()),
-            Ty::Callback(_) | Ty::CStr | Ty::Opaque(_) => Ok("null".to_string()),
+            Ty::Callback(_) | Ty::CStr | Ty::Opaque(_) | Ty::Ptr(_) => Ok("null".to_string()),
             Ty::Mark(_) => Ok("0".to_string()),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok("zeroinitializer".to_string()),
             Ty::Choice(_) => Ok("zeroinitializer".to_string()),
@@ -3609,6 +3721,7 @@ impl<'a> Emitter<'a> {
             Ty::Opaque(_) => (8, 8),
             Ty::CStr => (8, 8),
             Ty::Callback(_) => (8, 8),
+            Ty::Ptr(_) => (8, 8),
             Ty::Slice(_) => (16, 8),
             Ty::Named(name) if self.shapes.contains_key(name) => {
                 if seen.iter().any(|entry| entry == name) {
@@ -3972,6 +4085,7 @@ impl<'a> Emitter<'a> {
                 | Ty::F64
                 | Ty::Mark(_)
                 | Ty::Opaque(_)
+                | Ty::Ptr(_)
                 | Ty::IntLiteral
                 | Ty::FloatLiteral
         )
@@ -4656,7 +4770,15 @@ impl<'a> Emitter<'a> {
                 .line(format!("{result} = ptrtoint ptr {value} to {to_llvm}"));
             return Ok(result);
         }
-        if from.is_numeric() && to.is_opaque() {
+        // Raw pointers follow the same address/integer conversions.
+        if from.is_ptr() && to.is_numeric() {
+            let result = self.fresh("%ptr.to.int");
+            let to_llvm = self.llvm_type(&to)?;
+            self.current
+                .line(format!("{result} = ptrtoint ptr {value} to {to_llvm}"));
+            return Ok(result);
+        }
+        if from.is_numeric() && (to.is_opaque() || to.is_ptr()) {
             let result = self.fresh("%int.to.ptr");
             let from_llvm = self.llvm_type(&from)?;
             self.current
@@ -4948,13 +5070,56 @@ impl<'a> Emitter<'a> {
                     .concretize())
             }
             ExprKind::Cast { ty, .. } => self.ast_type(ty),
-            ExprKind::Call { callee, args, .. } => {
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => {
                 if let Some((choice, _, _)) = self.choice_constructor(expr) {
                     return Ok(Ty::Choice(choice.to_string()));
                 }
                 let ExprKind::Ident(name) = &callee.kind else {
                     return Err("LLVM backend cannot infer an indirect call".to_string());
                 };
+                if name == "addr_of" {
+                    let arg = args.first().ok_or_else(|| {
+                        "LLVM backend: 'addr_of' requires one place".to_string()
+                    })?;
+                    return Ok(Ty::Ptr(Box::new(self.infer(&arg.value, None)?.concretize())));
+                }
+                if name == "deref" {
+                    let arg = args.first().ok_or_else(|| {
+                        "LLVM backend: 'deref' requires a pointer".to_string()
+                    })?;
+                    let pointer = self.infer(&arg.value, None)?;
+                    return match pointer {
+                        Ty::Ptr(inner) => Ok(*inner),
+                        other => Err(format!(
+                            "LLVM backend: 'deref' expects a pointer, found {other}"
+                        )),
+                    };
+                }
+                if name == "ptr_offset" {
+                    let arg = args.first().ok_or_else(|| {
+                        "LLVM backend: 'ptr_offset' requires a pointer".to_string()
+                    })?;
+                    let pointer = self.infer(&arg.value, None)?;
+                    return match pointer {
+                        Ty::Ptr(_) => Ok(pointer),
+                        other => Err(format!(
+                            "LLVM backend: 'ptr_offset' expects a pointer, found {other}"
+                        )),
+                    };
+                }
+                if name == "ptr_is_null" {
+                    return Ok(Ty::Bool);
+                }
+                if name == "ptr_null" {
+                    let ty = type_args.first().ok_or_else(|| {
+                        "LLVM backend: 'ptr_null' requires one type argument".to_string()
+                    })?;
+                    return Ok(Ty::Ptr(Box::new(self.ast_type(ty)?)));
+                }
                 if name == "callback" {
                     return Ok(Ty::Callback(self.callback_target(args)?.1));
                 }
@@ -5141,6 +5306,23 @@ impl<'a> Emitter<'a> {
                 ));
                 Ok((pointer, ty))
             }
+            ExprKind::Call { callee, args, .. }
+                if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
+            {
+                let [arg] = args.as_slice() else {
+                    return Err(
+                        "LLVM backend: 'deref' requires exactly one argument".to_string()
+                    );
+                };
+                let pointer_ty = self.infer(&arg.value, None)?;
+                let Ty::Ptr(inner) = pointer_ty else {
+                    return Err(format!(
+                        "LLVM backend: 'deref' expects a pointer, found {pointer_ty}"
+                    ));
+                };
+                let pointer = self.gen_expr(&arg.value, Some(&Ty::Ptr(inner.clone())))?;
+                Ok((pointer, *inner))
+            }
             _ => Err(
                 "LLVM backend only supports assignment to a binding, slice element or shape field"
                     .to_string(),
@@ -5273,6 +5455,11 @@ const SUPPORTED_INTRINSICS: &[&str] = &[
     "clock_time",
     "sleep_ms",
     "assert_eq",
+    "addr_of",
+    "deref",
+    "ptr_offset",
+    "ptr_is_null",
+    "ptr_null",
 ];
 
 fn is_signed(ty: &Ty) -> bool {

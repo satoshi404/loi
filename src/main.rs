@@ -2709,12 +2709,13 @@ struct BuildRequest<'a> {
 struct Timings {
     enabled: bool,
     phases: Vec<(String, Duration)>,
+    cache_hits: Vec<(String, bool)>,  // (target, hit)
     last: Instant,
 }
 
 impl Timings {
     fn new(enabled: bool) -> Self {
-        Self { enabled, phases: Vec::new(), last: Instant::now() }
+        Self { enabled, phases: Vec::new(), cache_hits: Vec::new(), last: Instant::now() }
     }
     fn mark(&mut self, name: &str) {
         if !self.enabled { return; }
@@ -2728,6 +2729,10 @@ impl Timings {
         self.phases.push((name.to_string(), now - self.last));
         self.last = now;
     }
+    fn record_cache_hit(&mut self, target: &str, hit: bool) {
+        if !self.enabled { return; }
+        self.cache_hits.push((target.to_string(), hit));
+    }
     fn print(&self) {
         if !self.enabled { return; }
         let total: Duration = self.phases.iter().map(|(_, d)| *d).sum();
@@ -2738,6 +2743,16 @@ impl Timings {
             eprintln!("  {:>25}: {:>8.3}s ({:5.1}%)", name, dur.as_secs_f64(), pct);
         }
         eprintln!("  {:>25}: {:>8.3}s (100.0%)", "TOTAL", total.as_secs_f64());
+        if !self.cache_hits.is_empty() {
+            eprintln!();
+            eprintln!("=== Cache Hits ===");
+            for (target, hit) in &self.cache_hits {
+                eprintln!("  {}: {}", target, if *hit { "HIT" } else { "MISS" });
+            }
+            let hits = self.cache_hits.iter().filter(|(_, h)| *h).count();
+            let total_cache = self.cache_hits.len();
+            eprintln!("  Cache hit rate: {}/{} ({:.1}%)", hits, total_cache, hits as f64 / total_cache as f64 * 100.0);
+        }
     }
 }
 
@@ -2876,6 +2891,7 @@ fn build_unity(
         process::exit(1);
     }
     let _ = fs::remove_file(&c_path);
+    timings.record_cache_hit(&output_path.display().to_string(), false);
     timings.finish("done");
 }
 
@@ -3482,6 +3498,8 @@ fn build_source(
             && output_path.is_file()
             && retained_c_exists
             && stamp_matches(&stamp_path, &fingerprint, emit_c);
+
+        timings.record_cache_hit(&output_path.display().to_string(), up_to_date);
 
         let (c_path, temporary) = match emit_c {
             Some(emit_c) => (emit_c.to_path_buf(), false),

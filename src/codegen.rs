@@ -1725,6 +1725,10 @@ impl<'a> Generator<'a> {
                 !matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name))
                     && self.is_place(base)
             }
+            ExprKind::Call { callee, args, .. } => {
+                matches!(&callee.kind, ExprKind::Ident(name) if name == "deref")
+                    && args.len() == 1
+            }
             _ => false,
         }
     }
@@ -1779,6 +1783,18 @@ impl<'a> Generator<'a> {
                     expr.span.line, expr.span.column
                 ));
                 (steps, format!("*{pointer}"))
+            }
+            ExprKind::Call { callee, args, .. }
+                if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
+            {
+                let arg = args.first().cloned();
+                match arg {
+                    Some(arg) => {
+                        let (steps, value) = self.ordered_expr(&arg.value, None, false);
+                        (steps, format!("(*({value}))"))
+                    }
+                    None => (Vec::new(), "/* missing deref operand */ 0".to_string()),
+                }
             }
             _ => self.place_from_value(expr),
         }
@@ -2000,6 +2016,11 @@ impl<'a> Generator<'a> {
                 ),
             }),
             Type::Never(_) => Ty::Never,
+            Type::Generic(name, args, _) if name == "ptr" => Ty::Ptr(Box::new(
+                args.first()
+                    .map(|arg| self.resolve_type(arg))
+                    .unwrap_or(Ty::Error),
+            )),
             Type::Generic(name, _, _) => Ty::Named(name.clone()),
         }
     }
@@ -2019,6 +2040,7 @@ impl<'a> Generator<'a> {
             Ty::Bool => "bool".to_string(),
             Ty::Named(name) | Ty::Mark(name) | Ty::Choice(name) => self.c_interface(name),
             Ty::Opaque(_) => "void *".to_string(),
+            Ty::Ptr(inner) => format!("{} *", self.c_type(inner)),
             Ty::Callback(sig) => sig.c_name(),
             Ty::CStr => "const char *".to_string(),
             Ty::Slice(_) => "LoiSlice".to_string(),
@@ -2277,6 +2299,7 @@ impl<'a> Generator<'a> {
                 | Ty::Bool
                 | Ty::Mark(_)
                 | Ty::Opaque(_)
+                | Ty::Ptr(_)
                 | Ty::IntLiteral
                 | Ty::FloatLiteral
         )
@@ -3816,7 +3839,32 @@ impl<'a> Generator<'a> {
                 BinaryOp::Shl | BinaryOp::Shr => self.ty_of(left),
             },
             ExprKind::Cast { ty, .. } => self.resolve_type(ty),
-            ExprKind::Call { callee, args, .. } => match &callee.kind {
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => match &callee.kind {
+                // Raw-pointer intrinsics are generic over their operand.
+                ExprKind::Ident(name) if name == "addr_of" => args
+                    .first()
+                    .map(|arg| Ty::Ptr(Box::new(self.ty_of(&arg.value).concretize())))
+                    .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "deref" => args
+                    .first()
+                    .map(|arg| match self.ty_of(&arg.value) {
+                        Ty::Ptr(inner) => *inner,
+                        _ => Ty::Error,
+                    })
+                    .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "ptr_offset" => args
+                    .first()
+                    .map(|arg| self.ty_of(&arg.value))
+                    .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "ptr_is_null" => Ty::Bool,
+                ExprKind::Ident(name) if name == "ptr_null" => type_args
+                    .first()
+                    .map(|ty| Ty::Ptr(Box::new(self.resolve_type(ty))))
+                    .unwrap_or(Ty::Error),
                 // The view intrinsic has no fixed signature: its element type
                 // comes from the source slice.
                 ExprKind::Ident(name) if name == "view" => args
@@ -4212,11 +4260,39 @@ impl<'a> Generator<'a> {
                     let code = format!("(({})({}).loi_f_tag)", self.c_type(&target_ty), values[0]);
                     return Self::with_order(steps, code);
                 }
+                // Raw pointers interconvert with integers and the other
+                // address-like handles through uintptr_t.
+                if source_ty.is_ptr() && target_ty.is_numeric() {
+                    let code = format!("((uintptr_t){})", values[0]);
+                    return Self::with_order(steps, code);
+                }
+                if source_ty.is_numeric() && target_ty.is_ptr() {
+                    let code = format!(
+                        "(({})(uintptr_t){})",
+                        self.c_type(&target_ty),
+                        values[0]
+                    );
+                    return Self::with_order(steps, code);
+                }
+                if (source_ty.is_opaque() || source_ty.is_cstr() || source_ty.is_ptr())
+                    && target_ty.is_ptr()
+                {
+                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
+                    return Self::with_order(steps, code);
+                }
+                if source_ty.is_ptr() && (target_ty.is_opaque() || target_ty.is_cstr()) {
+                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
+                    return Self::with_order(steps, code);
+                }
                 let c_type = self.c_type(&target_ty);
                 let code = format!("(({c_type}){})", values[0]);
                 Self::with_order(steps, code)
             }
-            ExprKind::Call { callee, args, .. } => self.gen_call(callee, args),
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => self.gen_call(callee, type_args, args),
             ExprKind::Alloc {
                 target,
                 element_type,
@@ -4333,7 +4409,7 @@ impl<'a> Generator<'a> {
         self.gen_value(expr, Some(expected))
     }
 
-    fn gen_call(&mut self, callee: &Expr, args: &[CallArg]) -> String {
+    fn gen_call(&mut self, callee: &Expr, type_args: &[Type], args: &[CallArg]) -> String {
         // `Name.Variant(value)` is a constructor, not a flow call.
         if let ExprKind::Member { base, field } = &callee.kind
             && let ExprKind::Ident(choice) = &base.kind
@@ -4348,7 +4424,7 @@ impl<'a> Generator<'a> {
 
         // Intrinsics map directly to C library calls instead of user functions.
         if !self.functions.contains_key(name)
-            && let Some(c_code) = self.gen_intrinsic_call(name, args, callee.span)
+            && let Some(c_code) = self.gen_intrinsic_call(name, type_args, args, callee.span)
         {
             return c_code;
         }
@@ -4423,8 +4499,43 @@ impl<'a> Generator<'a> {
     /// Generate C for a built-in intrinsic call. Returns `None` for user
     /// functions. Intrinsics are defined in the checker's `collect_names`;
     //  their C mappings are temporary pending resolution of spec question 9.
-    fn gen_intrinsic_call(&mut self, name: &str, args: &[CallArg], _span: Span) -> Option<String> {
+    fn gen_intrinsic_call(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: &[CallArg],
+        _span: Span,
+    ) -> Option<String> {
         match name {
+            "addr_of" => {
+                let arg = args.first()?;
+                let (steps, place) = self.gen_place(&arg.value);
+                Some(Self::with_order(steps, format!("(&({place}))")))
+            }
+            "deref" => {
+                let arg = args.first()?;
+                let (steps, value) = self.ordered_expr(&arg.value, None, false);
+                Some(Self::with_order(steps, format!("(*({value}))")))
+            }
+            "ptr_offset" => {
+                args.get(1)?;
+                let items = args.iter().take(2).map(|arg| (&arg.value, None)).collect();
+                let (steps, values) = self.order_values(items);
+                Some(Self::with_order(
+                    steps,
+                    format!("(({}) + ({}))", values[0], values[1]),
+                ))
+            }
+            "ptr_is_null" => {
+                let arg = args.first()?;
+                let (steps, value) = self.ordered_expr(&arg.value, None, false);
+                Some(Self::with_order(steps, format!("(({value}) == NULL)")))
+            }
+            "ptr_null" => {
+                let inner = type_args.first().map(|ty| self.resolve_type(ty))?;
+                let pointer = self.c_type(&inner);
+                Some(format!("(({pointer}*)0)"))
+            }
             "assert_eq" => {
                 if args.len() != 2 {
                     return None;
@@ -5289,6 +5400,13 @@ fn resolve_ir_type(ty: &Type) -> Result<IrType, CodegenError> {
             Ok(IrType::Slice(Box::new(elem_ty)))
         }
         Type::Never(_) => Ok(IrType::Void),
+        Type::Generic(name, args, _) if name == "ptr" => {
+            let inner = match args.first() {
+                Some(inner) => resolve_ir_type(inner)?,
+                None => IrType::Void,
+            };
+            Ok(IrType::Ptr(Box::new(inner)))
+        }
         Type::Generic(name, _, _) => Ok(IrType::Named(name.clone())),
         Type::Callback { .. } => Ok(IrType::Ptr(Box::new(IrType::Void))),
     }

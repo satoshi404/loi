@@ -412,27 +412,38 @@ impl<'a> Monomorphizer<'a> {
                         .iter()
                         .map(|ty| self.rewrite_type(ty, mapping))
                         .collect::<Vec<_>>();
-                    match &callee.kind {
-                        ExprKind::Ident(name) if self.functions.contains_key(name) => {
-                            let name = name.clone();
-                            let instantiated =
-                                self.request(RequestKind::Function, &name, args_ty, span);
-                            if let ExprKind::Ident(target) = &mut callee.as_mut().kind {
-                                *target = instantiated;
+                    // `ptr_null<T>()` is a builtin intrinsic: keep its type
+                    // argument for the checker and backends instead of
+                    // resolving it as a user generic flow.
+                    let is_ptr_null = matches!(
+                        &callee.kind,
+                        ExprKind::Ident(name) if name == "ptr_null"
+                    );
+                    if is_ptr_null {
+                        *type_args = args_ty;
+                    } else {
+                        match &callee.kind {
+                            ExprKind::Ident(name) if self.functions.contains_key(name) => {
+                                let name = name.clone();
+                                let instantiated =
+                                    self.request(RequestKind::Function, &name, args_ty, span);
+                                if let ExprKind::Ident(target) = &mut callee.as_mut().kind {
+                                    *target = instantiated;
+                                }
                             }
-                        }
-                        ExprKind::Ident(name) => {
-                            self.errors.push(MonoError::new(
+                            ExprKind::Ident(name) => {
+                                self.errors.push(MonoError::new(
+                                    span,
+                                    format!("flow '{name}' does not take type arguments"),
+                                ));
+                            }
+                            _ => self.errors.push(MonoError::new(
                                 span,
-                                format!("flow '{name}' does not take type arguments"),
-                            ));
+                                "only named flows can take type arguments",
+                            )),
                         }
-                        _ => self.errors.push(MonoError::new(
-                            span,
-                            "only named flows can take type arguments",
-                        )),
+                        type_args.clear();
                     }
-                    type_args.clear();
                 }
                 for arg in args {
                     self.rewrite_expr(&mut arg.value, mapping);
@@ -480,7 +491,10 @@ impl<'a> Monomorphizer<'a> {
                     .iter()
                     .map(|arg| self.rewrite_type(arg, mapping))
                     .collect::<Vec<_>>();
-                if self.interfaces.contains_key(name) {
+                if name == "ptr" {
+                    // Raw pointers are builtin, not monomorphized generic shapes.
+                    Type::Generic(name.clone(), args, span)
+                } else if self.interfaces.contains_key(name) {
                     Type::Named(self.request(RequestKind::Interface, name, args, span), span)
                 } else {
                     self.errors.push(MonoError::new(
@@ -823,6 +837,9 @@ impl<'a> Monomorphizer<'a> {
                         .unwrap_or(Ty::Void),
                 ),
             }),
+            Type::Generic(name, args, _) if name == "ptr" => {
+                Ty::Ptr(Box::new(args.first().map(|arg| self.mono_ty(arg)).unwrap_or(Ty::Error)))
+            }
             Type::Generic(name, args, _) => Ty::Named(instantiation_name(name, args)),
         }
     }
@@ -846,6 +863,10 @@ impl<'a> Monomorphizer<'a> {
             }
             Type::Never(_) => false,
             Type::Callback { .. } => true,
+            Type::Generic(name, args, _) if name == "ptr" => {
+                let _ = args;
+                true
+            }
             Type::Slice(_, _) | Type::Generic(..) => false,
         }
     }

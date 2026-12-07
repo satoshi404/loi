@@ -11,6 +11,108 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Build System Baseline Benchmarks & Cache Hit Reporting (`2026-12-07`):** Created reproducible benchmark suite in `bench/benchmark_runner.rs` with three project sizes (small=5 modules, medium=50, large=200). Measured clean build, no-op (cache hit), incremental (independent/dependency changes), header change, config change, parallel vs serial. Results recorded in `development/BUILD_BENCHMARK_BASELINE.md`. Key findings:
+  - Small (5 modules): clean 1.16s, noop 0.43s (2.71x speedup)
+  - Medium (50 modules): clean 4.50s, noop 3.69s (1.22x speedup)
+  - Large (200 modules): clean 19.15s, noop 17.73s (1.08x speedup)
+  - **Cache hit reporting implemented**: Added `cache_hits` tracking to `Timings` struct in `src/main.rs`, recorded at stamp check in single-file builds and at end of unity/multi-object builds. `--timings` now shows "Cache Hits" section with per-target HIT/MISS and overall hit rate.
+  - Benchmark runner updated to parse new cache hit format. Baseline recorded in `development/BUILD_BENCHMARK_BASELINE.md`.
+  - All builds succeed; `cargo test --all-targets` passes (except pre-existing `backend_wrap_parity_release` failure).
+
+- **Borda FFI com `unsafe` (`2026-12-06`):** depois de `3981aab` classificar chamadas a
+  `extern flow` como `unsafe`/`protect`, a stdlib inteira, os exemplos com
+  bindings (raylib, áudio, editor) e as fixtures de teste ainda chamavam
+  externs sem bloco `unsafe`, o que quebrava `loi make`, `loi check` e
+  `cargo test --all-targets`. Os chamadores foram marcados com `unsafe { … }`
+  na fronteira C (`stdlib/os/{env,file,process,stdio}.loi`,
+  `stdlib/net/socket.loi`, `stdlib/lsp/shim.loi`,
+  `stdlib/build/{cache,exec}.loi`; `examples/{audio_visualizer,raylib_web,raylib_window,sound_synth,text_editor}.loi`;
+  `tests/{callback_signatures,cli,codegen,comparison}.rs`), sem alterar a regra
+  do checker nem os `extern flow`.   Evidência: `cargo test --all-targets` verde em todas as suítes, incluindo
+  `tests/errors.rs::every_example_checks_cleanly` (bindings Sokol gerados em
+  `vendor/sokol/*.loi` a partir de `tools/bindgen/bindgen.py`); `loi make` num
+  projeto novo imprime `hello, demo` e sai com 0; `loi-lsp` responde a
+  `initialize`. `python3 tools/sync_examples.py` regenerou `website/examples/`.
+
+- **DECISIONS index (`2026-12-05`):** `development/DECISIONS.md` is now a one-line index; full records moved to `development/decisions/2026-11.md` and `development/decisions/2026-12.md`. Failing-first: `cargo test --test docs` failed with `DECISIONS.md invariants failed` (missing details links and non-standard statuses); green after the change: `cargo test --test docs` reported `1 passed; 0 failed`. `cargo build` finished successfully. No compiler, syntax, spec or ABI change.
+
+- **`loi make` declarativo (`2026-12-05`):**
+  `loi init` passou a gerar um `build.loi` com `build::model` +
+  `build::runner`: o projeto declara um alvo `executable`, a fonte e o
+  `default_target`, e `runner::make` aplica o contexto e o ambiente, valida,
+  ordena e executa através de `build::exec`. A seleção aceita um id de alvo ou
+  os aliases legados `exe`/`obj`/`lib` (aplicados ao alvo default quando o
+  projeto não declara esse tipo), `LOI_BUILD_REBUILD=1` invalida os manifestos
+  selecionados via `cache::invalidate`/`invalidate_task`, e cada alvo mantém o
+  seu manifesto em `output/.loi-build/`. O `BuildPlan` de `stdlib/build.loi`
+  continua importável e os scripts antigos continuam a compilar. Testes
+  failing-first em `tests/build_make.rs` (5 casos: scaffold declarativo, build e
+  cache, alias `lib`, rebuild forçado e seleção por id); `tests/cli.rs` e
+  `tests/build_phase8.rs` foram atualizados para o novo scaffold. Docs:
+  `SINTAXE.md` §19, `README.md`, `stdlib/README.md`, `website/docs.html`,
+  `development/DECISIONS.md`.
+
+- **FASE B — resolução única na completion (`2026-12-05`):**
+  `loi complete` deixou de ser apenas lexical: carrega o buffer pelo mesmo
+  `load_module` tolerante, `ModuleRegistry` e `build_resolution_context` usados
+  por `check`, `gen`, `build` e `semantic-info`, e a completion não qualificada
+  segue o `ModuleView` do módulo (declarações próprias, itens importados com
+  `import pkg::item` e exportações transitivas de `open import`). `alias::`
+  lista só as exportações visíveis desse módulo; um `import` simples não
+  contribui nomes nus. Candidatos lexicais (keywords, intrínsecos e locais)
+  continuam a ser fundidos como fallback para buffers incompletos, e o JSON
+  compacto `label/kind/detail` do CLI mantém-se. `--stdlib-dir` passa a ser
+  aceito por `complete`. Testes failing-first: quatro casos novos em
+  `tests/completion.rs` (membros após alias, sem vazamento sem `open`, `open
+  import`, item import). Docs: `SINTAXE.md` §14, `website/docs.html`,
+  `development/DECISIONS.md`.
+
+- **Nomes curtos sem duplicatas prefixadas (`2026-12-05`):**
+  as 228 funções que ainda tinham simultaneamente um nome prefixado e um alias
+  curto foram consolidadas na forma curta: o wrapper foi apagado e a
+  implementação passou a usar o nome curto (`str_trim`→`trim`, `os_env`→`env`,
+  `vec_new`→`new`, `json_parse`→`parse`…). Cada operação passa a ter um único
+  nome público (`str::trim`, `os::env`, `vec::new`), e stdlib, testes, exemplos,
+  benchmarks e documentação foram atualizados. Três fluxos mantêm o prefixo
+  porque o checker deriva o cleanup de `guard` como `<shape>_release`:
+  `file_release`, `process_release` e `tcp_stream_release` (os aliases
+  `release`/`stream_release` foram removidos). `len`, `view` e `clone` são
+  intrínsecos/reservados, e `str_find`/`str_reverse` colidiriam com
+  `vec::find`/`vec::reverse` na raiz larga, por isso continuam prefixados.
+  `examples/lsp_server.loi` qualifica `vec::new` onde `json::new` também está
+  aberto. Docs: `SINTAXE.md` §13/§14, `stdlib/README.md`,
+  `stdlib/encoding/base64.loi`, `development/DECISIONS.md`. Testes ajustados aos
+  nomes/símbolos finais: `lib_short_names`, `header`, `lib`, `cli`, `jsonrpc`,
+  `lsp`.
+
+- **Revisão do corte de prefixos (`2026-12-05`):**
+  revisão do refactor encontrou chamadas antigas fora da suíte: os seis
+  `benchmark/*.loi` ainda usavam `import` a contar com nomes nus (parados desde
+  o contrato de escopo estrito) e passaram a `open import`, com alias explícito
+  onde o ficheiro tem o mesmo nome do módulo (`crc32_api`, `hash_api`,
+  `random_api`). `map_str_contains` passou a `str_contains` para alinhar com
+  `str_get`/`str_set`; `map_str_len` mantém-se porque `str_len` colide com
+  `std/str.loi` na raiz larga. Docs corrigidas: listas duplicadas
+  (`label`/`label`, `path_exists`/`path_exists`), a linha `map_str_*` e o
+  parágrafo que ainda dizia que a stdlib mantinha `math_*`/`vec_*`/`json_*`.
+  Testes obsoletos `long_names_still_work_after_the_aliases_are_added`
+  removidos (passaram a testar os mesmos nomes curtos), `*_aliases.rs`
+  renomeados para `*_short_names.rs` e dois testes novos fixam a ambiguidade
+  em imports mistos (`new` em `std`/`json`, `assert` em `std`/`runtime`): o
+  compilador qualifica/mangleia corretamente, mas exige `vec::new`/`std::assert`
+  na fonte.
+
+- **Contrato de módulos e importação de item (`2026-12-05`):**
+  `import` deixou de expor nomes não qualificados. O resolver só aceita um nome
+  sem qualificador no próprio módulo, num item importado explicitamente ou num
+  módulo trazido por `open import` (transitivo); caso contrário o diagnóstico diz
+  onde escrever `os::env` ou `open import os`. `import pkg::item [as nome]`
+  liga um item público, com o ficheiro a vencer sempre que existe
+  `stdlib/pkg/item.loi`; `open import` de um item é rejeitado porque não há
+  superfície para reexportar. `guard` resolve o release sintetizado no mesmo
+  namespace da chamada, locais/parâmetros sombreiam imports, e ficheiros passados
+  juntos no CLI continuam a ver-se sem import. Código: `src/imports.rs`,
+
 - **Borda FFI com `unsafe` (`2026-12-06`):** depois de `3981aab` classificar chamadas a
   `extern flow` como `unsafe`/`protect`, a stdlib inteira, os exemplos com
   bindings (raylib, áudio, editor) e as fixtures de teste ainda chamavam

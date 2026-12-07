@@ -41,6 +41,10 @@ pub enum Ty {
     /// A NUL-terminated C string handle. Constructed from a string literal or
     /// returned by an `extern flow`; never inspected in Loi.
     CStr,
+    /// A raw pointer to `T`, written `ptr<T>`. Pointer values are nullable,
+    /// copyable addresses. Creating, dereferencing and offsetting one requires
+    /// an `unsafe` block (or `protect`), exactly like `alloc`.
+    Ptr(Box<Ty>),
     /// A slice type, written `[T]`.
     Slice(Box<Ty>),
     /// The type of an unsuffixed integer literal before coercion.
@@ -221,6 +225,27 @@ impl Ty {
         matches!(self, Ty::Opaque(_))
     }
 
+    pub fn is_ptr(&self) -> bool {
+        matches!(self, Ty::Ptr(_))
+    }
+
+    /// Whether the type is represented as an address at the C ABI boundary:
+    /// `opaque`, `cstr`, `callback` and `ptr<T>`.
+    pub fn is_pointer_like(&self) -> bool {
+        matches!(
+            self,
+            Ty::Opaque(_) | Ty::CStr | Ty::Callback(_) | Ty::Ptr(_)
+        )
+    }
+
+    /// The pointee type of a `ptr<T>`, if this is a pointer.
+    pub fn pointee(&self) -> Option<&Ty> {
+        match self {
+            Ty::Ptr(inner) => Some(inner),
+            _ => None,
+        }
+    }
+
     pub fn is_bool(&self) -> bool {
         matches!(self, Ty::Bool)
     }
@@ -271,6 +296,7 @@ impl fmt::Display for Ty {
                 }
             }
             Ty::CStr => write!(f, "cstr"),
+            Ty::Ptr(inner) => write!(f, "ptr<{inner}>"),
             Ty::Slice(element) => write!(f, "[{element}]"),
             Ty::Code => write!(f, "Code"),
             Ty::IntLiteral => write!(f, "integer literal"),
@@ -356,6 +382,7 @@ fn comparison_caps_inner(
         | Ty::IntLiteral
         | Ty::FloatLiteral => ComparisonCaps::BOTH,
         Ty::Opaque(_) => ComparisonCaps::IDENTITY,
+        Ty::Ptr(_) => ComparisonCaps::IDENTITY,
         Ty::Callback(_) | Ty::Void | Ty::Never | Ty::Error | Ty::Code => ComparisonCaps::NONE,
         Ty::Slice(element) => comparison_caps_inner(element, env, visited),
         Ty::Named(name) => {

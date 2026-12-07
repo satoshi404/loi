@@ -314,8 +314,11 @@ impl Resolver<'_> {
             }
             Type::Never(_) => {}
             Type::Generic(name, args, span) => {
-                let resolved = self.name(name, *span);
-                *name = resolved;
+                // `ptr<T>` is a builtin type, not a user generic declaration.
+                if name != "ptr" {
+                    let resolved = self.name(name, *span);
+                    *name = resolved;
+                }
                 for arg in args {
                     self.ty(arg);
                 }

@@ -497,6 +497,13 @@ fn ast_type_to_ir(ty: &crate::ast::Type) -> Result<IrType, String> {
             Ok(IrType::Slice(Box::new(elem_ty)))
         }
         crate::ast::Type::Never(_) => Ok(IrType::Void),
+        crate::ast::Type::Generic(name, args, _) if name == "ptr" => {
+            let inner = match args.first() {
+                Some(inner) => ast_type_to_ir(inner)?,
+                None => IrType::Void,
+            };
+            Ok(IrType::Ptr(Box::new(inner)))
+        }
         crate::ast::Type::Generic(name, _, _) => Ok(IrType::Named(name.clone())),
         crate::ast::Type::Callback { .. } => Ok(IrType::Ptr(Box::new(IrType::Void))),
     }

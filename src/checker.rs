@@ -373,6 +373,9 @@ struct LvalueInfo {
     root: Option<String>,
     /// Path relative to the root variable. `Some("")` is the whole variable.
     path: Option<String>,
+    /// The place is reached through a raw pointer, so it has no tracked root
+    /// variable and its writes bypass variable ownership rules.
+    indirect: bool,
     /// The place contains an unknown name, so later errors about this place
     /// would only cascade from the first diagnostic.
     poisoned: bool,
@@ -1497,6 +1500,15 @@ impl Checker {
                 Ty::Callback(self.resolve_callback_sig(params, result.as_deref()))
             }
             Type::Never(_) => Ty::Never,
+            Type::Generic(name, args, _) if name == "ptr" => {
+                if args.len() != 1 {
+                    self.error(span, "'ptr' requires exactly one type argument");
+                    return Ty::Error;
+                }
+                let inner = self.resolve_type(&args[0]);
+                self.check_pointer_target(&inner, span);
+                Ty::Ptr(Box::new(inner))
+            }
             Type::Generic(name, _, _) => {
                 self.error(
                     span,
@@ -1504,6 +1516,21 @@ impl Checker {
                 );
                 Ty::Error
             }
+        }
+    }
+
+    /// A raw pointer may point at any value with a stable C layout. Callbacks
+    /// are already addresses (a function-pointer typedef), and `Code`, `void`
+    /// and `!` have no runtime representation to point at.
+    fn check_pointer_target(&mut self, inner: &Ty, span: Span) {
+        if matches!(
+            inner,
+            Ty::Void | Ty::Never | Ty::Code | Ty::Callback(_) | Ty::IntLiteral | Ty::FloatLiteral
+        ) {
+            self.error(
+                span,
+                format!("cannot form a pointer to type {inner}"),
+            );
         }
     }
 
@@ -1549,6 +1576,13 @@ impl Checker {
                 })
             }
             Type::Never(_) => Ty::Never,
+            Type::Generic(name, args, _) if name == "ptr" => {
+                let inner = args
+                    .first()
+                    .map(|arg| self.resolve_type_pure(arg))
+                    .unwrap_or(Ty::Error);
+                Ty::Ptr(Box::new(inner))
+            }
             Type::Generic(name, _, _) => {
                 let _ = name;
                 Ty::Error
@@ -3231,8 +3265,25 @@ impl Checker {
                     || (source.is_mark() && target.is_numeric())
                     || (source.is_numeric() && target.is_mark())
                     || (source.is_choice() && target.is_numeric())
-                    || (source.is_numeric() && target.is_choice()))
+                    || (source.is_numeric() && target.is_choice())
+                    || (source.is_ptr() && target.is_ptr())
+                    || (source.is_ptr() && (target.is_numeric() || target.is_opaque()))
+                    || (source.is_numeric() && target.is_ptr())
+                    || (source.is_opaque() && target.is_ptr())
+                    || (source.is_cstr() && target.is_ptr())
+                    || (source.is_ptr() && target.is_cstr()))
                 {
+                    // Forming a typed pointer from an address or an integer is
+                    // a memory operation; the reverse observation is safe.
+                    if target.is_ptr()
+                        && (source.is_numeric() || source.is_opaque())
+                        && self.unsafe_depth == 0
+                    {
+                        self.error(
+                            ty.span(),
+                            "converting to a pointer requires an 'unsafe' or 'protect' block",
+                        );
+                    }
                     let suggestion = match (&source, &target) {
                         (
                             Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32,
@@ -3306,7 +3357,11 @@ impl Checker {
                 }
                 target
             }
-            ExprKind::Call { callee, args, .. } => self.check_call(callee, args, expr.span),
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => self.check_call(callee, type_args, args, expr.span),
             ExprKind::Alloc {
                 target,
                 element_type,
@@ -3764,7 +3819,13 @@ impl Checker {
         }
     }
 
-    fn check_call(&mut self, callee: &Expr, args: &[CallArg], span: Span) -> Ty {
+    fn check_call(
+        &mut self,
+        callee: &Expr,
+        type_args: &[Type],
+        args: &[CallArg],
+        span: Span,
+    ) -> Ty {
         // `Name.Variant(value)` constructs a choice value. It is not a call to
         // a named flow, so handle it before the ordinary call rules.
         if let ExprKind::Member { base, field } = &callee.kind
@@ -3785,6 +3846,15 @@ impl Checker {
         // Clear the slot before any nested call is checked.
         let direct_fmt = self.fmt_direct_arg;
         self.fmt_direct_arg = false;
+
+        // Raw-pointer intrinsics are generic over the pointee type, so they are
+        // checked here instead of being registered with a fixed signature.
+        if matches!(
+            name.as_str(),
+            "addr_of" | "deref" | "ptr_offset" | "ptr_is_null" | "ptr_null"
+        ) {
+            return self.check_pointer_call(name, type_args, args, span);
+        }
 
         // `len(xs)` is a compiler intrinsic: slices carry their length, so no
         // library function is needed. The name is reserved (`LOI_SPEC.md` 5.9).
@@ -3807,8 +3877,7 @@ impl Checker {
             return Ty::U64;
         }
 
-        if name == "assert_eq" {
-            if args.len() != 2 {
+        if name == "assert_eq" {            if args.len() != 2 {
                 self.error(
                     span,
                     format!("assert_eq expects 2 arguments, found {}", args.len()),
@@ -4063,6 +4132,132 @@ impl Checker {
         Ty::Slice(element)
     }
 
+    /// Check the raw-pointer intrinsics. They are generic over the pointee
+    /// type, so they are handled before the ordinary call rules rather than
+    /// being registered with a fixed signature.
+    fn check_pointer_call(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: &[CallArg],
+        span: Span,
+    ) -> Ty {
+        let arity = match name {
+            "addr_of" | "deref" | "ptr_is_null" => 1,
+            "ptr_offset" => 2,
+            "ptr_null" => 0,
+            _ => unreachable!("checked by the caller"),
+        };
+        if args.len() != arity {
+            self.error(
+                span,
+                format!("{name} expects {arity} argument(s), found {}", args.len()),
+            );
+            for arg in args {
+                self.check_unmatched_arg(arg);
+            }
+            return Ty::Error;
+        }
+        // Creating, dereferencing, offsetting or null-initializing a raw
+        // pointer is a memory operation. Inspecting one for null is safe.
+        if name != "ptr_is_null" {
+            if self.pure_function {
+                self.error(
+                    span,
+                    format!("pure flow cannot use raw pointers ('{name}')"),
+                );
+            }
+            if self.unsafe_depth == 0 {
+                self.error(
+                    span,
+                    format!("{name} requires an 'unsafe' or 'protect' block"),
+                );
+            }
+        }
+        for arg in args {
+            if arg.direction != Direction::In {
+                self.error(arg.value.span, format!("{name} expects a '<-' argument"));
+            }
+        }
+        match name {
+            "addr_of" => {
+                let value = &args[0].value;
+                if !is_place(value) {
+                    self.error(value.span, "addr_of expects a place expression");
+                }
+                let ty = self.check_expr(value).concretize();
+                if ty.is_error() {
+                    return Ty::Error;
+                }
+                if matches!(ty, Ty::Void | Ty::Never | Ty::Code | Ty::Callback(_)) {
+                    self.error(value.span, format!("cannot form a pointer to type {ty}"));
+                    return Ty::Error;
+                }
+                Ty::Ptr(Box::new(ty))
+            }
+            "deref" => {
+                let ty = self.check_expr(&args[0].value);
+                match ty {
+                    Ty::Ptr(inner) => *inner,
+                    Ty::Error => Ty::Error,
+                    other => {
+                        self.error(
+                            args[0].value.span,
+                            format!("deref expects a pointer, found {other}"),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            "ptr_offset" => {
+                let pointer = self.check_expr(&args[0].value);
+                let offset = self.check_expr(&args[1].value);
+                if !offset.is_integer() && !offset.is_error() {
+                    self.error(
+                        args[1].value.span,
+                        format!("ptr_offset expects an integer offset, found {offset}"),
+                    );
+                }
+                match pointer {
+                    Ty::Ptr(_) => pointer,
+                    Ty::Error => Ty::Error,
+                    other => {
+                        self.error(
+                            args[0].value.span,
+                            format!("ptr_offset expects a pointer, found {other}"),
+                        );
+                        Ty::Error
+                    }
+                }
+            }
+            "ptr_is_null" => {
+                let ty = self.check_expr(&args[0].value);
+                if !matches!(ty, Ty::Ptr(_) | Ty::Error) {
+                    self.error(
+                        args[0].value.span,
+                        format!("ptr_is_null expects a pointer, found {ty}"),
+                    );
+                }
+                Ty::Bool
+            }
+            "ptr_null" => {
+                if type_args.len() != 1 {
+                    self.error(
+                        span,
+                        format!(
+                            "ptr_null expects 1 type argument, found {}",
+                            type_args.len()
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                let inner = self.resolve_type(&type_args[0]);
+                self.check_pointer_target(&inner, type_args[0].span());
+                Ty::Ptr(Box::new(inner))
+            }
+            _ => unreachable!("checked by the caller"),
+        }
+    }
     /// Check `callback(flow)`. The value is a C function pointer whose signature
     /// comes from the target flow. Only non-`extern` Loi flows with all `<-`
     /// parameters can be used; the flow symbol itself is passed to C, so no
@@ -4894,6 +5089,16 @@ impl Checker {
                 Ty::Slice(element) => Some(*element),
                 _ => None,
             },
+            ExprKind::Call { callee, args, .. } => match &callee.kind {
+                ExprKind::Ident(name) if name == "deref" => {
+                    let arg = args.first()?;
+                    match self.static_place_ty(&arg.value)? {
+                        Ty::Ptr(inner) => Some(*inner),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -4937,7 +5142,31 @@ impl Checker {
                 Ty::Slice(element) => *element,
                 _ => Ty::Error,
             },
-            ExprKind::Call { callee, .. } => match &callee.kind {
+            ExprKind::Call {
+                callee,
+                type_args,
+                args,
+            } => match &callee.kind {
+                ExprKind::Ident(name) if name == "addr_of" => args
+                    .first()
+                    .map(|arg| Ty::Ptr(Box::new(self.scan_expr_ty(&arg.value, locals).concretize())))
+                    .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "deref" => args
+                    .first()
+                    .map(|arg| match self.scan_expr_ty(&arg.value, locals) {
+                        Ty::Ptr(inner) => *inner,
+                        _ => Ty::Error,
+                    })
+                    .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "ptr_offset" => args
+                    .first()
+                    .map(|arg| self.scan_expr_ty(&arg.value, locals))
+                    .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "ptr_is_null" => Ty::Bool,
+                ExprKind::Ident(name) if name == "ptr_null" => type_args
+                    .first()
+                    .map(|ty| Ty::Ptr(Box::new(self.resolve_type_pure(ty))))
+                    .unwrap_or(Ty::Error),
                 ExprKind::Ident(name) => {
                     if matches!(name.as_str(), "format" | "fmt::") {
                         Ty::Slice(Box::new(Ty::U8))
@@ -5000,6 +5229,7 @@ impl Checker {
                     ty: info.ty.clone(),
                     root: Some(name.clone()),
                     path: Some(String::new()),
+                    indirect: false,
                     poisoned: false,
                 },
                 None => {
@@ -5013,6 +5243,7 @@ impl Checker {
                         ty: Ty::Error,
                         root: None,
                         path: None,
+                        indirect: false,
                         poisoned: true,
                     }
                 }
@@ -5024,6 +5255,7 @@ impl Checker {
                     ty,
                     root: base_info.root,
                     path: base_info.path.map(|path| append_path(&path, field)),
+                    indirect: base_info.indirect,
                     poisoned: base_info.poisoned,
                 }
             }
@@ -5037,7 +5269,24 @@ impl Checker {
                     path: base_info
                         .path
                         .map(|path| append_path(&path, &index_path(index))),
+                    indirect: base_info.indirect,
                     poisoned: base_info.poisoned,
+                }
+            }
+            // `deref(p)` is a place in the memory `p` points at. It has no
+            // tracked root variable, so ownership and view rules do not apply;
+            // the pointer itself was already checked for the unsafe context.
+            ExprKind::Call { callee, args, .. }
+                if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
+            {
+                let ty = self.check_expr(expr);
+                let poisoned = matches!(ty, Ty::Error);
+                LvalueInfo {
+                    ty,
+                    root: None,
+                    path: None,
+                    indirect: true,
+                    poisoned,
                 }
             }
             _ => {
@@ -5046,6 +5295,7 @@ impl Checker {
                     ty: Ty::Error,
                     root: None,
                     path: None,
+                    indirect: false,
                     poisoned: true,
                 }
             }
@@ -5136,6 +5386,9 @@ impl Checker {
     /// reinitializes a moved path (for example writing back `w.particles` after
     /// moving it out).
     fn check_write(&mut self, info: &LvalueInfo, initializing: bool, span: Span) -> bool {
+        if info.indirect {
+            return true;
+        }
         let Some((name, path)) = self.require_lvalue(info, span) else {
             return false;
         };
@@ -5197,6 +5450,9 @@ impl Checker {
 
     /// Check a read/write borrow of a place (`inout` argument, `for inout`).
     fn check_mutable_access(&mut self, info: &LvalueInfo, span: Span) -> bool {
+        if info.indirect {
+            return true;
+        }
         let Some((name, path)) = self.require_lvalue(info, span) else {
             return false;
         };
@@ -6199,6 +6455,11 @@ pub fn intrinsic_names() -> &'static [&'static str] {
         "clock_time",
         "sleep_ms",
         "assert_eq",
+        "addr_of",
+        "deref",
+        "ptr_offset",
+        "ptr_is_null",
+        "ptr_null",
     ]
 }
 
@@ -6732,6 +6993,11 @@ fn is_place(expr: &Expr) -> bool {
         ExprKind::Ident(_) => true,
         ExprKind::Member { base, .. } => is_place(base),
         ExprKind::Index { base, .. } => is_place(base),
+        ExprKind::Call { callee, args, .. } => {
+            matches!(&callee.kind, ExprKind::Ident(name) if name == "deref")
+                && args.len() == 1
+                && matches!(args[0].direction, Direction::In)
+        }
         _ => false,
     }
 }

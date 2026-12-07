@@ -7,6 +7,7 @@ description = "Compiler for the Loi programming language"
 license = "MIT OR Apache-2.0"
 
 [dependencies]
+chrono = { version = "0.4", features = ["serde"] }
 
 [[bin]]
 name = "loi"
@@ -15,3 +16,7 @@ path = "src/main.rs"
 [[bin]]
 name = "loi-lsp"
 path = "src/bin/loi-lsp.rs"
+
+[[bin]]
+name = "benchmark_runner"
+path = "bench/benchmark_runner.rs"

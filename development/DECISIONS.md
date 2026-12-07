@@ -8,6 +8,7 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
+| 2026-12-07 | Cache hit reporting added to `--timings` output. `Timings` struct tracks per-target HIT/MISS; `--timings` shows "Cache Hits" section with hit rate. | Active | [details](decisions/2026-12.md#2026-12-07-cache-hit-reporting-added-to-timings-output) |
 | 2026-12-05 | `loi init` e `loi make` passam a usar o modelo declarativo: o scaffold cria um `model::Project`, declara alvos com `executable`/`add_source`/`default_target` e chama `build::runner::make`. O runner… | Active | [details](decisions/2026-12.md#2026-12-05-loi-init-e-loi-make-passam-a-usar) |
 | 2026-12-05 | `loi complete` passa a usar `load_module` + `build_resolution_context` (o mesmo caminho de `check`, `gen`, `build` e `semantic-info`), com a completion não qualificada limitada ao `ModuleView`… | Active | [details](decisions/2026-12.md#2026-12-05-loi-complete-passa-a-usar-load-module-build) |
 | 2026-12-05 | `import` liga apenas um namespace. Um nome não qualificado resolve só no próprio módulo, em itens importados explicitamente (`import pkg::item [as nome]`) e em módulos trazidos por `open import`… | Active | [details](decisions/2026-12.md#2026-12-05-import-liga-apenas-um-namespace-um-nome-n) |
