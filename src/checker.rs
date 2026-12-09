@@ -33,8 +33,15 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
         Ok(program) => program,
         Err(errors) => return errors,
     };
-    let (program, mono_errors, source_names) =
-        crate::monomorphize::monomorphize_for_check(&program);
+    check_expanded(&program)
+}
+
+/// Check a program that has already been expanded.
+///
+/// Stage-separated drivers expand once, then hand the same expanded AST to the
+/// checker and the backend instead of repeating the expansion pass.
+pub fn check_expanded(program: &Program) -> Vec<Diagnostic> {
+    let (program, mono_errors, source_names) = crate::monomorphize::monomorphize_for_check(program);
     let has_mono_errors = !mono_errors.is_empty();
     let mut diagnostics = mono_errors
         .into_iter()
@@ -84,6 +91,19 @@ pub fn check_with_warnings(program: &Program) -> Vec<Diagnostic> {
 /// on that shape.
 pub fn check_with_warnings_from(program: &Program, warning_program: &Program) -> Vec<Diagnostic> {
     let errors = check(program);
+    attach_warnings(errors, warning_program)
+}
+
+/// Like [`check_with_warnings_from`], but `program` is already expanded.
+pub fn check_expanded_with_warnings_from(
+    program: &Program,
+    warning_program: &Program,
+) -> Vec<Diagnostic> {
+    let errors = check_expanded(program);
+    attach_warnings(errors, warning_program)
+}
+
+fn attach_warnings(errors: Vec<Diagnostic>, warning_program: &Program) -> Vec<Diagnostic> {
     // Do not pile style warnings on top of a program that already has errors:
     // unused bindings in broken code are usually a consequence of the error.
     if errors.iter().any(|diagnostic| diagnostic.is_error()) {

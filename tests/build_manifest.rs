@@ -351,3 +351,83 @@ fn single_file_no_op_skips_the_frontend() {
         "expected the frontend to be skipped: {report}"
     );
 }
+
+/// The persistent `.lmi` parser cache is per module: editing one module's
+/// private body must still reconstruct every unchanged module from its
+/// compiled interface.
+#[test]
+fn interface_cache_reuses_unchanged_modules_after_a_private_edit() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("interface-private");
+    write(
+        &dir,
+        "b.loi",
+        "flow helper\n    => i32\n{\n    => 1\n}\n\nopen flow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b + helper()\n}\n",
+    );
+    write(
+        &dir,
+        "a.loi",
+        "import \"b.loi\" as b\n\nopen flow main\n    => i32\n{\n    => b::add(1, 2)\n}\n",
+    );
+    let first = run_loi(&dir, &["build", "a.loi", "-o", "app", "--timings"]);
+    assert_success(&first);
+    let lmi_dir = dir.join("app.loi-cache").join("lmi");
+    assert!(
+        lmi_dir.is_dir() && fs::read_dir(&lmi_dir).unwrap().count() >= 2,
+        "expected one compiled interface per module"
+    );
+
+    write(
+        &dir,
+        "b.loi",
+        "flow helper\n    => i32\n{\n    => 2\n}\n\nopen flow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b + helper()\n}\n",
+    );
+    let second = run_loi(&dir, &["build", "a.loi", "-o", "app", "--timings"]);
+    assert_success(&second);
+    let report = stderr(&second);
+    assert!(
+        report.contains("parse: 1 hit, 1 miss"),
+        "unchanged importer should come from its .lmi: {report}"
+    );
+    assert!(
+        report.contains("check: 0 hit, 1 miss"),
+        "a source edit must re-run the whole-program checker: {report}"
+    );
+}
+
+/// Changing only the compiler flags changes no semantic input. The checker and
+/// monomorphizer stage caches must therefore avoid re-running.
+#[test]
+fn flag_only_rebuild_reuses_checker_and_monomorphizer_results() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("stage-cache-flags");
+    write(
+        &dir,
+        "main.loi",
+        "open flow main\n    => i32\n{\n    => 0\n}\n",
+    );
+    let first = run_loi(&dir, &["build", "main.loi", "-o", "app", "--debug"]);
+    assert_success(&first);
+    let second = run_loi(
+        &dir,
+        &["build", "main.loi", "-o", "app", "--release", "--timings"],
+    );
+    assert_success(&second);
+    let report = stderr(&second);
+    assert!(
+        report.contains("parse: 1 hit, 0 miss"),
+        "source is unchanged: {report}"
+    );
+    assert!(
+        report.contains("check: 1 hit, 0 miss"),
+        "checker result should be reused: {report}"
+    );
+    assert!(
+        report.contains("monomorphize: 1 hit, 0 miss"),
+        "monomorphization result should be reused: {report}"
+    );
+}

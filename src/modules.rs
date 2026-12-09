@@ -638,3 +638,291 @@ pub fn resolve_items(
     }
     resolver.diagnostics
 }
+
+// ---------------------------------------------------------------------------
+// Compiled module interfaces (`.lmi`)
+// ---------------------------------------------------------------------------
+//
+// An `.lmi` file is the build system's persistent compiled interface for one
+// module. It carries the parsed declaration AST plus the module fingerprints
+// computed from the real resolver. The loader can therefore rebuild the
+// program from interfaces instead of lexing and parsing unchanged source
+// files. The envelope is versioned and self-checking; a stale, corrupted or
+// ABI-incompatible file is rejected and the caller falls back to source.
+
+use std::fmt;
+use std::io;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+/// Human-readable format tag stored in every `.lmi` file.
+pub const LMI_FORMAT: &str = "loi-lmi";
+/// Current on-disk interface schema version. Bump when the payload changes.
+pub const LMI_VERSION: u32 = 1;
+/// Current compiler ABI compatibility version. Bump on layout/ABI changes.
+pub const LMI_ABI_VERSION: u32 = 1;
+
+/// One module interface this interface depends on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InterfaceDependency {
+    pub path: String,
+    pub interface_hash: String,
+}
+
+/// Parsed module snapshot and its fingerprint metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModuleInterface {
+    pub format: String,
+    pub version: u32,
+    pub abi: String,
+    /// Module name (usually the file stem).
+    pub module: String,
+    /// Hash of the exact source text this snapshot was parsed from.
+    pub source_hash: String,
+    /// Hash of the public declarations.
+    pub interface_hash: String,
+    /// Transitive public surface hash (this interface plus dependencies).
+    pub surface_hash: String,
+    /// Direct dependencies, sorted by path for determinism.
+    pub dependencies: Vec<InterfaceDependency>,
+    /// Public declaration names, sorted for determinism.
+    pub public_names: Vec<String>,
+    /// Every top-level item in the module, including private declarations.
+    /// Consumers only observe public ones; the implementation items let the
+    /// parse cache reconstruct the same program without reading source text.
+    pub items: Vec<Item>,
+}
+
+impl ModuleInterface {
+    pub fn new(
+        module: impl Into<String>,
+        source_hash: impl Into<String>,
+        interface_hash: impl Into<String>,
+        surface_hash: impl Into<String>,
+        dependencies: Vec<InterfaceDependency>,
+        items: Vec<Item>,
+    ) -> Self {
+        let module = module.into();
+        let mut dependencies = dependencies;
+        dependencies.sort_by(|left, right| left.path.cmp(&right.path));
+        let mut public_names = public_declared_names(&items);
+        public_names.sort();
+        public_names.dedup();
+        Self {
+            format: LMI_FORMAT.to_string(),
+            version: LMI_VERSION,
+            abi: interface_abi(),
+            module,
+            source_hash: source_hash.into(),
+            interface_hash: interface_hash.into(),
+            surface_hash: surface_hash.into(),
+            dependencies,
+            public_names,
+            items,
+        }
+    }
+}
+
+/// Why an `.lmi` file cannot be consumed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InterfaceError {
+    /// The file could not be read or written.
+    Io(String),
+    /// Envelope or JSON payload is malformed.
+    Corrupt(String),
+    /// The file was produced by an incompatible schema version.
+    Version { found: u32, expected: u32 },
+    /// The file targets a different ABI (architecture, pointer width, ...).
+    Abi { found: String, expected: String },
+    /// The integrity checksum does not match the payload.
+    Integrity,
+    /// The file belongs to a different module name.
+    ModuleMismatch { found: String, expected: String },
+    /// The source text changed since this interface was emitted.
+    SourceChanged,
+}
+
+impl fmt::Display for InterfaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(message) => write!(f, "interface I/O error: {message}"),
+            Self::Corrupt(message) => write!(f, "corrupt interface: {message}"),
+            Self::Version { found, expected } => write!(
+                f,
+                "interface version {found} is incompatible (compiler expects {expected})"
+            ),
+            Self::Abi { found, expected } => write!(
+                f,
+                "interface ABI '{found}' is incompatible (compiler expects '{expected}')"
+            ),
+            Self::Integrity => write!(f, "interface integrity check failed"),
+            Self::ModuleMismatch { found, expected } => write!(
+                f,
+                "interface belongs to module '{found}', expected '{expected}'"
+            ),
+            Self::SourceChanged => write!(f, "source changed since interface was emitted"),
+        }
+    }
+}
+
+impl std::error::Error for InterfaceError {}
+
+impl From<io::Error> for InterfaceError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for InterfaceError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Corrupt(error.to_string())
+    }
+}
+
+/// The ABI identity that an interface must match to be usable.
+pub fn interface_abi() -> String {
+    format!(
+        "v{LMI_ABI_VERSION}:{}-{}-{}-{}",
+        std::env::consts::ARCH,
+        std::env::consts::OS,
+        std::mem::size_of::<usize>() * 8,
+        if cfg!(target_endian = "little") {
+            "le"
+        } else {
+            "be"
+        }
+    )
+}
+
+/// Public declaration names in an item list. Imports declare no name.
+pub fn public_declared_names(items: &[Item]) -> Vec<String> {
+    items
+        .iter()
+        .filter(|item| item.visibility() == Visibility::Visible)
+        .filter_map(|item| item.declared_name())
+        .map(str::to_string)
+        .collect()
+}
+
+fn lmi_hash(bytes: &[u8]) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    format!("{hash:016x}")
+}
+
+/// Encode an interface as its versioned, checksummed on-disk envelope.
+pub fn encode_module_interface(interface: &ModuleInterface) -> Result<String, InterfaceError> {
+    let payload = serde_json::to_string(interface)?;
+    let integrity = lmi_hash(payload.as_bytes());
+    Ok(format!(
+        "{LMI_FORMAT}/{LMI_VERSION}\n{integrity}\n{payload}"
+    ))
+}
+
+/// Decode an interface envelope, validating version, ABI, and integrity.
+pub fn decode_module_interface(text: &str) -> Result<ModuleInterface, InterfaceError> {
+    let (header, rest) = text
+        .split_once('\n')
+        .ok_or_else(|| InterfaceError::Corrupt("missing envelope header".to_string()))?;
+    let expected_header = format!("{LMI_FORMAT}/{LMI_VERSION}");
+    if header != expected_header {
+        if let Some((tag, version)) = header.rsplit_once('/')
+            && tag == LMI_FORMAT
+            && let Ok(found) = version.parse::<u32>()
+        {
+            return Err(InterfaceError::Version {
+                found,
+                expected: LMI_VERSION,
+            });
+        }
+        return Err(InterfaceError::Corrupt(format!(
+            "unexpected interface header '{header}'"
+        )));
+    }
+    let (integrity, payload) = rest
+        .split_once('\n')
+        .ok_or_else(|| InterfaceError::Corrupt("missing integrity line".to_string()))?;
+    if integrity != lmi_hash(payload.as_bytes()) {
+        return Err(InterfaceError::Integrity);
+    }
+    let interface: ModuleInterface = serde_json::from_str(payload)?;
+    if interface.format != LMI_FORMAT {
+        return Err(InterfaceError::Corrupt(format!(
+            "unexpected payload format '{}'",
+            interface.format
+        )));
+    }
+    if interface.version != LMI_VERSION {
+        return Err(InterfaceError::Version {
+            found: interface.version,
+            expected: LMI_VERSION,
+        });
+    }
+    let expected_abi = interface_abi();
+    if interface.abi != expected_abi {
+        return Err(InterfaceError::Abi {
+            found: interface.abi,
+            expected: expected_abi,
+        });
+    }
+    Ok(interface)
+}
+
+/// Write an interface atomically (temporary file plus rename).
+pub fn write_module_interface(
+    path: &Path,
+    interface: &ModuleInterface,
+) -> Result<(), InterfaceError> {
+    let encoded = encode_module_interface(interface)?;
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut temporary = path.as_os_str().to_os_string();
+    temporary.push(format!(".tmp.{}", std::process::id()));
+    let temporary = std::path::PathBuf::from(temporary);
+    std::fs::write(&temporary, encoded)?;
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+/// Read and validate an interface from disk.
+pub fn read_module_interface(path: &Path) -> Result<ModuleInterface, InterfaceError> {
+    let text = std::fs::read_to_string(path)?;
+    decode_module_interface(&text)
+}
+
+/// Read an interface only when it still describes `source_hash` of `module`.
+///
+/// This is the cache-facing entry point: a source edit, rename, incompatible
+/// schema or corrupt file is a miss, never a hard error.
+pub fn read_cached_module_interface(
+    path: &Path,
+    module: &str,
+    source_hash: &str,
+) -> Result<ModuleInterface, InterfaceError> {
+    let interface = read_module_interface(path)?;
+    if interface.module != module {
+        return Err(InterfaceError::ModuleMismatch {
+            found: interface.module,
+            expected: module.to_string(),
+        });
+    }
+    if interface.source_hash != source_hash {
+        return Err(InterfaceError::SourceChanged);
+    }
+    Ok(interface)
+}
+
+/// Hash source text exactly as the build cache does (FNV-1a, hex).
+pub fn hash_interface_source(text: &str) -> String {
+    lmi_hash(text.as_bytes())
+}

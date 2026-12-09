@@ -89,8 +89,21 @@ pub fn generate_c_with_source(
     source_file: Option<&str>,
     checked_arithmetic: bool,
 ) -> Result<String, CodegenError> {
-    let expanded = expand_for_codegen(program)?;
-    let (mut program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
+    let program = prepare_codegen_program(program)?;
+    let program = monomorphize_for_codegen(&program)?;
+    generate_c_prepared(&program, source_map_path, source_file, checked_arithmetic)
+}
+
+/// Expand a program for the backend without monomorphizing it.
+///
+/// Stage-separated drivers call this once and reuse the expanded AST for the
+/// checker, the monomorphization cache and every translation unit.
+pub fn prepare_codegen_program(program: &Program) -> Result<Program, CodegenError> {
+    expand_for_codegen(program)
+}
+
+fn monomorphize_for_codegen(program: &Program) -> Result<Program, CodegenError> {
+    let (mut program, mono_errors) = crate::monomorphize::monomorphize(program);
     if let Some(error) = mono_errors.first() {
         return Err(CodegenError::new(format!(
             "{}:{}: {}",
@@ -98,7 +111,17 @@ pub fn generate_c_with_source(
         )));
     }
     crate::optimize::optimize_program(&mut program);
-    Generator::new(&program, source_map_path, None)
+    Ok(program)
+}
+
+/// Lower an already expanded, monomorphized and optimized program to C.
+pub fn generate_c_prepared(
+    program: &Program,
+    source_map_path: Option<&Path>,
+    source_file: Option<&str>,
+    checked_arithmetic: bool,
+) -> Result<String, CodegenError> {
+    Generator::new(program, source_map_path, None)
         .with_source_file(source_file)
         .with_checked_arithmetic(checked_arithmetic)
         .generate()
@@ -113,17 +136,19 @@ pub fn generate_c_subset(
     source_map_path: Option<&Path>,
     defined: &std::collections::HashSet<String>,
 ) -> Result<String, CodegenError> {
-    let expanded = expand_for_codegen(program)?;
-    let (mut program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
-    if let Some(error) = mono_errors.first() {
-        return Err(CodegenError::new(format!(
-            "{}:{}: {}",
-            error.span.line, error.span.column, error.message
-        )));
-    }
-    crate::optimize::optimize_program(&mut program);
-    validate_c_symbols(&program)?;
-    Generator::new(&program, source_map_path, Some(defined.clone())).generate()
+    let program = prepare_codegen_program(program)?;
+    let program = monomorphize_for_codegen(&program)?;
+    generate_c_subset_prepared(&program, source_map_path, defined)
+}
+
+/// Subset emission for an already prepared program.
+pub fn generate_c_subset_prepared(
+    program: &Program,
+    source_map_path: Option<&Path>,
+    defined: &std::collections::HashSet<String>,
+) -> Result<String, CodegenError> {
+    validate_c_symbols(program)?;
+    Generator::new(program, source_map_path, Some(defined.clone())).generate()
 }
 
 /// Lower a checked program to a C header file containing only declarations
@@ -142,18 +167,20 @@ pub fn generate_header_named(
     source_map_path: Option<&Path>,
     header_path: Option<&Path>,
 ) -> Result<String, CodegenError> {
-    let expanded = expand_for_codegen(program)?;
-    let (mut program, mono_errors) = crate::monomorphize::monomorphize(&expanded);
-    if let Some(error) = mono_errors.first() {
-        return Err(CodegenError::new(format!(
-            "{}:{}: {}",
-            error.span.line, error.span.column, error.message
-        )));
-    }
-    crate::optimize::optimize_program(&mut program);
-    validate_c_symbols(&program)?;
+    let program = prepare_codegen_program(program)?;
+    let program = monomorphize_for_codegen(&program)?;
+    generate_header_prepared(&program, source_map_path, header_path)
+}
+
+/// Header emission for an already prepared program.
+pub fn generate_header_prepared(
+    program: &Program,
+    source_map_path: Option<&Path>,
+    header_path: Option<&Path>,
+) -> Result<String, CodegenError> {
+    validate_c_symbols(program)?;
     let guard = header_path.map(header_guard);
-    Generator::new(&program, source_map_path, None).generate_header(guard.as_deref())
+    Generator::new(program, source_map_path, None).generate_header(guard.as_deref())
 }
 
 /// Escape a Rust string for use inside a C string literal.

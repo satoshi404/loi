@@ -12,10 +12,12 @@ use std::env;
 use std::fmt::Write as _;
 use std::io::IsTerminal;
 
+use serde::{Deserialize, Serialize};
+
 use crate::ast::Span;
 
 /// Diagnostic severity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Severity {
     Error,
     Warning,
@@ -41,7 +43,7 @@ impl Severity {
 }
 
 /// How to decide whether ANSI colors are emitted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ColorChoice {
     Auto,
     #[default]
@@ -82,7 +84,7 @@ impl ColorChoice {
 }
 
 /// Output format for compiler diagnostics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum ErrorFormat {
     #[default]
     Human,
@@ -102,7 +104,7 @@ impl ErrorFormat {
 }
 
 /// A secondary source location with its label.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SecondaryLabel {
     pub span: Span,
     pub label: String,
@@ -113,7 +115,7 @@ pub struct SecondaryLabel {
 /// `span` is the primary location. `label` is attached to that location when
 /// the renderer underlines it. Existing code can keep using `span` and `message`
 /// directly, which is why those field names are unchanged.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub severity: Severity,
     pub message: String,
@@ -427,7 +429,7 @@ fn write_json_object(out: &mut String, diagnostic: &Diagnostic, file: &str) {
 /// A diagnostic together with the source text it refers to. CLI-only
 /// diagnostics (for example an unresolved `extern flow`) can point into a
 /// different file than the one named on the command line.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SourcedDiagnostic {
     pub diagnostic: Diagnostic,
     pub source: String,

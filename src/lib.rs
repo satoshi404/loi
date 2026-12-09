@@ -26,10 +26,14 @@ pub mod types;
 
 pub use asm::{generate_asm, generate_asm_from_program};
 pub use ast::*;
-pub use checker::{check, check_with_warnings, check_with_warnings_from};
+pub use checker::{
+    check, check_expanded, check_expanded_with_warnings_from, check_with_warnings,
+    check_with_warnings_from,
+};
 pub use codegen::{
-    CodegenError, generate_c, generate_c_subset, generate_c_with_source, generate_header,
-    generate_header_named, generate_ir,
+    CodegenError, generate_c, generate_c_prepared, generate_c_subset, generate_c_subset_prepared,
+    generate_c_with_source, generate_header, generate_header_named, generate_header_prepared,
+    generate_ir, prepare_codegen_program,
 };
 pub use complete::{CompletionItem, completions, to_json as completions_to_json};
 pub use diagnostic::{ColorChoice, Diagnostic, ErrorFormat, Severity};

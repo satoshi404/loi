@@ -4,12 +4,14 @@
 //! `LOI_SPEC.md`. Every statement and expression carries a start [`Span`] so
 //! later passes can report precise diagnostics.
 
+use serde::{Deserialize, Serialize};
+
 /// A 1-based source position.
 ///
 /// `end_column` is the 1-based column just past the token when the parser
 /// knows it. Diagnostics use it to underline exactly the token instead of
 /// guessing the extent from the source line.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Span {
     pub line: usize,
     pub column: usize,
@@ -56,7 +58,7 @@ impl Span {
 }
 
 /// Visibility of a declaration. `Hidden` is the default (`LOI_SPEC.md` 5.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Visibility {
     #[default]
     Hidden,
@@ -64,7 +66,7 @@ pub enum Visibility {
 }
 
 /// Parameter and call-argument direction.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Direction {
     #[default]
     In,
@@ -77,7 +79,7 @@ pub enum Direction {
 /// Every variant carries the span of the complete type text (including the
 /// brackets of a slice and the `<...>` of a generic). Diagnostics use that span
 /// instead of falling back to the enclosing statement.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Type {
     Named(String, Span),
     Slice(Box<Type>, Span),
@@ -159,7 +161,7 @@ impl Eq for Type {}
 /// Constraint names are not global keywords: they are ordinary identifiers
 /// recognized only in bound position by the parser. This keeps the canonical
 /// keyword set unchanged while giving diagnostics a closed vocabulary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TypeBound {
     /// `clone(value)` works for the type. Every Loi type is cloneable after
     /// deep clone was added, including shapes containing slices.
@@ -188,7 +190,7 @@ impl std::fmt::Display for TypeBound {
 }
 
 /// One parameter of a generic shape or flow, including its constraints.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TypeParam {
     pub span: Span,
     pub name: String,
@@ -196,12 +198,12 @@ pub struct TypeParam {
 }
 
 /// A complete source file.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
     pub items: Vec<Item>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Item {
     Import(ImportDecl),
     Interface(InterfaceDecl),
@@ -261,14 +263,14 @@ impl Item {
 }
 
 /// A name or alias in an import, with the span of its own lexeme.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportName {
     pub span: Span,
     pub name: String,
 }
 
 /// One item inside a grouped import: `fmt`, or `fmt as f`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportGroupItem {
     pub name: ImportName,
     pub alias: Option<ImportName>,
@@ -279,7 +281,7 @@ pub struct ImportGroupItem {
 /// - `Path`: legacy/explicit file path import, e.g. `import "stdlib/std.loi"`.
 /// - `Logical`: logical namespace path, e.g. `import std::fmt`.
 /// - `Group`: grouped logical import, e.g. `import std::{fmt, vec as v}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ImportKind {
     Path {
         span: Span,
@@ -302,7 +304,7 @@ pub enum ImportKind {
 /// declarations through this module, so package roots can expose them without
 /// copying declarations. Logical and grouped forms are parsed by the frontend;
 /// resolution support is staged by the module resolver.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportDecl {
     /// Span of the whole declaration, from `import`/`open` to the last token.
     pub span: Span,
@@ -312,7 +314,7 @@ pub struct ImportDecl {
 
 /// A top-level `let`/`var` declaration. Globals are initialized once, before
 /// any function runs, and their initializers must be constant.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GlobalDecl {
     pub span: Span,
     pub visibility: Visibility,
@@ -324,7 +326,7 @@ pub struct GlobalDecl {
     pub with_attrs: Option<WithBlock>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterfaceDecl {
     pub span: Span,
     /// Source line of the closing `]`, used to place trailing comments.
@@ -339,7 +341,7 @@ pub struct InterfaceDecl {
     pub with_attrs: Option<WithBlock>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldDecl {
     pub span: Span,
     pub name: String,
@@ -350,7 +352,7 @@ pub struct FieldDecl {
 /// `mark Name [ A, B ]` declares a finite set of payload-free tags. A mark is
 /// a scalar: it can be bound, copied, passed to flows and compared with
 /// `==`/`!=`. Variants are referenced as `Name.Variant`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkDecl {
     pub span: Span,
     /// Source line of the closing `]`, used to place trailing comments.
@@ -362,7 +364,7 @@ pub struct MarkDecl {
     pub with_attrs: Option<WithBlock>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarkVariant {
     pub span: Span,
     pub name: String,
@@ -371,7 +373,7 @@ pub struct MarkVariant {
 /// `choice Name [ A: T, B: U ]` declares a tagged union. Each variant carries
 /// exactly one payload. A value is built with `Name.Variant(value)`, tested with
 /// `value is Name.Variant`, and read with `value.Variant` (checked at runtime).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChoiceDecl {
     pub span: Span,
     /// Source line of the closing `]`, used to place trailing comments.
@@ -383,7 +385,7 @@ pub struct ChoiceDecl {
     pub with_attrs: Option<WithBlock>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChoiceVariant {
     pub span: Span,
     pub name: String,
@@ -393,7 +395,7 @@ pub struct ChoiceVariant {
 /// A foreign handle. `opaque Name` is a distinct, copyable scalar that the
 /// backend represents as an opaque pointer (`void *`). It cannot be
 /// dereferenced, indexed or inspected; it only moves across the FFI boundary.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpaqueDecl {
     pub span: Span,
     pub visibility: Visibility,
@@ -402,7 +404,7 @@ pub struct OpaqueDecl {
     pub with_attrs: Option<WithBlock>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FunctionDecl {
     pub span: Span,
     pub visibility: Visibility,
@@ -433,7 +435,7 @@ pub struct FunctionDecl {
     pub with_attrs: Option<WithBlock>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Param {
     pub span: Span,
     pub direction: Direction,
@@ -446,7 +448,7 @@ pub struct Param {
 
 /// A `with { ... }` attribute block attached to a declaration.
 /// Contains key-value pairs for configuration like alignment, inlining, etc.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithBlock {
     pub span: Span,
     pub attrs: Vec<WithAttr>,
@@ -475,7 +477,7 @@ impl WithBlock {
 }
 
 /// A single attribute inside a `with { }` block: `key: value`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithAttr {
     pub span: Span,
     pub key: String,
@@ -483,7 +485,7 @@ pub struct WithAttr {
 }
 
 /// Value of a `with` attribute.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WithValue {
     Bool(bool),
     Integer(i64),
@@ -502,7 +504,7 @@ impl std::fmt::Display for WithValue {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Block {
     pub statements: Vec<Stmt>,
     /// Source line of the opening `{`, used to anchor comments.
@@ -512,7 +514,7 @@ pub struct Block {
 }
 
 /// A statement together with its starting source position.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stmt {
     pub kind: StmtKind,
     pub span: Span,
@@ -524,7 +526,7 @@ impl Stmt {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum StmtKind {
     Let {
         mutable: bool,
@@ -580,13 +582,13 @@ pub enum StmtKind {
     Break,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ElseBranch {
     Block(Block),
     If(Box<Stmt>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AssignOp {
     Assign,
     Add,
@@ -602,7 +604,7 @@ pub enum AssignOp {
 }
 
 /// An expression together with its starting source position.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Expr {
     pub kind: ExprKind,
     pub span: Span,
@@ -614,7 +616,7 @@ impl Expr {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ExprKind {
     Int(String),
     Float(String),
@@ -676,26 +678,26 @@ pub enum ExprKind {
     Unquote(Box<Expr>),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FieldInit {
     pub name: String,
     pub value: Expr,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CallArg {
     pub direction: Direction,
     pub value: Expr,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnaryOp {
     Neg,
     Not,
     BitNot,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BinaryOp {
     Or,
     And,

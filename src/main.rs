@@ -1,11 +1,11 @@
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::env;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{self, Command};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use std::collections::{HashMap, HashSet};
@@ -1784,8 +1784,8 @@ fn format_source(source: &str, path: &Path, diagnostics: DiagnosticOptions) {
 }
 
 fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_dirs: &[PathBuf]) {
-    let (program, primary, _sources, _fingerprints) =
-        load_program_with_imports(source, path, diagnostics, lib_dirs, false);
+    let (program, primary, _sources, _fingerprints, _stats) =
+        load_program_with_imports(source, path, diagnostics, lib_dirs, false, None);
     report_diagnostics(
         path,
         source,
@@ -2687,8 +2687,8 @@ fn gen_source(
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
 ) {
-    let (program, primary, _sources, _fingerprints) =
-        load_program_with_imports(source, path, diagnostics, lib_dirs, false);
+    let (program, primary, _sources, _fingerprints, _stats) =
+        load_program_with_imports(source, path, diagnostics, lib_dirs, false, None);
     let c_source = generate_checked_program(
         &program,
         &primary,
@@ -2829,6 +2829,8 @@ struct Timings {
     phases: Vec<(String, Duration)>,
     cache_hits: Vec<(String, bool)>,        // (target, hit)
     module_cache_hits: Vec<(String, bool)>, // (module, hit)
+    /// `(stage, hits, misses)` for persistent parser/checker/mono caches.
+    stage_results: Vec<(String, usize, usize)>,
     last: Instant,
 }
 
@@ -2839,6 +2841,7 @@ impl Timings {
             phases: Vec::new(),
             cache_hits: Vec::new(),
             module_cache_hits: Vec::new(),
+            stage_results: Vec::new(),
             last: Instant::now(),
         }
     }
@@ -2869,6 +2872,21 @@ impl Timings {
             return;
         }
         self.module_cache_hits.push((module.to_string(), hit));
+    }
+    fn record_stage(&mut self, stage: &str, hits: usize, misses: usize) {
+        if !self.enabled {
+            return;
+        }
+        if let Some(entry) = self
+            .stage_results
+            .iter_mut()
+            .find(|(name, ..)| name == stage)
+        {
+            entry.1 += hits;
+            entry.2 += misses;
+        } else {
+            self.stage_results.push((stage.to_string(), hits, misses));
+        }
     }
     fn print(&self) {
         if !self.enabled {
@@ -2916,6 +2934,13 @@ impl Timings {
                 hits as f64 / total_cache as f64 * 100.0
             );
         }
+        if !self.stage_results.is_empty() {
+            eprintln!();
+            eprintln!("=== Stage Cache ===");
+            for (stage, hits, misses) in &self.stage_results {
+                eprintln!("  {stage}: {hits} hit, {misses} miss");
+            }
+        }
     }
 }
 
@@ -2935,7 +2960,12 @@ fn build_unity(
     timings: &mut Timings,
 ) {
     // Load all modules into a single program
+    let unity_output = output
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| kind.default_output(primary_path));
+    let cache_dir = module_cache_dir(&unity_output);
     let mut registry = ModuleRegistry::default();
+    registry.cache_dir = Some(cache_dir.clone());
     let mut all_sources = String::new();
     for input_path in paths {
         let source = match fs::read_to_string(input_path) {
@@ -2960,12 +2990,13 @@ fn build_unity(
             registry.roots.push(id);
         }
     }
+    let fingerprints = compute_module_fingerprints(&registry.modules);
+    write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
+    timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
     let (merged_items, _) = resolve_and_flatten(&registry, diagnostics);
-    let mut merged = loi::Program {
+    let merged = loi::Program {
         items: merged_items,
     };
-    loi::monomorphize::monomorphize(&mut merged);
-    loi::optimize::optimize_program(&mut merged);
     timings.mark("resolve+check");
 
     // Check the merged program
@@ -2978,16 +3009,61 @@ fn build_unity(
     let primary = loi::Program {
         items: registry.modules[primary_id].items.clone(),
     };
+    let expanded = expand_for_build(&merged, primary_path, &primary_source, diagnostics);
+    let semantic_key = semantic_stage_key(&fingerprints);
+    let check_path = stage_cache_path(&cache_dir, "check", &semantic_key);
+    let check_diagnostics = match read_stage_cache::<Vec<loi::Diagnostic>>(&check_path) {
+        Some(diagnostics) => {
+            timings.record_stage("check", 1, 0);
+            diagnostics
+        }
+        None => {
+            let diagnostics = loi::check_expanded_with_warnings_from(&expanded, &primary);
+            timings.record_stage("check", 0, 1);
+            if !diagnostics.iter().any(loi::Diagnostic::is_error) {
+                write_stage_cache(&check_path, &diagnostics);
+            }
+            diagnostics
+        }
+    };
     report_diagnostics(
         primary_path,
         &primary_source,
-        &loi::check_with_warnings_from(&merged, &primary),
+        &check_diagnostics,
         diagnostics,
     );
     timings.mark("check");
 
+    let mono_path = stage_cache_path(&cache_dir, "monomorphize", &semantic_key);
+    let mono_program = match read_stage_cache::<MonoStageCache>(&mono_path) {
+        Some(mut stage) => {
+            loi::optimize::optimize_program(&mut stage.program);
+            timings.record_stage("monomorphize", 1, 0);
+            stage.program
+        }
+        None => {
+            let (mut program, mono_errors, instances) = loi::monomorphize_with_instances(&expanded);
+            if let Some(error) = mono_errors.first() {
+                eprintln!(
+                    "loi: {}:{}: {}",
+                    error.span.line, error.span.column, error.message
+                );
+                process::exit(1);
+            }
+            loi::optimize::optimize_program(&mut program);
+            write_stage_cache(
+                &mono_path,
+                &MonoStageCache {
+                    program: program.clone(),
+                    instances,
+                },
+            );
+            timings.record_stage("monomorphize", 0, 1);
+            program
+        }
+    };
     // Generate C for the whole program
-    let c_source = match loi::generate_c(&merged, None) {
+    let c_source = match loi::generate_c_prepared(&mono_program, None, None, true) {
         Ok(c_source) => c_source,
         Err(error) => {
             eprintln!("loi: {error}");
@@ -3006,9 +3082,7 @@ fn build_unity(
         diagnostics,
     );
 
-    let output_path = output
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| kind.default_output(primary_path));
+    let output_path = unity_output;
     ensure_distinct_output(primary_path, &output_path);
 
     let compiler = Tool::from_env("CC", "cc");
@@ -3185,8 +3259,21 @@ fn build_llvm_source(
     if options.source_map.is_some() {
         reject("does not support '--source-map'");
     }
-    let (program, primary, _sources, _fingerprints) =
-        load_program_with_imports(source, input_path, diagnostics, &options.lib_dirs, false);
+    // The LLVM backend shares the same persistent module interfaces as the C11
+    // backend: the frontend stages are backend-independent.
+    let output_path = options
+        .output
+        .clone()
+        .unwrap_or_else(|| BuildKind::Exe.default_output(input_path));
+    let cache_dir = module_cache_dir(&output_path);
+    let (program, primary, _sources, _fingerprints, _stats) = load_program_with_imports(
+        source,
+        input_path,
+        diagnostics,
+        &options.lib_dirs,
+        false,
+        Some(&cache_dir),
+    );
     report_diagnostics(
         input_path,
         source,
@@ -3217,10 +3304,6 @@ fn build_llvm_source(
         }
     };
 
-    let output_path = options
-        .output
-        .clone()
-        .unwrap_or_else(|| BuildKind::Exe.default_output(input_path));
     ensure_distinct_output(input_path, &output_path);
 
     let ir_path = temporary_path("ll");
@@ -3342,7 +3425,9 @@ fn build_llvm_multifile(
     }
 
     // Phase 1: Load all modules and track ownership per input file.
+    let cache_dir = obj_dir.join(".loi-cache");
     let mut registry = ModuleRegistry::default();
+    registry.cache_dir = Some(cache_dir.clone());
     let mut seen_inputs = HashSet::new();
     let mut roots: Vec<(PathBuf, HashSet<usize>, String)> = Vec::new();
     for input_path in &options.paths {
@@ -3372,6 +3457,8 @@ fn build_llvm_multifile(
         let owned = (before..registry.modules.len()).collect::<HashSet<usize>>();
         roots.push((input_path.clone(), owned, source));
     }
+    let fingerprints = compute_module_fingerprints(&registry.modules);
+    write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
 
     let (merged_items, names_by_module) = resolve_and_flatten(&registry, diagnostics);
     let mut units: Vec<(PathBuf, HashSet<String>, String)> = Vec::new();
@@ -3741,6 +3828,9 @@ fn build_source(
             for module in &manifest.modules {
                 timings.record_module_cache_hit(&module.name, true);
             }
+            timings.record_stage("parse", manifest.modules.len(), 0);
+            timings.record_stage("check", 1, 0);
+            timings.record_stage("monomorphize", 1, 0);
             if explain {
                 print_explain(manifest, &invalidation, true);
             }
@@ -3756,8 +3846,16 @@ fn build_source(
         }
 
         timings.mark("manifest-check");
-        let (program, primary, _loi_sources, fingerprints) =
-            load_program_with_imports(&source, input_path, diagnostics, lib_dirs, false);
+        let cache_dir = module_cache_dir(&output_path);
+        let (program, primary, _loi_sources, fingerprints, parse_stats) = load_program_with_imports(
+            &source,
+            input_path,
+            diagnostics,
+            lib_dirs,
+            false,
+            Some(&cache_dir),
+        );
+        timings.record_stage("parse", parse_stats.hits, parse_stats.misses);
         timings.mark("resolve+check");
         let config_changed = old_manifest
             .as_ref()
@@ -3772,15 +3870,71 @@ fn build_source(
         {
             print_why(manifest, &invalidation, needle);
         }
-        let c_source = generate_checked_program(
-            &program,
-            &primary,
-            input_path,
-            &source,
+        // Stage separation: expand once, then let the checker and the backend
+        // consume the same expanded AST. The checker and monomorphizer results
+        // live in content-keyed caches so a rebuild with identical sources but
+        // different compiler flags (for example -O0 -> -O2) does not re-run
+        // semantic analysis.
+        let expanded = expand_for_build(&program, input_path, &source, diagnostics);
+        let semantic_key = semantic_stage_key(&fingerprints);
+        let check_path = stage_cache_path(&cache_dir, "check", &semantic_key);
+        let check_diagnostics = match read_stage_cache::<Vec<loi::Diagnostic>>(&check_path) {
+            Some(diagnostics) => {
+                timings.record_stage("check", 1, 0);
+                diagnostics
+            }
+            None => {
+                let diagnostics = loi::check_expanded_with_warnings_from(&expanded, &primary);
+                timings.record_stage("check", 0, 1);
+                if !diagnostics.iter().any(loi::Diagnostic::is_error) {
+                    write_stage_cache(&check_path, &diagnostics);
+                }
+                diagnostics
+            }
+        };
+        report_diagnostics(input_path, &source, &check_diagnostics, diagnostics);
+        let mono_path = stage_cache_path(&cache_dir, "monomorphize", &semantic_key);
+        let mono_program = match read_stage_cache::<MonoStageCache>(&mono_path) {
+            Some(mut stage) => {
+                loi::optimize::optimize_program(&mut stage.program);
+                timings.record_stage("monomorphize", 1, 0);
+                stage.program
+            }
+            None => {
+                let (mut program, mono_errors, instances) =
+                    loi::monomorphize::monomorphize_with_instances(&expanded);
+                if let Some(error) = mono_errors.first() {
+                    eprintln!(
+                        "loi: {}:{}: {}",
+                        error.span.line, error.span.column, error.message
+                    );
+                    process::exit(1);
+                }
+                loi::optimize::optimize_program(&mut program);
+                write_stage_cache(
+                    &mono_path,
+                    &MonoStageCache {
+                        program: program.clone(),
+                        instances,
+                    },
+                );
+                timings.record_stage("monomorphize", 0, 1);
+                program
+            }
+        };
+        let source_file = input_path.display().to_string();
+        let c_source = match loi::generate_c_prepared(
+            &mono_program,
             source_map,
-            diagnostics,
+            Some(&source_file),
             profile.is_none() || profile.map(|p| p.is_debug()).unwrap_or(true),
-        );
+        ) {
+            Ok(c_source) => c_source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
         timings.mark("codegen");
         let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
         let link_sources = with_auto_c_sources(
@@ -3832,7 +3986,7 @@ fn build_source(
 
         // Emit the header file if requested.
         if let Some(header_path) = emit_h {
-            match loi::generate_header_named(&program, None, Some(header_path)) {
+            match loi::generate_header_prepared(&mono_program, None, Some(header_path)) {
                 Ok(header) => {
                     if let Err(error) = fs::write(header_path, &header) {
                         eprintln!("loi: {}: {error}", header_path.display());
@@ -3946,7 +4100,14 @@ fn build_source(
     }
     let mut object_stems: HashMap<String, usize> = HashMap::new();
 
+    let cache_dir = output
+        .map(module_cache_dir)
+        .unwrap_or_else(|| match obj_dir {
+            Some(dir) => dir.join(".loi-cache"),
+            None => module_cache_dir(primary_path),
+        });
     let mut registry = ModuleRegistry::default();
+    registry.cache_dir = Some(cache_dir.clone());
     let mut seen_inputs = HashSet::new();
     let mut roots: Vec<(PathBuf, HashSet<usize>, String)> = Vec::new();
     for input_path in paths {
@@ -3989,6 +4150,8 @@ fn build_source(
         .map(|module| canonical_key(&module.path))
         .collect::<Vec<_>>();
     let fingerprints = compute_module_fingerprints(&registry.modules);
+    write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
+    timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
     let config_hash = build_config_hash(
         primary_path,
         &output_path,
@@ -4051,6 +4214,9 @@ fn build_source(
         for module in &manifest.modules {
             timings.record_module_cache_hit(&module.name, true);
         }
+        timings.record_stage("parse", manifest.modules.len(), 0);
+        timings.record_stage("check", 1, 0);
+        timings.record_stage("monomorphize", 1, 0);
         if explain {
             print_explain(manifest, &invalidation, true);
             eprintln!("  objects: {} reused, 0 recompiled", manifest.objects.len());
@@ -4097,11 +4263,6 @@ fn build_source(
     let merged = loi::Program {
         items: merged_items,
     };
-    // Monomorphization creates declarations such as `ident__i32` after the
-    // per-module name lists above are built. Map each instance back to its
-    // template so the translation unit owning the template also defines the
-    // instance; otherwise multi-object links see undefined symbols.
-    let (_, _, instance_bases) = loi::monomorphize_with_instances(&merged);
     let primary_source = units
         .iter()
         .find(|(input, _, _)| input == primary_path)
@@ -4115,13 +4276,62 @@ fn build_source(
     let primary = loi::Program {
         items: registry.modules[primary_id].items.clone(),
     };
+    let expanded = expand_for_build(&merged, primary_path, primary_source, diagnostics);
+    let semantic_key = semantic_stage_key(&fingerprints);
+    let check_path = stage_cache_path(&cache_dir, "check", &semantic_key);
+    let check_diagnostics = match read_stage_cache::<Vec<loi::Diagnostic>>(&check_path) {
+        Some(diagnostics) => {
+            timings.record_stage("check", 1, 0);
+            diagnostics
+        }
+        None => {
+            let diagnostics = loi::check_expanded_with_warnings_from(&expanded, &primary);
+            timings.record_stage("check", 0, 1);
+            if !diagnostics.iter().any(loi::Diagnostic::is_error) {
+                write_stage_cache(&check_path, &diagnostics);
+            }
+            diagnostics
+        }
+    };
     timings.mark("resolve+check");
     report_diagnostics(
         primary_path,
         primary_source,
-        &loi::check_with_warnings_from(&merged, &primary),
+        &check_diagnostics,
         diagnostics,
     );
+    // Monomorphization creates declarations such as `ident__i32` after the
+    // per-module name lists above are built. Map each instance back to its
+    // template so the translation unit owning the template also defines the
+    // instance; otherwise multi-object links see undefined symbols.
+    let mono_path = stage_cache_path(&cache_dir, "monomorphize", &semantic_key);
+    let (mono_program, instance_bases) = match read_stage_cache::<MonoStageCache>(&mono_path) {
+        Some(mut stage) => {
+            loi::optimize::optimize_program(&mut stage.program);
+            timings.record_stage("monomorphize", 1, 0);
+            (stage.program, stage.instances)
+        }
+        None => {
+            let (mut program, mono_errors, instances) = loi::monomorphize_with_instances(&expanded);
+            if let Some(error) = mono_errors.first() {
+                eprintln!(
+                    "loi: {}:{}: {}",
+                    error.span.line, error.span.column, error.message
+                );
+                process::exit(1);
+            }
+            loi::optimize::optimize_program(&mut program);
+            write_stage_cache(
+                &mono_path,
+                &MonoStageCache {
+                    program: program.clone(),
+                    instances: instances.clone(),
+                },
+            );
+            timings.record_stage("monomorphize", 0, 1);
+            (program, instances)
+        }
+    };
 
     let extern_flows = collect_extern_flows_from_units(&units, lib_dirs);
     let link_sources = with_auto_c_sources(
@@ -4243,7 +4453,11 @@ fn build_source(
             reused_objects += 1;
             if !header_path.is_file() {
                 ensure_distinct_output(input_path, &header_path);
-                match loi::generate_header_named(&merged, None, Some(header_path.as_path())) {
+                match loi::generate_header_prepared(
+                    &mono_program,
+                    None,
+                    Some(header_path.as_path()),
+                ) {
                     Ok(header) => {
                         let _ = fs::write(&header_path, &header);
                     }
@@ -4256,17 +4470,18 @@ fn build_source(
             continue;
         }
 
-        let c_source = match loi::generate_c_subset(&merged, source_map, &unit_defined) {
-            Ok(c_source) => c_source,
-            Err(error) => {
-                eprintln!("loi: {}: {error}", input_path.display());
-                process::exit(1);
-            }
-        };
+        let c_source =
+            match loi::generate_c_subset_prepared(&mono_program, source_map, &unit_defined) {
+                Ok(c_source) => c_source,
+                Err(error) => {
+                    eprintln!("loi: {}: {error}", input_path.display());
+                    process::exit(1);
+                }
+            };
         let c_path = temporary_c_path();
 
         ensure_distinct_output(input_path, &header_path);
-        match loi::generate_header_named(&merged, None, Some(header_path.as_path())) {
+        match loi::generate_header_prepared(&mono_program, None, Some(header_path.as_path())) {
             Ok(header) => {
                 if let Err(error) = fs::write(&header_path, &header) {
                     eprintln!("loi: {}: {error}", header_path.display());
@@ -6501,6 +6716,12 @@ struct ModuleRegistry {
     /// compiles them as one unit, so they see each other's declarations
     /// without imports; anything reached through an import stays namespaced.
     roots: Vec<usize>,
+    /// Persistent interface-cache directory for build invocations.
+    cache_dir: Option<PathBuf>,
+    /// Number of modules reconstructed from `.lmi` instead of parsed.
+    parse_hits: usize,
+    /// Number of modules that required a real lex/parse.
+    parse_misses: usize,
 }
 
 fn module_name(path: &Path) -> String {
@@ -6508,6 +6729,137 @@ fn module_name(path: &Path) -> String {
         .and_then(|stem| stem.to_str())
         .unwrap_or("module")
         .to_string()
+}
+
+/// Cache directory that belongs to one build output. Keeping it next to the
+/// manifest means `loi clean` removes it with the rest of the target artifacts
+/// and two different outputs never share stale interfaces.
+fn module_cache_dir(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(".loi-cache");
+    PathBuf::from(path)
+}
+
+/// One content-addressed `.lmi` path per canonical module path.
+fn module_interface_cache_path(cache_dir: &Path, module_path: &Path) -> PathBuf {
+    let key = hash_text(&canonical_key(module_path).to_string_lossy());
+    cache_dir.join("lmi").join(format!("{key}.lmi"))
+}
+
+/// Persist every loaded module's compiled interface after fingerprints are
+/// known. A failure to write the cache never fails the build: the next run
+/// simply parses source again.
+fn write_module_interfaces(
+    cache_dir: &Path,
+    modules: &[LoadedModule],
+    fingerprints: &[ModuleFingerprint],
+) {
+    let by_path = fingerprints
+        .iter()
+        .map(|fingerprint| (canonical_key(&fingerprint.path), fingerprint))
+        .collect::<HashMap<_, _>>();
+    for module in modules {
+        let Some(fingerprint) = by_path.get(&canonical_key(&module.path)) else {
+            continue;
+        };
+        let dependencies = fingerprint
+            .direct_deps
+            .iter()
+            .filter_map(|dep| {
+                let fingerprint = by_path.get(&canonical_key(dep))?;
+                Some(loi::modules::InterfaceDependency {
+                    path: dep.to_string_lossy().to_string(),
+                    interface_hash: fingerprint.interface_hash.clone(),
+                })
+            })
+            .collect();
+        let interface = loi::modules::ModuleInterface::new(
+            module.name.clone(),
+            fingerprint.source_hash.clone(),
+            fingerprint.interface_hash.clone(),
+            fingerprint.surface_hash.clone(),
+            dependencies,
+            module.items.clone(),
+        );
+        let path = module_interface_cache_path(cache_dir, &module.path);
+        let _ = loi::modules::write_module_interface(&path, &interface);
+    }
+}
+
+const STAGE_CACHE_SCHEMA: &str = "loi-stage-cache-v1";
+
+/// Cached monomorphizer output plus the template-to-instance map the
+/// multi-object pipeline needs to assign generated declarations to units.
+#[derive(Serialize, serde::Deserialize)]
+struct MonoStageCache {
+    program: loi::Program,
+    instances: HashMap<String, String>,
+}
+
+/// Content key for the checker and monomorphizer stages. Both consume the
+/// complete parsed program, so every module's source and interface hash
+/// participates; toolchain/profile flags do not.
+fn semantic_stage_key(fingerprints: &[ModuleFingerprint]) -> String {
+    let mut entries = fingerprints
+        .iter()
+        .map(|fingerprint| {
+            (
+                canonical_key(&fingerprint.path)
+                    .to_string_lossy()
+                    .to_string(),
+                fingerprint.source_hash.clone(),
+                fingerprint.interface_hash.clone(),
+            )
+        })
+        .collect::<Vec<_>>();
+    entries.sort();
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, STAGE_CACHE_SCHEMA.as_bytes());
+    mix(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
+    for (path, source_hash, interface_hash) in entries {
+        mix(&mut hash, path.as_bytes());
+        mix(&mut hash, source_hash.as_bytes());
+        mix(&mut hash, interface_hash.as_bytes());
+    }
+    format!("{hash:016x}")
+}
+
+fn stage_cache_path(cache_dir: &Path, stage: &str, key: &str) -> PathBuf {
+    cache_dir.join("stages").join(format!("{stage}-{key}.json"))
+}
+
+fn read_stage_cache<T: DeserializeOwned>(path: &Path) -> Option<T> {
+    let text = fs::read_to_string(path).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_stage_cache<T: Serialize>(path: &Path, value: &T) {
+    let Ok(text) = serde_json::to_string(value) else {
+        return;
+    };
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = write_atomic(path, &text);
+}
+
+/// Expand once for the build pipeline. Expansion errors are reported against
+/// the primary file and stop the build like any other frontend error.
+fn expand_for_build(
+    program: &loi::Program,
+    path: &Path,
+    source: &str,
+    diagnostics: DiagnosticOptions,
+) -> loi::Program {
+    match loi::expand::expand_program(program) {
+        Ok(program) => program,
+        Err(errors) => {
+            report_diagnostics(path, source, &errors, diagnostics);
+            process::exit(1);
+        }
+    }
 }
 
 /// Keep only import declarations for a tolerant parse of a half-typed buffer.
@@ -6553,21 +6905,48 @@ fn load_module(
     if let Some(&id) = registry.by_path.get(&key) {
         return id;
     }
-    let program = if tolerant {
-        parse_source_program(source, path).unwrap_or_else(|_| {
-            let imports = import_only_source(source);
-            parse_source_program(&imports, path).unwrap_or(loi::Program { items: Vec::new() })
-        })
+    let name = module_name(path);
+    let source_hash = hash_text(source);
+    // The persistent parser cache is only valid for real build inputs: a
+    // tolerant editor buffer is half-typed and must never seed it.
+    let cached_items = if tolerant {
+        None
     } else {
-        load_program(source, path, diagnostics)
+        registry.cache_dir.as_ref().and_then(|cache_dir| {
+            let interface_path = module_interface_cache_path(cache_dir, path);
+            loi::modules::read_cached_module_interface(&interface_path, &name, &source_hash)
+                .ok()
+                .map(|interface| interface.items)
+        })
     };
+    let from_interface = cached_items.is_some();
+    let items = match cached_items {
+        Some(items) => items,
+        None => {
+            let program = if tolerant {
+                parse_source_program(source, path).unwrap_or_else(|_| {
+                    let imports = import_only_source(source);
+                    parse_source_program(&imports, path)
+                        .unwrap_or(loi::Program { items: Vec::new() })
+                })
+            } else {
+                load_program(source, path, diagnostics)
+            };
+            program.items
+        }
+    };
+    if from_interface {
+        registry.parse_hits += 1;
+    } else {
+        registry.parse_misses += 1;
+    }
     let id = registry.modules.len();
     registry.by_path.insert(key.clone(), id);
     registry.modules.push(LoadedModule {
-        name: module_name(path),
+        name,
         path: path.to_path_buf(),
         source: source.to_string(),
-        items: program.items,
+        items,
         imports: Vec::new(),
         imported_items: Vec::new(),
     });
@@ -6844,45 +7223,74 @@ fn resolve_and_flatten(
     diagnostics: DiagnosticOptions,
 ) -> (Vec<loi::Item>, HashMap<usize, Vec<String>>) {
     let (views, context) = build_resolution_context(registry);
+    // The resolution context already encodes the real import graph. Once it is
+    // built, every module can be resolved independently: no module mutates
+    // another module's items or the shared tables. A scoped thread pool gives
+    // deterministic output because results are collected back in registry
+    // order, regardless of completion order.
+    let resolved = std::thread::scope(|scope| {
+        let handles = registry
+            .modules
+            .iter()
+            .enumerate()
+            .map(|(id, module)| {
+                let views = &views;
+                let context = &context;
+                scope.spawn(move || {
+                    let mut module_items = module.items.clone();
+                    // An item import must name a public item of the module that
+                    // was loaded for it. This check lives here because only the
+                    // registry knows the paths, so the diagnostic can name the
+                    // file it expected.
+                    let mut binding_errors = Vec::new();
+                    for (_local, item, parent, span) in &module.imported_items {
+                        let declared = context.exports.get(item).is_some_and(|entries| {
+                            entries.iter().any(|entry| {
+                                entry.module == *parent
+                                    && entry.visibility == loi::ast::Visibility::Visible
+                            })
+                        });
+                        if declared {
+                            continue;
+                        }
+                        let parent_name = &registry.modules[*parent].name;
+                        let expected = registry.modules[*parent]
+                            .path
+                            .with_extension("")
+                            .join(format!("{item}.loi"));
+                        binding_errors.push(
+                            loi::Diagnostic::from_error(
+                                format!("unknown module '{parent_name}::{item}'"),
+                                *span,
+                            )
+                            .with_label(format!("expected file '{}'", expected.display()))
+                            .with_help(format!(
+                                "there is no module file and module '{parent_name}' has no public item '{item}'"
+                            )),
+                        );
+                    }
+                    // Report every resolution error in the module, not just the
+                    // first: a missing import usually hides several unresolved
+                    // names at once.
+                    let errors =
+                        loi::modules::resolve_items(&mut module_items, id, views, context);
+                    (id, binding_errors, errors, module_items)
+                })
+            })
+            .collect::<Vec<_>>();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("module resolver thread panicked"))
+            .collect::<Vec<_>>()
+    });
+
     let mut items = Vec::new();
     let mut names = HashMap::new();
-    for (id, module) in registry.modules.iter().enumerate() {
-        let mut module_items = module.items.clone();
-        // An item import must name a public item of the module that was loaded
-        // for it. This check lives here because only the registry knows the
-        // paths, so the diagnostic can name the file it expected.
-        let mut binding_errors = Vec::new();
-        for (_local, item, parent, span) in &module.imported_items {
-            let declared = context.exports.get(item).is_some_and(|entries| {
-                entries.iter().any(|entry| {
-                    entry.module == *parent && entry.visibility == loi::ast::Visibility::Visible
-                })
-            });
-            if declared {
-                continue;
-            }
-            let parent_name = &registry.modules[*parent].name;
-            let expected = registry.modules[*parent]
-                .path
-                .with_extension("")
-                .join(format!("{item}.loi"));
-            binding_errors.push(
-                loi::Diagnostic::from_error(
-                    format!("unknown module '{parent_name}::{item}'"),
-                    *span,
-                )
-                .with_label(format!("expected file '{}'", expected.display()))
-                .with_help(format!(
-                    "there is no module file and module '{parent_name}' has no public item '{item}'"
-                )),
-            );
-        }
+    for (id, binding_errors, errors, module_items) in resolved {
+        let module = &registry.modules[id];
         if !binding_errors.is_empty() {
             report_diagnostics(&module.path, &module.source, &binding_errors, diagnostics);
         }
-        // Report every resolution error in the module, not just the first: a
-        // missing import usually hides several unresolved names at once.
-        let errors = loi::modules::resolve_items(&mut module_items, id, &views, &context);
         if !errors.is_empty() {
             report_diagnostics(&module.path, &module.source, &errors, diagnostics);
         }
@@ -6906,19 +7314,28 @@ fn resolve_and_flatten(
 /// is the flattened unit the checker and backend consume; the second is the
 /// primary file's own AST, which is the only source lint warnings may quote.
 /// Also returns the source files (path, content) and per-module fingerprints.
+#[derive(Debug, Clone, Copy, Default)]
+struct ParseStats {
+    hits: usize,
+    misses: usize,
+}
+
 fn load_program_with_imports(
     source: &str,
     path: &Path,
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
     tolerant: bool,
+    cache_dir: Option<&Path>,
 ) -> (
     loi::Program,
     loi::Program,
     Vec<(PathBuf, String)>,
     Vec<ModuleFingerprint>,
+    ParseStats,
 ) {
     let mut registry = ModuleRegistry::default();
+    registry.cache_dir = cache_dir.map(Path::to_path_buf);
     let primary_id = load_module(
         source,
         path,
@@ -6931,6 +7348,13 @@ fn load_program_with_imports(
     // Fingerprints must see the module's own declarations and imports before
     // flattening removes imports and mangles shared names.
     let fingerprints = compute_module_fingerprints(&registry.modules);
+    if let Some(cache_dir) = cache_dir {
+        write_module_interfaces(cache_dir, &registry.modules, &fingerprints);
+    }
+    let stats = ParseStats {
+        hits: registry.parse_hits,
+        misses: registry.parse_misses,
+    };
     let (items, _) = resolve_and_flatten(&registry, diagnostics);
     let primary = loi::Program {
         items: registry.modules[primary_id].items.clone(),
@@ -6941,7 +7365,13 @@ fn load_program_with_imports(
         .iter()
         .map(|m| (m.path.clone(), m.source.clone()))
         .collect();
-    (loi::Program { items }, primary, sources, fingerprints)
+    (
+        loi::Program { items },
+        primary,
+        sources,
+        fingerprints,
+        stats,
+    )
 }
 
 fn generate_checked_program(
