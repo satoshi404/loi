@@ -1,33 +1,33 @@
 # Loi Build System Benchmark Baseline
 
-Generated: 2026-12-07 17:38:22
+Generated: 2026-12-08 18:49:17
 
 | Project | Build Type | Duration (s) | Cache Hit | Modules Recompiled | Workers | Success |
 |---------|------------|--------------|-----------|-------------------|---------|---------|
-| project-small | clean | 1.403 | ✗ | 0 | 1 | ✓ |
-| project-small | noop | 0.461 | ✓ | 0 | 1 | ✓ |
-| project-small | incremental-independent | 1.386 | ✗ | 0 | 1 | ✓ |
-| project-small | incremental-dependency | 1.380 | ✗ | 0 | 1 | ✓ |
-| project-small | header | 1.326 | ✗ | 0 | 1 | ✓ |
-| project-small | config | 1.866 | ✗ | 0 | 1 | ✓ |
-| project-small | parallel | 1.378 | ✗ | 0 | 1 | ✓ |
-| project-small | serial | 0.492 | ✓ | 0 | 1 | ✓ |
-| project-medium | clean | 4.438 | ✗ | 0 | 1 | ✓ |
-| project-medium | noop | 3.439 | ✓ | 0 | 1 | ✓ |
-| project-medium | incremental-independent | 4.419 | ✗ | 0 | 1 | ✓ |
-| project-medium | incremental-dependency | 3.785 | ✗ | 0 | 1 | ✓ |
-| project-medium | header | 3.978 | ✗ | 0 | 1 | ✓ |
-| project-medium | config | 5.208 | ✗ | 0 | 1 | ✓ |
-| project-medium | parallel | 4.563 | ✗ | 0 | 1 | ✓ |
-| project-medium | serial | 3.499 | ✓ | 0 | 1 | ✓ |
-| project-large | clean | 18.103 | ✗ | 0 | 1 | ✓ |
-| project-large | noop | 16.626 | ✓ | 0 | 1 | ✓ |
-| project-large | incremental-independent | 18.001 | ✗ | 0 | 1 | ✓ |
-| project-large | incremental-dependency | 18.079 | ✗ | 0 | 1 | ✓ |
-| project-large | header | 17.798 | ✗ | 0 | 1 | ✓ |
-| project-large | config | 18.939 | ✗ | 0 | 1 | ✓ |
-| project-large | parallel | 17.843 | ✗ | 0 | 1 | ✓ |
-| project-large | serial | 16.628 | ✓ | 0 | 1 | ✓ |
+| project-small | clean | 1.290 | ✗ | 0 | 1 | ✓ |
+| project-small | noop | 0.037 | ✓ | 0 | 1 | ✓ |
+| project-small | incremental-independent | 1.242 | ✓ | 0 | 1 | ✓ |
+| project-small | incremental-dependency | 1.214 | ✓ | 0 | 1 | ✓ |
+| project-small | header | 1.251 | ✗ | 0 | 1 | ✓ |
+| project-small | config | 1.713 | ✗ | 0 | 1 | ✓ |
+| project-small | parallel | 1.166 | ✗ | 0 | 1 | ✓ |
+| project-small | serial | 0.033 | ✓ | 0 | 1 | ✓ |
+| project-medium | clean | 4.455 | ✗ | 0 | 1 | ✓ |
+| project-medium | noop | 0.070 | ✓ | 0 | 1 | ✓ |
+| project-medium | incremental-independent | 4.141 | ✓ | 0 | 1 | ✓ |
+| project-medium | incremental-dependency | 4.201 | ✓ | 0 | 1 | ✓ |
+| project-medium | header | 4.091 | ✗ | 0 | 1 | ✓ |
+| project-medium | config | 5.102 | ✗ | 0 | 1 | ✓ |
+| project-medium | parallel | 4.357 | ✗ | 0 | 1 | ✓ |
+| project-medium | serial | 0.063 | ✓ | 0 | 1 | ✓ |
+| project-large | clean | 19.062 | ✗ | 0 | 1 | ✓ |
+| project-large | noop | 0.132 | ✓ | 0 | 1 | ✓ |
+| project-large | incremental-independent | 18.488 | ✓ | 0 | 1 | ✓ |
+| project-large | incremental-dependency | 18.637 | ✓ | 0 | 1 | ✓ |
+| project-large | header | 17.680 | ✗ | 0 | 1 | ✓ |
+| project-large | config | 21.176 | ✗ | 0 | 1 | ✓ |
+| project-large | parallel | 19.268 | ✗ | 0 | 1 | ✓ |
+| project-large | serial | 0.135 | ✓ | 0 | 1 | ✓ |
 
 ## Summary by Project Size
 
@@ -36,37 +36,37 @@ Generated: 2026-12-07 17:38:22
 
 | Build Type | Duration (s) | Speedup vs Clean |
 |------------|--------------|------------------|
-| clean | 1.403 | - |
-| noop | 0.461 | 3.04x |
-| incremental-independent | 1.386 | 1.01x |
-| incremental-dependency | 1.380 | 1.02x |
-| header | 1.326 | 1.06x |
-| config | 1.866 | 0.75x |
-| parallel | 1.378 | 1.02x |
-| serial | 0.492 | 2.85x |
+| clean | 1.290 | - |
+| noop | 0.037 | 35.25x |
+| incremental-independent | 1.242 | 1.04x |
+| incremental-dependency | 1.214 | 1.06x |
+| header | 1.251 | 1.03x |
+| config | 1.713 | 0.75x |
+| parallel | 1.166 | 1.11x |
+| serial | 0.033 | 39.46x |
 
 ### medium
 
 | Build Type | Duration (s) | Speedup vs Clean |
 |------------|--------------|------------------|
-| clean | 4.438 | - |
-| noop | 3.439 | 1.29x |
-| incremental-independent | 4.419 | 1.00x |
-| incremental-dependency | 3.785 | 1.17x |
-| header | 3.978 | 1.12x |
-| config | 5.208 | 0.85x |
-| parallel | 4.563 | 0.97x |
-| serial | 3.499 | 1.27x |
+| clean | 4.455 | - |
+| noop | 0.070 | 63.68x |
+| incremental-independent | 4.141 | 1.08x |
+| incremental-dependency | 4.201 | 1.06x |
+| header | 4.091 | 1.09x |
+| config | 5.102 | 0.87x |
+| parallel | 4.357 | 1.02x |
+| serial | 0.063 | 70.85x |
 
 ### large
 
 | Build Type | Duration (s) | Speedup vs Clean |
 |------------|--------------|------------------|
-| clean | 18.103 | - |
-| noop | 16.626 | 1.09x |
-| incremental-independent | 18.001 | 1.01x |
-| incremental-dependency | 18.079 | 1.00x |
-| header | 17.798 | 1.02x |
-| config | 18.939 | 0.96x |
-| parallel | 17.843 | 1.01x |
-| serial | 16.628 | 1.09x |
+| clean | 19.062 | - |
+| noop | 0.132 | 143.94x |
+| incremental-independent | 18.488 | 1.03x |
+| incremental-dependency | 18.637 | 1.02x |
+| header | 17.680 | 1.08x |
+| config | 21.176 | 0.90x |
+| parallel | 19.268 | 0.99x |
+| serial | 0.135 | 141.04x |

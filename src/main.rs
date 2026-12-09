@@ -124,9 +124,6 @@ fn show_help(topic: Option<&str>) -> ! {
     process::exit(0);
 }
 
-
-
-
 fn main() {
     let mut options = Options::parse();
 
@@ -172,7 +169,16 @@ fn main() {
             Some("auto") => resolve_auto_backend(&options, primary_path),
             Some("wasm") => "llvm".to_string(),
             Some(other) => other.to_string(),
-            None => if requested_target.as_deref().is_some_and(|t| t.starts_with("wasm32")) { "llvm".to_string() } else { "c".to_string() },
+            None => {
+                if requested_target
+                    .as_deref()
+                    .is_some_and(|t| t.starts_with("wasm32"))
+                {
+                    "llvm".to_string()
+                } else {
+                    "c".to_string()
+                }
+            }
         };
         let llvm_target = match requested_target.as_deref() {
             Some("wasm32-wasi") | Some("wasm32") | Some("wasi") => loi::LlvmTarget::Wasm32Wasi,
@@ -251,7 +257,11 @@ fn main() {
         ),
         "build" => {
             let mut timings = Timings::new(options.timings);
-            let jobs = options.jobs.unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+            let jobs = options.jobs.unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(1)
+            });
             build_source(
                 &options.paths,
                 primary_path,
@@ -272,12 +282,15 @@ fn main() {
                     lib_dirs: &options.lib_dirs,
                     jobs,
                     unity: options.unity,
+                    explain: options.explain,
+                    graph: options.graph,
+                    why: options.why.as_deref(),
                 },
                 diagnostics,
                 &mut timings,
             );
             timings.print();
-        },
+        }
         other => {
             eprintln!(
                 "loi: unknown mode '{other}' (expected 'lex', 'parse', 'fmt', 'check', 'complete', 'lsp-info', 'semantic-info', 'gen', 'build', 'clean', 'init' or 'make')"
@@ -488,6 +501,9 @@ struct Options {
     timings: bool,
     jobs: Option<usize>,
     unity: bool,
+    explain: bool,
+    graph: bool,
+    why: Option<String>,
 }
 
 impl Options {
@@ -504,7 +520,8 @@ impl Options {
             _ => {}
         }
 
-        if args.len() < 2 && args.first().map(String::as_str) != Some("make")
+        if args.len() < 2
+            && args.first().map(String::as_str) != Some("make")
             && args.first().map(String::as_str) != Some("test")
         {
             eprintln!("{USAGE}");
@@ -541,6 +558,9 @@ impl Options {
         let mut timings = false;
         let mut jobs = None;
         let mut unity = false;
+        let mut explain = false;
+        let mut graph = false;
+        let mut why = None;
         let mut index = 1;
 
         while index < args.len() {
@@ -599,7 +619,9 @@ impl Options {
                 "--profile" => {
                     index += 1;
                     let Some(value) = args.get(index) else {
-                        eprintln!("loi: '--profile' requires a level (debug, release, size, o0..o3, os, oz)");
+                        eprintln!(
+                            "loi: '--profile' requires a level (debug, release, size, o0..o3, os, oz)"
+                        );
                         process::exit(2);
                     };
                     let parsed = match value.as_str() {
@@ -761,8 +783,15 @@ impl Options {
                         eprintln!("loi: '--backend' requires 'c', 'llvm', 'wasm' or 'tcc'");
                         process::exit(2);
                     };
-                    if value != "c" && value != "llvm" && value != "tcc" && value != "auto" && value != "wasm" {
-                        eprintln!("loi: unknown backend '{value}' (expected 'c', 'llvm', 'wasm', 'tcc' or 'auto')");
+                    if value != "c"
+                        && value != "llvm"
+                        && value != "tcc"
+                        && value != "auto"
+                        && value != "wasm"
+                    {
+                        eprintln!(
+                            "loi: unknown backend '{value}' (expected 'c', 'llvm', 'wasm', 'tcc' or 'auto')"
+                        );
                         process::exit(2);
                     }
                     if backend.replace(value.clone()).is_some() {
@@ -812,6 +841,23 @@ impl Options {
                 }
                 "--timings" => {
                     timings = true;
+                }
+                "--explain" => {
+                    explain = true;
+                }
+                "--graph" => {
+                    graph = true;
+                }
+                "--why" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--why' requires a module name");
+                        process::exit(2);
+                    };
+                    if why.replace(value.clone()).is_some() {
+                        eprintln!("loi: '--why' specified more than once");
+                        process::exit(2);
+                    }
                 }
                 "--unity" => {
                     unity = true;
@@ -1015,6 +1061,10 @@ impl Options {
             eprintln!("loi: '--rebuild' is only supported by 'build'");
             process::exit(2);
         }
+        if (explain || graph || why.is_some()) && mode != "build" {
+            eprintln!("loi: '--explain', '--graph' and '--why' are only supported by 'build'");
+            process::exit(2);
+        }
         if emit_c.is_some() && mode != "build" {
             eprintln!("loi: '--emit-c' is only supported by 'build'");
             process::exit(2);
@@ -1171,6 +1221,9 @@ impl Options {
             timings,
             jobs,
             unity,
+            explain,
+            graph,
+            why,
         }
     }
 }
@@ -1382,7 +1435,8 @@ fn make_project() {
     fn metadata_key(path: &Path) -> String {
         match fs::metadata(path) {
             Ok(m) => {
-                let mtime = m.modified()
+                let mtime = m
+                    .modified()
                     .ok()
                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
                     .map(|d| d.as_nanos())
@@ -1400,7 +1454,12 @@ fn make_project() {
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
                 if path.is_dir() {
                     // skip build artifacts / VCS / cache
-                    if name == ".git" || name == ".loi" || name == "output" || name == "target" || name == "node_modules" {
+                    if name == ".git"
+                        || name == ".loi"
+                        || name == "output"
+                        || name == "target"
+                        || name == "node_modules"
+                    {
                         continue;
                     }
                     collect_files(&path, out);
@@ -1414,7 +1473,11 @@ fn make_project() {
     // Include the entry script, the compiler, the shim, every .loi file in the
     // project (so imported build helpers invalidate the cache) and every file
     // in the stdlib directory.
-    let mut files = vec![script.to_path_buf(), self_path.clone(), process_shim.clone()];
+    let mut files = vec![
+        script.to_path_buf(),
+        self_path.clone(),
+        process_shim.clone(),
+    ];
     let mut project_loi = Vec::new();
     collect_files(Path::new("."), &mut project_loi);
     for p in project_loi {
@@ -1574,9 +1637,7 @@ fn run_tests(paths: &[PathBuf]) {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
         let harness = dir.join("harness.loi");
-        let abs = file
-            .canonicalize()
-            .unwrap_or_else(|_| file.clone());
+        let abs = file.canonicalize().unwrap_or_else(|_| file.clone());
         let mut content = String::new();
         // Built-in assertion helpers available to every test_ flow without imports.
         content.push_str("open flow assert\n    <- condition: bool\n    => i32\n{\n    if not condition {\n        print(\"assertion failed\\n\")\n        => 1\n    }\n    => 0\n}\n\n");
@@ -1653,7 +1714,11 @@ fn run_tests(paths: &[PathBuf]) {
     if failed == 0 {
         println!("test result: ok. {} passed; 0 failed", total);
     } else {
-        println!("test result: FAILED. {} passed; {} failed", total.saturating_sub(failed), failed);
+        println!(
+            "test result: FAILED. {} passed; {} failed",
+            total.saturating_sub(failed),
+            failed
+        );
         process::exit(1);
     }
 }
@@ -1719,7 +1784,8 @@ fn format_source(source: &str, path: &Path, diagnostics: DiagnosticOptions) {
 }
 
 fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_dirs: &[PathBuf]) {
-    let (program, primary, _sources) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
+    let (program, primary, _sources, _fingerprints) =
+        load_program_with_imports(source, path, diagnostics, lib_dirs, false);
     report_diagnostics(
         path,
         source,
@@ -2621,9 +2687,17 @@ fn gen_source(
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
 ) {
-    let (program, primary, _sources) = load_program_with_imports(source, path, diagnostics, lib_dirs, false);
-    let c_source =
-        generate_checked_program(&program, &primary, path, source, source_map, diagnostics, true);
+    let (program, primary, _sources, _fingerprints) =
+        load_program_with_imports(source, path, diagnostics, lib_dirs, false);
+    let c_source = generate_checked_program(
+        &program,
+        &primary,
+        path,
+        source,
+        source_map,
+        diagnostics,
+        true,
+    );
     match output {
         Some(output) => {
             ensure_distinct_output(path, output);
@@ -2703,43 +2777,112 @@ struct BuildRequest<'a> {
     lib_dirs: &'a [PathBuf],
     jobs: usize,
     unity: bool,
+    explain: bool,
+    graph: bool,
+    why: Option<&'a str>,
 }
+
+/// Independent fingerprint for one source module.
+///
+/// `source_hash` covers the module text, `interface_hash` covers only the
+/// declarations other modules may observe, and `surface_hash` folds the
+/// interface hashes of every imported module (transitively). A consumer only
+/// needs to be rechecked when the surface it sees changes, which is what makes
+/// a private body edit stop at the edited module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModuleFingerprint {
+    name: String,
+    path: PathBuf,
+    source_hash: String,
+    interface_hash: String,
+    surface_hash: String,
+    direct_deps: Vec<PathBuf>,
+}
+
+/// One reusable object artifact from the multi-object pipeline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildObject {
+    key: String,
+    object_path: PathBuf,
+    fingerprint: String,
+}
+
+/// Persistent build manifest next to the output. It records enough state to
+/// prove a no-op build without parsing, and enough per-module detail to explain
+/// selective invalidation on a real rebuild.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BuildManifest {
+    target: PathBuf,
+    config_hash: String,
+    target_fingerprint: String,
+    link_fingerprint: String,
+    modules: Vec<ModuleFingerprint>,
+    objects: Vec<BuildObject>,
+    c_sources: Vec<(PathBuf, String)>,
+}
+
+const BUILD_MANIFEST_SCHEMA: &str = "loi-build-manifest-v1";
 
 /// Simple timing collector for --timings flag.
 struct Timings {
     enabled: bool,
     phases: Vec<(String, Duration)>,
-    cache_hits: Vec<(String, bool)>,  // (target, hit)
+    cache_hits: Vec<(String, bool)>,        // (target, hit)
+    module_cache_hits: Vec<(String, bool)>, // (module, hit)
     last: Instant,
 }
 
 impl Timings {
     fn new(enabled: bool) -> Self {
-        Self { enabled, phases: Vec::new(), cache_hits: Vec::new(), last: Instant::now() }
+        Self {
+            enabled,
+            phases: Vec::new(),
+            cache_hits: Vec::new(),
+            module_cache_hits: Vec::new(),
+            last: Instant::now(),
+        }
     }
     fn mark(&mut self, name: &str) {
-        if !self.enabled { return; }
+        if !self.enabled {
+            return;
+        }
         let now = Instant::now();
         self.phases.push((name.to_string(), now - self.last));
         self.last = now;
     }
     fn finish(&mut self, name: &str) {
-        if !self.enabled { return; }
+        if !self.enabled {
+            return;
+        }
         let now = Instant::now();
         self.phases.push((name.to_string(), now - self.last));
         self.last = now;
     }
     fn record_cache_hit(&mut self, target: &str, hit: bool) {
-        if !self.enabled { return; }
+        if !self.enabled {
+            return;
+        }
         self.cache_hits.push((target.to_string(), hit));
     }
+    fn record_module_cache_hit(&mut self, module: &str, hit: bool) {
+        if !self.enabled {
+            return;
+        }
+        self.module_cache_hits.push((module.to_string(), hit));
+    }
     fn print(&self) {
-        if !self.enabled { return; }
+        if !self.enabled {
+            return;
+        }
         let total: Duration = self.phases.iter().map(|(_, d)| *d).sum();
-        eprintln!("
-=== Build Timings ===");
+        eprintln!();
+        eprintln!("=== Build Timings ===");
         for (name, dur) in &self.phases {
-            let pct = if total.as_nanos() > 0 { dur.as_nanos() as f64 / total.as_nanos() as f64 * 100.0 } else { 0.0 };
+            let pct = if total.as_nanos() > 0 {
+                dur.as_nanos() as f64 / total.as_nanos() as f64 * 100.0
+            } else {
+                0.0
+            };
             eprintln!("  {:>25}: {:>8.3}s ({:5.1}%)", name, dur.as_secs_f64(), pct);
         }
         eprintln!("  {:>25}: {:>8.3}s (100.0%)", "TOTAL", total.as_secs_f64());
@@ -2751,11 +2894,30 @@ impl Timings {
             }
             let hits = self.cache_hits.iter().filter(|(_, h)| *h).count();
             let total_cache = self.cache_hits.len();
-            eprintln!("  Cache hit rate: {}/{} ({:.1}%)", hits, total_cache, hits as f64 / total_cache as f64 * 100.0);
+            eprintln!(
+                "  Cache hit rate: {}/{} ({:.1}%)",
+                hits,
+                total_cache,
+                hits as f64 / total_cache as f64 * 100.0
+            );
+        }
+        if !self.module_cache_hits.is_empty() {
+            eprintln!();
+            eprintln!("=== Module Cache Hits ===");
+            for (module, hit) in &self.module_cache_hits {
+                eprintln!("  {}: {}", module, if *hit { "HIT" } else { "MISS" });
+            }
+            let hits = self.module_cache_hits.iter().filter(|(_, h)| *h).count();
+            let total_cache = self.module_cache_hits.len();
+            eprintln!(
+                "  Module cache hit rate: {}/{} ({:.1}%)",
+                hits,
+                total_cache,
+                hits as f64 / total_cache as f64 * 100.0
+            );
         }
     }
 }
-
 
 /// Unity build: merge all sources into a single translation unit for fast clean builds.
 fn build_unity(
@@ -2799,15 +2961,23 @@ fn build_unity(
         }
     }
     let (merged_items, _) = resolve_and_flatten(&registry, diagnostics);
-    let mut merged = loi::Program { items: merged_items };
+    let mut merged = loi::Program {
+        items: merged_items,
+    };
     loi::monomorphize::monomorphize(&mut merged);
     loi::optimize::optimize_program(&mut merged);
     timings.mark("resolve+check");
 
     // Check the merged program
     let primary_source = fs::read_to_string(primary_path).unwrap_or_default();
-    let primary_id = registry.by_path.get(&canonical_key(primary_path)).copied().unwrap_or(0);
-    let primary = loi::Program { items: registry.modules[primary_id].items.clone() };
+    let primary_id = registry
+        .by_path
+        .get(&canonical_key(primary_path))
+        .copied()
+        .unwrap_or(0);
+    let primary = loi::Program {
+        items: registry.modules[primary_id].items.clone(),
+    };
     report_diagnostics(
         primary_path,
         &primary_source,
@@ -2828,9 +2998,17 @@ fn build_unity(
 
     // Collect extern flows and link sources
     let extern_flows = collect_extern_flows(&all_sources, primary_path, lib_dirs);
-    let link_sources = with_auto_c_sources(c_sources, auto_c_source, &extern_flows, lib_dirs, diagnostics);
+    let link_sources = with_auto_c_sources(
+        c_sources,
+        auto_c_source,
+        &extern_flows,
+        lib_dirs,
+        diagnostics,
+    );
 
-    let output_path = output.map(Path::to_path_buf).unwrap_or_else(|| kind.default_output(primary_path));
+    let output_path = output
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| kind.default_output(primary_path));
     ensure_distinct_output(primary_path, &output_path);
 
     let compiler = Tool::from_env("CC", "cc");
@@ -2878,7 +3056,9 @@ fn build_unity(
         ),
         BuildKind::Library => build_library(
             &compiler,
-            archiver.as_ref().expect("archiver is configured for libraries"),
+            archiver
+                .as_ref()
+                .expect("archiver is configured for libraries"),
             profile,
             cc_flags,
             arena_flag.as_deref(),
@@ -2894,7 +3074,6 @@ fn build_unity(
     timings.record_cache_hit(&output_path.display().to_string(), false);
     timings.finish("done");
 }
-
 
 fn clean_source(options: &Options) {
     let primary_path = options.paths.first().expect("path should exist");
@@ -2924,6 +3103,7 @@ fn clean_source(options: &Options) {
             }
             remove_build_artifact(&output);
             remove_build_artifact(&stamp);
+            remove_build_artifact(&build_manifest_path(&output));
         }
         return;
     }
@@ -2945,6 +3125,11 @@ fn clean_source(options: &Options) {
     for target in targets {
         remove_build_artifact(&target);
     }
+    remove_build_artifact(&multi_build_manifest_path(
+        primary_path,
+        options.output.as_deref(),
+        options.obj_dir.as_deref(),
+    ));
 }
 
 fn remove_build_artifact(path: &Path) {
@@ -3000,7 +3185,7 @@ fn build_llvm_source(
     if options.source_map.is_some() {
         reject("does not support '--source-map'");
     }
-    let (program, primary, _sources) =
+    let (program, primary, _sources, _fingerprints) =
         load_program_with_imports(source, input_path, diagnostics, &options.lib_dirs, false);
     report_diagnostics(
         input_path,
@@ -3052,8 +3237,13 @@ fn build_llvm_source(
         command.arg("-D_GNU_SOURCE");
         command.arg("-D_DEFAULT_SOURCE");
         command.arg("-I/usr/lib/gcc/x86_64-linux-gnu/13/include");
-        command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tools/bindgen/include"));
-        command.arg("-I").arg(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/sokol"));
+        command.arg("-I").arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tools/bindgen/include"
+        ));
+        command
+            .arg("-I")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/vendor/sokol"));
         command.arg("-include").arg("string.h");
         command.arg("-include").arg("stddef.h");
         command.arg("-include").arg("stdbool.h");
@@ -3074,9 +3264,9 @@ fn build_llvm_source(
     for source in &link_sources {
         command.arg(source);
     }
-    let has_sokol = link_sources.iter().any(|p| {
-        p.to_string_lossy().to_lowercase().contains("sokol")
-    });
+    let has_sokol = link_sources
+        .iter()
+        .any(|p| p.to_string_lossy().to_lowercase().contains("sokol"));
     if has_sokol && target == loi::LlvmTarget::Native {
         command.arg("-DSOKOL_IMPL");
         command.arg("-D_POSIX_C_SOURCE=199309L");
@@ -3098,7 +3288,12 @@ fn build_llvm_source(
 
 /// Multi-file LLVM build: check the merged program once, then emit one
 /// LLVM IR module per input, compile each to an object file, and link.
-fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: DiagnosticOptions, target: loi::LlvmTarget) {
+fn build_llvm_multifile(
+    options: &Options,
+    primary_path: &Path,
+    diagnostics: DiagnosticOptions,
+    target: loi::LlvmTarget,
+) {
     let reject = |message: &str| -> ! {
         eprintln!("loi: LLVM backend {message}");
         process::exit(2);
@@ -3284,14 +3479,28 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
             eprintln!("loi: {}: {error}", ir_path.display());
             process::exit(1);
         }
-        jobs.push(LlvmJob { input_path: input_path.clone(), object_path, ir_path });
+        jobs.push(LlvmJob {
+            input_path: input_path.clone(),
+            object_path,
+            ir_path,
+        });
     }
 
     let profile = options.profile;
-    let jobs_n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1).max(1);
+    let jobs_n = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .max(1);
     let mut handles = Vec::new();
     for chunk in jobs.chunks((jobs.len() + jobs_n - 1) / jobs_n.max(1)) {
-        let chunk: Vec<LlvmJob> = chunk.iter().map(|j| LlvmJob { input_path: j.input_path.clone(), object_path: j.object_path.clone(), ir_path: j.ir_path.clone() }).collect();
+        let chunk: Vec<LlvmJob> = chunk
+            .iter()
+            .map(|j| LlvmJob {
+                input_path: j.input_path.clone(),
+                object_path: j.object_path.clone(),
+                ir_path: j.ir_path.clone(),
+            })
+            .collect();
         let compiler = compiler.clone();
         handles.push(std::thread::spawn(move || {
             for job in chunk {
@@ -3301,7 +3510,9 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
                     command.arg("-std=c11");
                 } else {
                     command.arg("--target=wasm32-wasi");
-                    if let Ok(sysroot) = std::env::var("WASI_SYSROOT") { command.arg(format!("--sysroot={sysroot}")); }
+                    if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
+                        command.arg(format!("--sysroot={sysroot}"));
+                    }
                 }
                 if let Some(profile) = profile {
                     command.arg(profile.cc_flag());
@@ -3326,11 +3537,19 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
     for h in handles {
         match h.join() {
             Ok(Ok(())) => {}
-            Ok(Err(path)) => { eprintln!("loi: failed to compile {}", path.display()); failed = true; }
-            Err(_) => { eprintln!("loi: compiler worker panicked"); failed = true; }
+            Ok(Err(path)) => {
+                eprintln!("loi: failed to compile {}", path.display());
+                failed = true;
+            }
+            Err(_) => {
+                eprintln!("loi: compiler worker panicked");
+                failed = true;
+            }
         }
     }
-    if failed { process::exit(1); }
+    if failed {
+        process::exit(1);
+    }
     for job in &jobs {
         object_files.push(job.object_path.clone());
     }
@@ -3345,7 +3564,9 @@ fn build_llvm_multifile(options: &Options, primary_path: &Path, diagnostics: Dia
     let mut command = compiler.command();
     if target != loi::LlvmTarget::Native {
         command.arg("--target=wasm32-wasi");
-        if let Ok(sysroot) = std::env::var("WASI_SYSROOT") { command.arg(format!("--sysroot={sysroot}")); }
+        if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
+            command.arg(format!("--sysroot={sysroot}"));
+        }
     }
     if let Some(profile) = options.profile {
         command.arg(profile.cc_flag());
@@ -3399,6 +3620,9 @@ fn build_source(
         lib_dirs,
         jobs,
         unity,
+        explain,
+        graph,
+        why,
     } = request;
 
     if (!c_sources.is_empty() || auto_c_source) && kind == BuildKind::Object {
@@ -3414,15 +3638,23 @@ fn build_source(
     let profile_flag = profile.map(|p| p.cc_flag());
     let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
 
-    // Single-file build with retain/rebuild support uses the stamp-based
-    // incremental logic. An explicit object directory opts into the
-    // multi-object pipeline even for one source, so build scripts get the same
-    // path for one file and many files.
-    timings.mark("resolve+check");
-
     // Unity build: emit single C file for all inputs (fast clean builds, no incremental)
     if unity && paths.len() > 1 {
-        return build_unity(paths, primary_path, output, kind, profile, cc_flags, c_sources, auto_c_source, arena_size, lib_dirs, diagnostics, timings);
+        timings.mark("resolve+check");
+        return build_unity(
+            paths,
+            primary_path,
+            output,
+            kind,
+            profile,
+            cc_flags,
+            c_sources,
+            auto_c_source,
+            arena_size,
+            lib_dirs,
+            diagnostics,
+            timings,
+        );
     }
 
     if paths.len() == 1 && obj_dir.is_none() {
@@ -3435,25 +3667,6 @@ fn build_source(
             }
         };
 
-        let (program, primary, loi_sources) =
-            load_program_with_imports(&source, input_path, diagnostics, lib_dirs, false);
-        let c_source = generate_checked_program(
-            &program,
-            &primary,
-            input_path,
-            &source,
-            source_map,
-            diagnostics,
-            profile.is_none() || profile.map(|p| p.is_debug()).unwrap_or(true),
-        );
-        let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
-        let link_sources = with_auto_c_sources(
-            c_sources,
-            auto_c_source,
-            &extern_flows,
-            lib_dirs,
-            diagnostics,
-        );
         let output_path = output
             .map(Path::to_path_buf)
             .unwrap_or_else(|| kind.default_output(input_path));
@@ -3479,36 +3692,140 @@ fn build_source(
             }
         }
 
-        let fingerprint = build_fingerprint(
-            &loi_sources,
+        let config_hash = build_config_hash(
+            input_path,
+            &output_path,
+            None,
             &compiler,
             archiver.as_ref(),
             kind,
             profile,
             cc_flags,
-            &link_sources,
             arena_size,
+            lib_dirs,
+            auto_c_source,
+            c_sources,
+            emit_c,
+            emit_h,
+            emit_ir,
+            source_map,
         );
+        let manifest_path = build_manifest_path(&output_path);
+        let old_manifest = read_build_manifest(&manifest_path);
         let stamp_path = build_stamp_path(&output_path);
-        let retained_c_exists = match emit_c {
-            Some(emit_c) => emit_c.is_file(),
-            None => true,
-        };
-        let up_to_date = !rebuild
-            && output_path.is_file()
-            && retained_c_exists
-            && stamp_matches(&stamp_path, &fingerprint, emit_c);
 
-        timings.record_cache_hit(&output_path.display().to_string(), up_to_date);
+        // Fast no-op: validate the manifest without parsing. Every recorded
+        // module is read and hashed, but the lexer, parser, checker, codegen
+        // and toolchain are all skipped.
+        let mut required_outputs = vec![output_path.clone()];
+        required_outputs.extend(emit_c.map(Path::to_path_buf));
+        required_outputs.extend(emit_h.map(Path::to_path_buf));
+        required_outputs.extend(emit_ir.map(Path::to_path_buf));
+        let fast_hit = !rebuild
+            && old_manifest.as_ref().is_some_and(|manifest| {
+                if !manifest_fast_hit(manifest, &config_hash, &required_outputs) {
+                    return false;
+                }
+                let expected = modules_target_fingerprint(
+                    &manifest.modules,
+                    &config_hash,
+                    &manifest.c_sources,
+                );
+                manifest.target_fingerprint == expected
+                    && stamp_matches(&stamp_path, &expected, emit_c)
+            });
+        if fast_hit {
+            let manifest = old_manifest.as_ref().expect("fast hit needs a manifest");
+            let invalidation = compute_invalidation(Some(manifest), &manifest.modules, false);
+            timings.record_cache_hit(&output_path.display().to_string(), true);
+            for module in &manifest.modules {
+                timings.record_module_cache_hit(&module.name, true);
+            }
+            if explain {
+                print_explain(manifest, &invalidation, true);
+            }
+            if graph || why.is_some() {
+                print_module_graph(&manifest.modules);
+            }
+            if let Some(needle) = why {
+                print_why(manifest, &invalidation, needle);
+            }
+            timings.mark("manifest-check");
+            timings.finish("cache-hit");
+            return;
+        }
+
+        timings.mark("manifest-check");
+        let (program, primary, _loi_sources, fingerprints) =
+            load_program_with_imports(&source, input_path, diagnostics, lib_dirs, false);
+        timings.mark("resolve+check");
+        let config_changed = old_manifest
+            .as_ref()
+            .is_some_and(|manifest| manifest.config_hash != config_hash);
+        let invalidation =
+            compute_invalidation(old_manifest.as_ref(), &fingerprints, config_changed);
+        if graph {
+            print_module_graph(&fingerprints);
+        }
+        if let Some(needle) = why
+            && let Some(manifest) = &old_manifest
+        {
+            print_why(manifest, &invalidation, needle);
+        }
+        let c_source = generate_checked_program(
+            &program,
+            &primary,
+            input_path,
+            &source,
+            source_map,
+            diagnostics,
+            profile.is_none() || profile.map(|p| p.is_debug()).unwrap_or(true),
+        );
+        timings.mark("codegen");
+        let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
+        let link_sources = with_auto_c_sources(
+            c_sources,
+            auto_c_source,
+            &extern_flows,
+            lib_dirs,
+            diagnostics,
+        );
+        let manifest_c_sources = link_sources
+            .iter()
+            .filter_map(|path| hash_file_bytes(path).map(|hash| (path.clone(), hash)))
+            .collect::<Vec<_>>();
+
+        let fingerprint =
+            modules_target_fingerprint(&fingerprints, &config_hash, &manifest_c_sources);
+        // A real rebuild can be interrupted, so retire the stamp before
+        // touching the output. A half-finished artifact never looks current.
+        let _ = fs::remove_file(&stamp_path);
+        timings.record_cache_hit(&output_path.display().to_string(), false);
+        for module in &fingerprints {
+            timings.record_module_cache_hit(
+                &module.name,
+                !invalidation.recompiled_paths().contains(&module.path),
+            );
+        }
+        if explain {
+            let report = BuildManifest {
+                target: output_path.clone(),
+                config_hash: config_hash.clone(),
+                target_fingerprint: fingerprint.clone(),
+                link_fingerprint: fingerprint.clone(),
+                modules: fingerprints.clone(),
+                objects: Vec::new(),
+                c_sources: manifest_c_sources.clone(),
+            };
+            print_explain(&report, &invalidation, false);
+        }
 
         let (c_path, temporary) = match emit_c {
             Some(emit_c) => (emit_c.to_path_buf(), false),
             None => (temporary_c_path(), true),
         };
 
-        if (!temporary || !up_to_date)
-            && let Err(error) = fs::write(&c_path, &c_source)
-        {
+        if let Err(error) = fs::write(&c_path, &c_source) {
             eprintln!("loi: {}: {error}", c_path.display());
             process::exit(1);
         }
@@ -3543,10 +3860,6 @@ fn build_source(
                     process::exit(1);
                 }
             }
-        }
-
-        if up_to_date {
-            return;
         }
 
         let exe_link_context;
@@ -3605,7 +3918,17 @@ fn build_source(
             let _ = fs::remove_file(&c_path);
         }
 
-        let _ = fs::write(&stamp_path, stamp_contents(&fingerprint, emit_c));
+        let _ = write_atomic(&stamp_path, &stamp_contents(&fingerprint, emit_c));
+        let manifest = BuildManifest {
+            target: output_path,
+            config_hash,
+            target_fingerprint: fingerprint.clone(),
+            link_fingerprint: fingerprint,
+            modules: fingerprints,
+            objects: Vec::new(),
+            c_sources: manifest_c_sources,
+        };
+        let _ = write_build_manifest(&manifest_path, &manifest);
         return;
     }
 
@@ -3655,6 +3978,111 @@ fn build_source(
         let owned = (before..registry.modules.len()).collect::<HashSet<usize>>();
         roots.push((input_path.clone(), owned, source));
     }
+
+    let output_path = output
+        .map(Path::to_path_buf)
+        .expect("multi-file build requires '-o OUTPUT'");
+    ensure_distinct_output(primary_path, &output_path);
+    let module_keys = registry
+        .modules
+        .iter()
+        .map(|module| canonical_key(&module.path))
+        .collect::<Vec<_>>();
+    let fingerprints = compute_module_fingerprints(&registry.modules);
+    let config_hash = build_config_hash(
+        primary_path,
+        &output_path,
+        obj_dir,
+        &compiler,
+        archiver.as_ref(),
+        kind,
+        profile,
+        cc_flags,
+        arena_size,
+        lib_dirs,
+        auto_c_source,
+        c_sources,
+        emit_c,
+        emit_h,
+        emit_ir,
+        source_map,
+    );
+    let manifest_path = multi_build_manifest_path(primary_path, Some(&output_path), obj_dir);
+    let old_manifest = read_build_manifest(&manifest_path);
+
+    let mut required_outputs = Vec::new();
+    match kind {
+        BuildKind::Exe | BuildKind::Library => required_outputs.push(output_path.clone()),
+        BuildKind::Object => {
+            if let Some(manifest) = &old_manifest {
+                required_outputs.extend(
+                    manifest
+                        .objects
+                        .iter()
+                        .map(|object| object.object_path.clone()),
+                );
+            }
+        }
+    }
+    required_outputs.extend(emit_h.map(Path::to_path_buf));
+    required_outputs.extend(emit_ir.map(Path::to_path_buf));
+    let fast_hit = !rebuild
+        && old_manifest.as_ref().is_some_and(|manifest| {
+            if !manifest_fast_hit(manifest, &config_hash, &required_outputs) {
+                return false;
+            }
+            if manifest.objects.is_empty()
+                || !manifest
+                    .objects
+                    .iter()
+                    .all(|object| object.object_path.is_file())
+            {
+                return false;
+            }
+            let expected =
+                modules_target_fingerprint(&manifest.modules, &config_hash, &manifest.c_sources);
+            manifest.target_fingerprint == expected
+        });
+    if fast_hit {
+        let manifest = old_manifest.as_ref().expect("fast hit needs a manifest");
+        let invalidation = compute_invalidation(Some(manifest), &manifest.modules, false);
+        timings.mark("manifest-check");
+        timings.record_cache_hit(&output_path.display().to_string(), true);
+        for module in &manifest.modules {
+            timings.record_module_cache_hit(&module.name, true);
+        }
+        if explain {
+            print_explain(manifest, &invalidation, true);
+            eprintln!("  objects: {} reused, 0 recompiled", manifest.objects.len());
+            eprintln!("  linker: skipped (objects and link inputs unchanged)");
+        }
+        if graph || why.is_some() {
+            print_module_graph(&manifest.modules);
+        }
+        if let Some(needle) = why {
+            print_why(manifest, &invalidation, needle);
+        }
+        timings.finish("cache-hit");
+        return;
+    }
+
+    let config_changed = old_manifest
+        .as_ref()
+        .is_some_and(|manifest| manifest.config_hash != config_hash);
+    let invalidation = compute_invalidation(old_manifest.as_ref(), &fingerprints, config_changed);
+    // Retire the manifest before any artifact is rebuilt. If the build is
+    // interrupted, the next invocation cannot treat the old state as current.
+    let _ = fs::remove_file(&manifest_path);
+    if graph {
+        print_module_graph(&fingerprints);
+    }
+    if let Some(needle) = why
+        && let Some(manifest) = &old_manifest
+    {
+        print_why(manifest, &invalidation, needle);
+    }
+    timings.mark("manifest-check");
+
     let (merged_items, names_by_module) = resolve_and_flatten(&registry, diagnostics);
     let mut units: Vec<(PathBuf, HashSet<String>, String)> = Vec::new();
     for (input_path, owned, source) in &roots {
@@ -3703,9 +4131,13 @@ fn build_source(
         lib_dirs,
         diagnostics,
     );
+    let manifest_c_sources = link_sources
+        .iter()
+        .filter_map(|path| hash_file_bytes(path).map(|hash| (path.clone(), hash)))
+        .collect::<Vec<_>>();
 
     timings.mark("codegen");
-    
+
     // Prepare compilation jobs
     struct CompileJob {
         input_path: PathBuf,
@@ -3715,20 +4147,48 @@ fn build_source(
         c_path: PathBuf,
     }
     let mut jobs_list: Vec<CompileJob> = Vec::new();
-    for (input_path, defined, _source) in &units {
+    let mut all_objects: Vec<BuildObject> = Vec::new();
+    let mut reused_objects = 0usize;
+    let root_module_keys = roots
+        .iter()
+        .map(|(_, owned, _)| {
+            let mut keys = owned
+                .iter()
+                .map(|id| module_keys[*id].clone())
+                .collect::<Vec<_>>();
+            keys.sort();
+            keys
+        })
+        .collect::<Vec<_>>();
+    let unit_instance_names = units
+        .iter()
+        .map(|(_, defined, _)| {
+            let mut names = instance_bases
+                .iter()
+                .filter(|entry| defined.contains(entry.1.as_str()))
+                .map(|(instance, _)| instance.clone())
+                .collect::<Vec<_>>();
+            names.sort();
+            names
+        })
+        .collect::<Vec<_>>();
+    let old_objects = old_manifest
+        .as_ref()
+        .map(|manifest| {
+            manifest
+                .objects
+                .iter()
+                .map(|object| (object.key.clone(), object.clone()))
+                .collect::<HashMap<_, _>>()
+        })
+        .unwrap_or_default();
+    for (index, (input_path, defined, _source)) in units.iter().enumerate() {
         let mut unit_defined = defined.clone();
         for (instance, base) in &instance_bases {
             if defined.contains(base) {
                 unit_defined.insert(instance.clone());
             }
         }
-        let c_source = match loi::generate_c_subset(&merged, source_map, &unit_defined) {
-            Ok(c_source) => c_source,
-            Err(error) => {
-                eprintln!("loi: {}: {error}", input_path.display());
-                process::exit(1);
-            }
-        };
 
         let base_stem = input_path
             .file_stem()
@@ -3758,6 +4218,51 @@ fn build_source(
         };
         ensure_distinct_output(input_path, &object_path);
 
+        let key = unit_key(input_path, &root_module_keys[index]);
+        let fingerprint = unit_fingerprint(
+            &config_hash,
+            input_path,
+            &root_module_keys[index],
+            &unit_instance_names[index],
+            &fingerprints,
+        );
+        all_objects.push(BuildObject {
+            key: key.clone(),
+            object_path: object_path.clone(),
+            fingerprint: fingerprint.clone(),
+        });
+        // Reuse the object when its unit fingerprint and path are unchanged and
+        // the artifact is still on disk. The C source is not regenerated.
+        let reuse = !rebuild
+            && old_objects.get(&key).is_some_and(|old| {
+                old.fingerprint == fingerprint
+                    && old.object_path == object_path
+                    && object_path.is_file()
+            });
+        if reuse {
+            reused_objects += 1;
+            if !header_path.is_file() {
+                ensure_distinct_output(input_path, &header_path);
+                match loi::generate_header_named(&merged, None, Some(header_path.as_path())) {
+                    Ok(header) => {
+                        let _ = fs::write(&header_path, &header);
+                    }
+                    Err(error) => {
+                        eprintln!("loi: {}: {error}", input_path.display());
+                        process::exit(1);
+                    }
+                }
+            }
+            continue;
+        }
+
+        let c_source = match loi::generate_c_subset(&merged, source_map, &unit_defined) {
+            Ok(c_source) => c_source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
         let c_path = temporary_c_path();
 
         ensure_distinct_output(input_path, &header_path);
@@ -3790,61 +4295,71 @@ fn build_source(
     let jobs_count = jobs;
     let profile_flag = profile.map(|p| p.cc_flag());
     let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
-    
+
     // Split jobs into chunks for each thread
-    let chunk_size = (jobs_list.len() + jobs_count - 1) / jobs_count.max(1);
     let mut handles = Vec::new();
-    for chunk in jobs_list.chunks(chunk_size) {
-        let chunk: Vec<CompileJob> = chunk.iter().map(|j| CompileJob {
-            input_path: j.input_path.clone(),
-            c_source: j.c_source.clone(),
-            object_path: j.object_path.clone(),
-            header_path: j.header_path.clone(),
-            c_path: j.c_path.clone(),
-        }).collect();
-        let compiler = compiler.clone();
-        let cc_flags = cc_flags.to_vec();
-        let profile_flag = profile_flag.clone();
-        let arena_flag = arena_flag.clone();
-        let tx = tx.clone();
-        handles.push(std::thread::spawn(move || {
-            for job in chunk {
-                // Write C source
-                if let Err(error) = fs::write(&job.c_path, &job.c_source) {
-                    let _ = tx.send(Err(format!("loi: {}: {error}", job.c_path.display())));
-                    return;
+    if !jobs_list.is_empty() {
+        let chunk_size = (jobs_list.len() + jobs_count - 1) / jobs_count.max(1);
+        for chunk in jobs_list.chunks(chunk_size) {
+            let chunk: Vec<CompileJob> = chunk
+                .iter()
+                .map(|j| CompileJob {
+                    input_path: j.input_path.clone(),
+                    c_source: j.c_source.clone(),
+                    object_path: j.object_path.clone(),
+                    header_path: j.header_path.clone(),
+                    c_path: j.c_path.clone(),
+                })
+                .collect();
+            let compiler = compiler.clone();
+            let cc_flags = cc_flags.to_vec();
+            let arena_flag = arena_flag.clone();
+            let tx = tx.clone();
+            handles.push(std::thread::spawn(move || {
+                for job in chunk {
+                    // Write C source
+                    if let Err(error) = fs::write(&job.c_path, &job.c_source) {
+                        let _ = tx.send(Err(format!("loi: {}: {error}", job.c_path.display())));
+                        return;
+                    }
+
+                    // Compile
+                    let mut command = compiler.command();
+                    command.arg("-std=c11");
+                    if let Some(flag) = &profile_flag {
+                        command.arg(flag);
+                    }
+                    if let Some(flag) = &arena_flag {
+                        command.arg(flag);
+                    }
+                    for flag in &cc_flags {
+                        command.arg(flag);
+                    }
+                    command
+                        .arg("-c")
+                        .arg("-o")
+                        .arg(&job.object_path)
+                        .arg(&job.c_path);
+                    if !run_tool(&compiler, "C compiler", &mut command) {
+                        let _ = tx.send(Err(format!(
+                            "loi: failed to compile {}",
+                            job.input_path.display()
+                        )));
+                        return;
+                    }
+                    let _ = fs::remove_file(&job.c_path);
+                    let _ = tx.send(Ok(job.object_path));
                 }
-                
-                // Compile
-                let mut command = compiler.command();
-                command.arg("-std=c11");
-                if let Some(flag) = &profile_flag {
-                    command.arg(flag);
-                }
-                if let Some(flag) = &arena_flag {
-                    command.arg(flag);
-                }
-                for flag in &cc_flags {
-                    command.arg(flag);
-                }
-                command.arg("-c").arg("-o").arg(&job.object_path).arg(&job.c_path);
-                if !run_tool(&compiler, "C compiler", &mut command) {
-                    let _ = tx.send(Err(format!("loi: failed to compile {}", job.input_path.display())));
-                    return;
-                }
-                let _ = fs::remove_file(&job.c_path);
-                let _ = tx.send(Ok(job.object_path));
-            }
-        }));
+            }));
+        }
     }
     drop(tx);
-    
-    let mut object_files = Vec::new();
+
     let mut failed = false;
     for result in rx {
-        match result {
-            Ok(obj) => object_files.push(obj),
-            Err(e) => { eprintln!("{e}"); failed = true; }
+        if let Err(e) = result {
+            eprintln!("{e}");
+            failed = true;
         }
     }
     for h in handles {
@@ -3853,6 +4368,11 @@ fn build_source(
     if failed {
         process::exit(1);
     }
+    // Objects are linked in unit order, which is stable across runs.
+    let object_files = all_objects
+        .iter()
+        .map(|object| object.object_path.clone())
+        .collect::<Vec<_>>();
 
     let compile_dur = compile_start.elapsed();
     if timings.enabled {
@@ -3867,41 +4387,60 @@ fn build_source(
         process::exit(2);
     }
 
+    let link_fp = link_fingerprint(
+        kind,
+        &config_hash,
+        &all_objects,
+        &manifest_c_sources,
+        &output_path,
+    );
+    // The linker only needs to run when an object was recompiled or a link
+    // input changed. A pure reuse build leaves the existing output in place.
+    let link_reusable = !rebuild
+        && jobs_list.is_empty()
+        && old_manifest
+            .as_ref()
+            .is_some_and(|manifest| manifest.link_fingerprint == link_fp)
+        && (kind == BuildKind::Object || output_path.is_file());
+
     match kind {
         BuildKind::Exe => {
             let output_path = output
                 .map(Path::to_path_buf)
                 .expect("multi-file exe requires -o");
             ensure_distinct_output(primary_path, &output_path);
-
-            let mut command = compiler.command();
-            command.arg("-std=c11");
-            if let Some(flag) = &profile_flag {
-                command.arg(flag);
+            if link_reusable {
+                timings.mark("link");
+            } else {
+                let mut command = compiler.command();
+                command.arg("-std=c11");
+                if let Some(flag) = &profile_flag {
+                    command.arg(flag);
+                }
+                if let Some(flag) = &arena_flag {
+                    command.arg(flag);
+                }
+                command.arg("-o").arg(&output_path);
+                for obj in &object_files {
+                    command.arg(obj);
+                }
+                for source in &link_sources {
+                    command.arg(source);
+                }
+                // Linker inputs (notably `-l` flags) must follow the objects.
+                for flag in cc_flags {
+                    command.arg(flag);
+                }
+                command.arg("-lm");
+                let link_context = LinkContext {
+                    extern_flows: extern_flows.clone(),
+                    options: diagnostics,
+                };
+                if !run_c_link(&compiler, &mut command, &link_context) {
+                    process::exit(1);
+                }
+                timings.mark("link");
             }
-            if let Some(flag) = &arena_flag {
-                command.arg(flag);
-            }
-            command.arg("-o").arg(&output_path);
-            for obj in &object_files {
-                command.arg(obj);
-            }
-            for source in &link_sources {
-                command.arg(source);
-            }
-            // Linker inputs (notably `-l` flags) must follow the objects.
-            for flag in cc_flags {
-                command.arg(flag);
-            }
-            command.arg("-lm");
-            let link_context = LinkContext {
-                extern_flows: extern_flows.clone(),
-                options: diagnostics,
-            };
-            if !run_c_link(&compiler, &mut command, &link_context) {
-                process::exit(1);
-            }
-            timings.mark("link");
         }
         BuildKind::Object => {
             // One object per input was written to the object directory (or
@@ -3916,20 +4455,64 @@ fn build_source(
                 eprintln!("loi: archiver not configured");
                 process::exit(1);
             };
-            let archived = {
-                let mut command = archiver.command();
-                command.arg("rcs").arg(&output_path);
-                for obj in &object_files {
-                    command.arg(obj);
+            if link_reusable {
+                timings.mark("link");
+            } else {
+                let archived = {
+                    let mut command = archiver.command();
+                    command.arg("rcs").arg(&output_path);
+                    for obj in &object_files {
+                        command.arg(obj);
+                    }
+                    run_tool(archiver, "archiver", &mut command)
+                };
+                if !archived {
+                    process::exit(1);
                 }
-                run_tool(archiver, "archiver", &mut command)
-            };
-            if !archived {
-                process::exit(1);
+                timings.mark("link");
             }
-            timings.mark("link");
         }
     }
+    if explain {
+        let report = BuildManifest {
+            target: output_path.clone(),
+            config_hash: config_hash.clone(),
+            target_fingerprint: modules_target_fingerprint(
+                &fingerprints,
+                &config_hash,
+                &manifest_c_sources,
+            ),
+            link_fingerprint: link_fp.clone(),
+            modules: fingerprints.clone(),
+            objects: all_objects.clone(),
+            c_sources: manifest_c_sources.clone(),
+        };
+        print_explain(&report, &invalidation, false);
+        eprintln!(
+            "  objects: {reused_objects} reused, {} recompiled",
+            jobs_list.len()
+        );
+        eprintln!(
+            "  linker: {}",
+            if link_reusable {
+                "skipped (objects and link inputs unchanged)"
+            } else {
+                "ran"
+            }
+        );
+    }
+    let target_fingerprint =
+        modules_target_fingerprint(&fingerprints, &config_hash, &manifest_c_sources);
+    let manifest = BuildManifest {
+        target: output_path,
+        config_hash,
+        target_fingerprint,
+        link_fingerprint: link_fp,
+        modules: fingerprints,
+        objects: all_objects,
+        c_sources: manifest_c_sources,
+    };
+    let _ = write_build_manifest(&manifest_path, &manifest);
     timings.finish("done");
 }
 
@@ -4564,69 +5147,6 @@ fn run_tool(tool: &Tool, description: &str, command: &mut Command) -> bool {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_fingerprint(
-    loi_sources: &[(PathBuf, String)],
-    compiler: &Tool,
-    archiver: Option<&Tool>,
-    kind: BuildKind,
-    profile: Option<BuildProfile>,
-    cc_flags: &[String],
-    c_sources: &[PathBuf],
-    arena_size: Option<u64>,
-) -> String {
-    let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    mix(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
-    mix_tool(&mut hash, compiler);
-    mix(
-        &mut hash,
-        &[match kind {
-            BuildKind::Exe => 0,
-            BuildKind::Object => 1,
-            BuildKind::Library => 2,
-        }],
-    );
-    mix(
-        &mut hash,
-        &[match profile {
-            None => 0,
-            Some(BuildProfile::Debug) => 1,
-            Some(BuildProfile::O0) => 2,
-            Some(BuildProfile::O1) => 3,
-            Some(BuildProfile::O2) => 4,
-            Some(BuildProfile::Release) => 5,
-            Some(BuildProfile::O3) => 6,
-            Some(BuildProfile::Os) => 7,
-            Some(BuildProfile::Size) => 8,
-            Some(BuildProfile::Oz) => 9,
-        }],
-    );
-    for flag in cc_flags {
-        mix(&mut hash, flag.as_bytes());
-    }
-    for source in c_sources {
-        mix(&mut hash, source.to_string_lossy().as_bytes());
-        if let Ok(contents) = fs::read(source) {
-            mix(&mut hash, &contents);
-        }
-    }
-    if let Some(size) = arena_size {
-        mix(&mut hash, &size.to_le_bytes());
-    }
-    if let Some(archiver) = archiver {
-        mix_tool(&mut hash, archiver);
-    }
-    // Hash Loi source files directly for deterministic, source-level fingerprints.
-    // Sort by path for determinism.
-    let mut sorted_sources = loi_sources.to_vec();
-    sorted_sources.sort_by_key(|(path, _)| path.clone());
-    for (path, source) in sorted_sources {
-        mix(&mut hash, path.to_string_lossy().as_bytes());
-        mix(&mut hash, source.as_bytes());
-    }
-    format!("{hash:016x}")
-}
-
 fn mix_tool(hash: &mut u64, tool: &Tool) {
     mix(hash, tool.program.to_string_lossy().as_bytes());
     mix(hash, &(tool.args.len() as u64).to_le_bytes());
@@ -4717,6 +5237,1073 @@ fn decode_stamp_path(text: &str) -> Option<PathBuf> {
         });
     }
     Some(PathBuf::from(decoded))
+}
+
+fn mix_path(hash: &mut u64, path: &Path) {
+    mix(hash, path.to_string_lossy().as_bytes());
+}
+
+fn hash_text(text: &str) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, text.as_bytes());
+    format!("{hash:016x}")
+}
+
+fn hash_file_bytes(path: &Path) -> Option<String> {
+    let bytes = fs::read(path).ok()?;
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, &bytes);
+    Some(format!("{hash:016x}"))
+}
+
+/// Span-free rendering of a Loi type. Spans are diagnostic metadata, so a
+/// whitespace edit must not look like an interface change.
+fn hash_type_text(ty: &loi::Type, out: &mut String) {
+    use loi::Type;
+    match ty {
+        Type::Named(name, _) => {
+            out.push('n');
+            out.push_str(name);
+        }
+        Type::Slice(inner, _) => {
+            out.push('[');
+            hash_type_text(inner, out);
+            out.push(']');
+        }
+        Type::Never(_) => out.push('!'),
+        Type::Generic(name, args, _) => {
+            out.push('g');
+            out.push_str(name);
+            out.push('<');
+            for arg in args {
+                hash_type_text(arg, out);
+                out.push(',');
+            }
+            out.push('>');
+        }
+        Type::Callback { params, result, .. } => {
+            out.push('c');
+            out.push('(');
+            for param in params {
+                hash_type_text(param, out);
+                out.push(',');
+            }
+            out.push_str(")=>");
+            match result {
+                Some(result) => hash_type_text(result, out),
+                None => out.push_str("void"),
+            }
+        }
+    }
+}
+
+fn type_fingerprint_text(ty: &loi::Type) -> String {
+    let mut out = String::new();
+    hash_type_text(ty, &mut out);
+    out
+}
+
+fn hash_with_block(attrs: Option<&loi::WithBlock>, out: &mut String) {
+    let Some(block) = attrs else {
+        return;
+    };
+    out.push('{');
+    for attr in &block.attrs {
+        out.push_str(&attr.key);
+        out.push('=');
+        out.push_str(&attr.value.to_string());
+        out.push(';');
+    }
+    out.push('}');
+}
+
+fn hash_type_params(params: &[loi::TypeParam], out: &mut String) {
+    for param in params {
+        out.push_str(&param.name);
+        out.push(':');
+        for bound in &param.bounds {
+            out.push_str(&bound.to_string());
+            out.push('+');
+        }
+        out.push(';');
+    }
+}
+
+fn hash_import_surface(kind: &loi::ImportKind, out: &mut String) {
+    use loi::ImportKind;
+    match kind {
+        ImportKind::Path { path, alias, .. } => {
+            out.push_str("path:");
+            out.push_str(path);
+            if let Some(alias) = alias {
+                out.push_str(" as ");
+                out.push_str(&alias.name);
+            }
+        }
+        ImportKind::Logical { segments, alias } => {
+            out.push_str("logical:");
+            for (index, segment) in segments.iter().enumerate() {
+                if index > 0 {
+                    out.push_str("::");
+                }
+                out.push_str(&segment.name);
+            }
+            if let Some(alias) = alias {
+                out.push_str(" as ");
+                out.push_str(&alias.name);
+            }
+        }
+        ImportKind::Group { base, items } => {
+            out.push_str("group:");
+            for (index, segment) in base.iter().enumerate() {
+                if index > 0 {
+                    out.push_str("::");
+                }
+                out.push_str(&segment.name);
+            }
+            out.push_str("::{");
+            for item in items {
+                out.push_str(&item.name.name);
+                if let Some(alias) = &item.alias {
+                    out.push_str(" as ");
+                    out.push_str(&alias.name);
+                }
+                out.push(',');
+            }
+            out.push('}');
+        }
+    }
+}
+
+/// Hash only the declarations another module can observe. Function bodies are
+/// excluded unless the body itself is observable: `comptime` flows are folded
+/// at their call sites and generic templates are instantiated by consumers.
+fn module_interface_hash(module: &LoadedModule) -> String {
+    let mut out = String::new();
+    out.push_str(&module.name);
+    out.push('\n');
+    for item in &module.items {
+        match item {
+            loi::Item::Import(decl) => {
+                if decl.public {
+                    out.push_str("open-import ");
+                    hash_import_surface(&decl.kind, &mut out);
+                    out.push('\n');
+                }
+            }
+            loi::Item::Interface(decl) if decl.visibility == loi::Visibility::Visible => {
+                out.push_str("shape ");
+                out.push_str(&decl.name);
+                out.push('<');
+                hash_type_params(&decl.type_params, &mut out);
+                out.push_str("> {");
+                for field in &decl.fields {
+                    out.push_str(&field.name);
+                    out.push(':');
+                    out.push_str(&type_fingerprint_text(&field.ty));
+                    if let Some(default) = &field.default {
+                        out.push('=');
+                        out.push_str(&format!("{default:?}"));
+                    }
+                    out.push(';');
+                }
+                hash_with_block(decl.with_attrs.as_ref(), &mut out);
+                out.push_str("}\n");
+            }
+            loi::Item::Mark(decl) if decl.visibility == loi::Visibility::Visible => {
+                out.push_str("mark ");
+                out.push_str(&decl.name);
+                out.push('[');
+                for variant in &decl.variants {
+                    out.push_str(&variant.name);
+                    out.push(',');
+                }
+                hash_with_block(decl.with_attrs.as_ref(), &mut out);
+                out.push_str("]\n");
+            }
+            loi::Item::Choice(decl) if decl.visibility == loi::Visibility::Visible => {
+                out.push_str("choice ");
+                out.push_str(&decl.name);
+                out.push('[');
+                for variant in &decl.variants {
+                    out.push_str(&variant.name);
+                    out.push(':');
+                    out.push_str(&type_fingerprint_text(&variant.ty));
+                    out.push(',');
+                }
+                hash_with_block(decl.with_attrs.as_ref(), &mut out);
+                out.push_str("]\n");
+            }
+            loi::Item::Opaque(decl) if decl.visibility == loi::Visibility::Visible => {
+                out.push_str("opaque ");
+                out.push_str(&decl.name);
+                hash_with_block(decl.with_attrs.as_ref(), &mut out);
+                out.push('\n');
+            }
+            loi::Item::Global(decl) if decl.visibility == loi::Visibility::Visible => {
+                out.push_str(if decl.mutable { "var " } else { "let " });
+                out.push_str(&decl.name);
+                out.push(':');
+                if let Some(ty) = &decl.ty {
+                    out.push_str(&type_fingerprint_text(ty));
+                }
+                out.push('=');
+                out.push_str(&format!("{:?}", decl.value));
+                hash_with_block(decl.with_attrs.as_ref(), &mut out);
+                out.push('\n');
+            }
+            loi::Item::Function(decl) if decl.visibility == loi::Visibility::Visible => {
+                out.push_str("flow ");
+                out.push_str(&decl.name);
+                out.push('<');
+                hash_type_params(&decl.type_params, &mut out);
+                out.push_str(">(");
+                for param in &decl.params {
+                    out.push_str(match param.direction {
+                        loi::Direction::In => "in:",
+                        loi::Direction::Out => "out:",
+                        loi::Direction::Inout => "inout:",
+                    });
+                    if param.variadic {
+                        out.push_str("...");
+                    }
+                    out.push_str(&param.name);
+                    out.push(':');
+                    out.push_str(&type_fingerprint_text(&param.ty));
+                    out.push(',');
+                }
+                out.push_str(")=>");
+                if let Some(ret) = &decl.return_type {
+                    out.push_str(&type_fingerprint_text(ret));
+                } else {
+                    out.push_str("void");
+                }
+                if decl.comptime {
+                    out.push_str(" comptime");
+                }
+                if decl.pure {
+                    out.push_str(" pure");
+                }
+                if decl.io {
+                    out.push_str(" io");
+                }
+                if decl.allocates {
+                    out.push_str(" alloc");
+                }
+                if decl.external {
+                    out.push_str(" extern");
+                }
+                if let Some(link_name) = &decl.link_name {
+                    out.push_str(" as ");
+                    out.push_str(link_name);
+                }
+                hash_with_block(decl.with_attrs.as_ref(), &mut out);
+                // Constant-folded and generic bodies are visible to consumers.
+                if decl.comptime || !decl.type_params.is_empty() {
+                    out.push_str(" body=");
+                    out.push_str(&format!("{:?}", decl.body));
+                }
+                out.push('\n');
+            }
+            _ => {}
+        }
+    }
+    hash_text(&out)
+}
+
+/// Direct module dependencies from the real resolver's bookkeeping. `imports`
+/// holds module imports and `imported_items` holds `import module::item`
+/// bindings; both are already resolved to module ids, so this does not add a
+/// second resolver.
+fn module_dependency_ids(modules: &[LoadedModule], id: usize) -> Vec<usize> {
+    let mut deps = HashSet::new();
+    for (_, child, _) in &modules[id].imports {
+        if *child != id {
+            deps.insert(*child);
+        }
+    }
+    for (_, _, parent, _) in &modules[id].imported_items {
+        if *parent != id {
+            deps.insert(*parent);
+        }
+    }
+    let mut deps = deps.into_iter().collect::<Vec<_>>();
+    deps.sort_by(|left, right| {
+        modules[*left]
+            .name
+            .cmp(&modules[*right].name)
+            .then_with(|| modules[*left].path.cmp(&modules[*right].path))
+    });
+    deps
+}
+
+fn module_surface_hash(
+    id: usize,
+    deps: &[Vec<usize>],
+    local: &[String],
+    keys: &[PathBuf],
+    memo: &mut [Option<String>],
+    visiting: &mut [bool],
+) -> String {
+    if let Some(hash) = &memo[id] {
+        return hash.clone();
+    }
+    if visiting[id] {
+        // The real resolver reports import cycles; stay deterministic and
+        // conservative if a malformed graph reaches this point.
+        return local[id].clone();
+    }
+    visiting[id] = true;
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, local[id].as_bytes());
+    let mut ordered = deps[id].clone();
+    ordered.sort_by_key(|dep| keys[*dep].clone());
+    for dep in ordered {
+        mix_path(&mut hash, &keys[dep]);
+        mix(
+            &mut hash,
+            module_surface_hash(dep, deps, local, keys, memo, visiting).as_bytes(),
+        );
+    }
+    visiting[id] = false;
+    let hash = format!("{hash:016x}");
+    memo[id] = Some(hash.clone());
+    hash
+}
+
+fn compute_module_fingerprints(modules: &[LoadedModule]) -> Vec<ModuleFingerprint> {
+    let keys = modules
+        .iter()
+        .map(|module| canonical_key(&module.path))
+        .collect::<Vec<_>>();
+    let deps = (0..modules.len())
+        .map(|id| module_dependency_ids(modules, id))
+        .collect::<Vec<_>>();
+    let local = modules
+        .iter()
+        .map(module_interface_hash)
+        .collect::<Vec<_>>();
+    let mut memo = vec![None; modules.len()];
+    let mut visiting = vec![false; modules.len()];
+    let mut fingerprints = Vec::with_capacity(modules.len());
+    for (id, module) in modules.iter().enumerate() {
+        let surface_hash = module_surface_hash(id, &deps, &local, &keys, &mut memo, &mut visiting);
+        fingerprints.push(ModuleFingerprint {
+            name: module.name.clone(),
+            path: keys[id].clone(),
+            source_hash: hash_text(&module.source),
+            interface_hash: local[id].clone(),
+            surface_hash,
+            direct_deps: deps[id].iter().map(|dep| keys[*dep].clone()).collect(),
+        });
+    }
+    fingerprints.sort_by(|left, right| left.path.cmp(&right.path));
+    fingerprints
+}
+
+fn tool_metadata(hash: &mut u64, tool: &Tool) {
+    mix_tool(hash, tool);
+}
+
+/// Fingerprint everything except module sources: tools, target identity,
+/// import roots and output-selection flags. If this changes, every cached
+/// module is invalid.
+#[allow(clippy::too_many_arguments)]
+fn build_config_hash(
+    primary: &Path,
+    output: &Path,
+    obj_dir: Option<&Path>,
+    compiler: &Tool,
+    archiver: Option<&Tool>,
+    kind: BuildKind,
+    profile: Option<BuildProfile>,
+    cc_flags: &[String],
+    arena_size: Option<u64>,
+    lib_dirs: &[PathBuf],
+    auto_c_source: bool,
+    c_sources: &[PathBuf],
+    emit_c: Option<&Path>,
+    emit_h: Option<&Path>,
+    emit_ir: Option<&Path>,
+    source_map: Option<&Path>,
+) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
+    // The package version does not change between local rebuilds, so include
+    // the running compiler binary's identity too. Otherwise a compiler change
+    // could silently reuse an artifact produced by the previous binary.
+    if let Ok(exe) = env::current_exe() {
+        mix_path(&mut hash, &exe);
+        if let Ok(metadata) = fs::metadata(&exe) {
+            mix(&mut hash, &metadata.len().to_le_bytes());
+            if let Ok(modified) = metadata.modified()
+                && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                mix(&mut hash, &duration.as_nanos().to_le_bytes());
+            }
+        }
+    }
+    mix_path(&mut hash, primary);
+    mix_path(&mut hash, output);
+    if let Some(obj_dir) = obj_dir {
+        mix_path(&mut hash, obj_dir);
+    }
+    tool_metadata(&mut hash, compiler);
+    if let Some(archiver) = archiver {
+        tool_metadata(&mut hash, archiver);
+    }
+    mix(
+        &mut hash,
+        &[match kind {
+            BuildKind::Exe => 0,
+            BuildKind::Object => 1,
+            BuildKind::Library => 2,
+        }],
+    );
+    mix(
+        &mut hash,
+        &[match profile {
+            None => 0,
+            Some(BuildProfile::Debug) => 1,
+            Some(BuildProfile::O0) => 2,
+            Some(BuildProfile::O1) => 3,
+            Some(BuildProfile::O2) => 4,
+            Some(BuildProfile::Release) => 5,
+            Some(BuildProfile::O3) => 6,
+            Some(BuildProfile::Os) => 7,
+            Some(BuildProfile::Size) => 8,
+            Some(BuildProfile::Oz) => 9,
+        }],
+    );
+    for flag in cc_flags {
+        mix(&mut hash, flag.as_bytes());
+    }
+    if let Some(size) = arena_size {
+        mix(&mut hash, &size.to_le_bytes());
+    }
+    let mut roots = lib_dirs.to_vec();
+    roots.sort();
+    for root in roots {
+        mix_path(&mut hash, &root);
+    }
+    mix(&mut hash, &[auto_c_source as u8]);
+    for source in c_sources {
+        mix_path(&mut hash, source);
+        if let Some(content_hash) = hash_file_bytes(source) {
+            mix(&mut hash, content_hash.as_bytes());
+        }
+    }
+    for path in [emit_c, emit_h, emit_ir, source_map].into_iter().flatten() {
+        mix_path(&mut hash, path);
+    }
+    format!("{hash:016x}")
+}
+
+fn unit_key(input_path: &Path, module_paths: &[PathBuf]) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix_path(&mut hash, input_path);
+    let mut sorted = module_paths.to_vec();
+    sorted.sort();
+    sorted.dedup();
+    for path in sorted {
+        mix(&mut hash, &[0u8]);
+        mix_path(&mut hash, &path);
+    }
+    format!("{hash:016x}")
+}
+
+/// Fingerprint one translation unit for artifact reuse.
+///
+/// A unit's generated C depends on its own module bodies, the interfaces of
+/// every module in the merged program, and the monomorphized instances that
+/// are assigned to it. Private body edits in modules it does not own therefore
+/// do not invalidate its object, while any interface edit does.
+fn unit_fingerprint(
+    config_hash: &str,
+    input_path: &Path,
+    owned_keys: &[PathBuf],
+    instances: &[String],
+    modules: &[ModuleFingerprint],
+) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, config_hash.as_bytes());
+    mix_path(&mut hash, input_path);
+    let mut modules = modules.to_vec();
+    modules.sort_by(|left, right| left.path.cmp(&right.path));
+    for module in &modules {
+        mix_path(&mut hash, &module.path);
+        mix(&mut hash, module.interface_hash.as_bytes());
+        if owned_keys.contains(&module.path) {
+            mix(&mut hash, module.source_hash.as_bytes());
+        }
+    }
+    let mut instances = instances.to_vec();
+    instances.sort();
+    for instance in &instances {
+        mix(&mut hash, instance.as_bytes());
+    }
+    format!("{hash:016x}")
+}
+
+fn link_fingerprint(
+    kind: BuildKind,
+    config_hash: &str,
+    objects: &[BuildObject],
+    c_sources: &[(PathBuf, String)],
+    output: &Path,
+) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, config_hash.as_bytes());
+    mix(
+        &mut hash,
+        &[match kind {
+            BuildKind::Exe => 0,
+            BuildKind::Object => 1,
+            BuildKind::Library => 2,
+        }],
+    );
+    mix_path(&mut hash, output);
+    let mut objects = objects.to_vec();
+    objects.sort_by(|left, right| left.object_path.cmp(&right.object_path));
+    for object in &objects {
+        mix_path(&mut hash, &object.object_path);
+        mix(&mut hash, object.fingerprint.as_bytes());
+    }
+    let mut c_sources = c_sources.to_vec();
+    c_sources.sort_by(|left, right| left.0.cmp(&right.0));
+    for (path, source_hash) in &c_sources {
+        mix_path(&mut hash, path);
+        mix(&mut hash, source_hash.as_bytes());
+    }
+    format!("{hash:016x}")
+}
+
+/// Target fingerprint derived from the manifest itself, so the no-op path can
+/// recompute it without parsing or regenerating C.
+fn modules_target_fingerprint(
+    modules: &[ModuleFingerprint],
+    config_hash: &str,
+    c_sources: &[(PathBuf, String)],
+) -> String {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    mix(&mut hash, config_hash.as_bytes());
+    let mut modules = modules.to_vec();
+    modules.sort_by(|left, right| left.path.cmp(&right.path));
+    for module in &modules {
+        mix_path(&mut hash, &module.path);
+        mix(&mut hash, module.source_hash.as_bytes());
+    }
+    let mut c_sources = c_sources.to_vec();
+    c_sources.sort_by(|left, right| left.0.cmp(&right.0));
+    for (path, source_hash) in &c_sources {
+        mix_path(&mut hash, path);
+        mix(&mut hash, source_hash.as_bytes());
+    }
+    format!("{hash:016x}")
+}
+
+fn build_manifest_path(output: &Path) -> PathBuf {
+    let mut path = output.as_os_str().to_os_string();
+    path.push(".loi-manifest");
+    PathBuf::from(path)
+}
+
+fn multi_build_manifest_path(
+    primary: &Path,
+    output: Option<&Path>,
+    obj_dir: Option<&Path>,
+) -> PathBuf {
+    if let Some(output) = output {
+        return build_manifest_path(output);
+    }
+    if let Some(obj_dir) = obj_dir {
+        return obj_dir.join(".loi-manifest");
+    }
+    let mut path = primary.as_os_str().to_os_string();
+    path.push(".loi-build-manifest");
+    PathBuf::from(path)
+}
+
+fn encode_manifest_field(text: &str) -> String {
+    let mut encoded = String::new();
+    for ch in text.chars() {
+        match ch {
+            '%' => encoded.push_str("%25"),
+            ' ' => encoded.push_str("%20"),
+            '\t' => encoded.push_str("%09"),
+            '\n' => encoded.push_str("%0A"),
+            '\r' => encoded.push_str("%0D"),
+            _ => encoded.push(ch),
+        }
+    }
+    encoded
+}
+
+fn decode_manifest_field(text: &str) -> Option<String> {
+    let mut decoded = String::new();
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '%' {
+            decoded.push(ch);
+            continue;
+        }
+        let hi = chars.next()?;
+        let lo = chars.next()?;
+        let byte = u8::from_str_radix(&format!("{hi}{lo}"), 16).ok()?;
+        decoded.push(match byte {
+            b'%' => '%',
+            b' ' => ' ',
+            b'\t' => '\t',
+            0x0A => '\n',
+            0x0D => '\r',
+            _ => return None,
+        });
+    }
+    Some(decoded)
+}
+
+fn manifest_field(value: &str) -> String {
+    encode_manifest_field(value)
+}
+
+fn manifest_path_field(value: &Path) -> String {
+    encode_manifest_field(&value.to_string_lossy())
+}
+
+fn manifest_line(fields: &[String]) -> String {
+    let mut line = fields.join(" ");
+    line.push('\n');
+    line
+}
+
+fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    let mut temporary = path.as_os_str().to_os_string();
+    temporary.push(format!(".tmp.{}", process::id()));
+    let temporary = PathBuf::from(temporary);
+    fs::write(&temporary, contents)?;
+    if let Err(error) = fs::rename(&temporary, path) {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_build_manifest(path: &Path, manifest: &BuildManifest) -> std::io::Result<()> {
+    let mut text = String::new();
+    text.push_str(BUILD_MANIFEST_SCHEMA);
+    text.push('\n');
+    text.push_str(&manifest_line(&[
+        "target".to_string(),
+        manifest_path_field(&manifest.target),
+    ]));
+    text.push_str(&manifest_line(&[
+        "config".to_string(),
+        manifest.config_hash.clone(),
+    ]));
+    text.push_str(&manifest_line(&[
+        "target-fingerprint".to_string(),
+        manifest.target_fingerprint.clone(),
+    ]));
+    text.push_str(&manifest_line(&[
+        "link-fingerprint".to_string(),
+        manifest.link_fingerprint.clone(),
+    ]));
+    for module in &manifest.modules {
+        text.push_str(&manifest_line(&[
+            "module".to_string(),
+            manifest_field(&module.name),
+            manifest_path_field(&module.path),
+            module.source_hash.clone(),
+            module.interface_hash.clone(),
+            module.surface_hash.clone(),
+        ]));
+        for dep in &module.direct_deps {
+            text.push_str(&manifest_line(&[
+                "dep".to_string(),
+                manifest_path_field(&module.path),
+                manifest_path_field(dep),
+            ]));
+        }
+    }
+    for object in &manifest.objects {
+        text.push_str(&manifest_line(&[
+            "object".to_string(),
+            manifest_field(&object.key),
+            manifest_path_field(&object.object_path),
+            object.fingerprint.clone(),
+        ]));
+    }
+    for (source, hash) in &manifest.c_sources {
+        text.push_str(&manifest_line(&[
+            "csource".to_string(),
+            manifest_path_field(source),
+            hash.clone(),
+        ]));
+    }
+    text.push_str("end\n");
+    write_atomic(path, &text)
+}
+
+fn read_build_manifest(path: &Path) -> Option<BuildManifest> {
+    let text = fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != BUILD_MANIFEST_SCHEMA {
+        return None;
+    }
+    let mut target = None;
+    let mut config_hash = None;
+    let mut target_fingerprint = None;
+    let mut link_fingerprint = None;
+    let mut modules: Vec<ModuleFingerprint> = Vec::new();
+    let mut objects = Vec::new();
+    let mut c_sources = Vec::new();
+    let mut deps: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+    for line in lines {
+        let fields = line.split(' ').collect::<Vec<_>>();
+        match fields.first().copied() {
+            Some("end") => break,
+            Some("target") if fields.len() == 2 => {
+                target = Some(PathBuf::from(decode_manifest_field(fields[1])?));
+            }
+            Some("config") if fields.len() == 2 => config_hash = Some(fields[1].to_string()),
+            Some("target-fingerprint") if fields.len() == 2 => {
+                target_fingerprint = Some(fields[1].to_string());
+            }
+            Some("link-fingerprint") if fields.len() == 2 => {
+                link_fingerprint = Some(fields[1].to_string());
+            }
+            Some("module") if fields.len() == 6 => {
+                modules.push(ModuleFingerprint {
+                    name: decode_manifest_field(fields[1])?,
+                    path: PathBuf::from(decode_manifest_field(fields[2])?),
+                    source_hash: fields[3].to_string(),
+                    interface_hash: fields[4].to_string(),
+                    surface_hash: fields[5].to_string(),
+                    direct_deps: Vec::new(),
+                });
+            }
+            Some("dep") if fields.len() == 3 => {
+                let module = PathBuf::from(decode_manifest_field(fields[1])?);
+                let dep = PathBuf::from(decode_manifest_field(fields[2])?);
+                deps.entry(module).or_default().push(dep);
+            }
+            Some("object") if fields.len() == 4 => {
+                objects.push(BuildObject {
+                    key: decode_manifest_field(fields[1])?,
+                    object_path: PathBuf::from(decode_manifest_field(fields[2])?),
+                    fingerprint: fields[3].to_string(),
+                });
+            }
+            Some("csource") if fields.len() == 3 => {
+                c_sources.push((
+                    PathBuf::from(decode_manifest_field(fields[1])?),
+                    fields[2].to_string(),
+                ));
+            }
+            _ => return None,
+        }
+    }
+    for module in &mut modules {
+        if let Some(module_deps) = deps.remove(&module.path) {
+            module.direct_deps = module_deps;
+        }
+    }
+    Some(BuildManifest {
+        target: target?,
+        config_hash: config_hash?,
+        target_fingerprint: target_fingerprint?,
+        link_fingerprint: link_fingerprint.unwrap_or_default(),
+        modules,
+        objects,
+        c_sources,
+    })
+}
+
+/// Validate a manifest without invoking the parser: every recorded module and
+/// external C source must still hash to the recorded value, the configuration
+/// must match, and every required artifact must exist.
+fn manifest_fast_hit(
+    manifest: &BuildManifest,
+    config_hash: &str,
+    required_outputs: &[PathBuf],
+) -> bool {
+    if manifest.config_hash != config_hash || manifest.modules.is_empty() {
+        return false;
+    }
+    for module in &manifest.modules {
+        let Ok(source) = fs::read_to_string(&module.path) else {
+            return false;
+        };
+        if hash_text(&source) != module.source_hash {
+            return false;
+        }
+    }
+    for (source, expected) in &manifest.c_sources {
+        if hash_file_bytes(source).as_deref() != Some(expected.as_str()) {
+            return false;
+        }
+    }
+    required_outputs.iter().all(|path| path.is_file())
+}
+
+#[derive(Debug, Clone)]
+struct ModuleStatus {
+    name: String,
+    path: PathBuf,
+    recompiled: bool,
+    reasons: Vec<String>,
+    surface_changed: bool,
+}
+
+#[derive(Debug, Clone)]
+struct Invalidation {
+    config_changed: bool,
+    statuses: Vec<ModuleStatus>,
+    removed: Vec<String>,
+}
+
+impl Invalidation {
+    fn recompiled_paths(&self) -> HashSet<PathBuf> {
+        self.statuses
+            .iter()
+            .filter(|status| status.recompiled)
+            .map(|status| status.path.clone())
+            .collect()
+    }
+
+    fn recompiled_count(&self) -> usize {
+        self.statuses
+            .iter()
+            .filter(|status| status.recompiled)
+            .count()
+    }
+
+    fn reused_count(&self) -> usize {
+        self.statuses.len() - self.recompiled_count()
+    }
+
+    #[allow(dead_code)]
+    fn surface_changed_paths(&self) -> HashSet<PathBuf> {
+        self.statuses
+            .iter()
+            .filter(|status| status.surface_changed)
+            .map(|status| status.path.clone())
+            .collect()
+    }
+}
+
+fn compute_invalidation(
+    old: Option<&BuildManifest>,
+    new: &[ModuleFingerprint],
+    config_changed: bool,
+) -> Invalidation {
+    let new_names = new
+        .iter()
+        .map(|module| module.path.clone())
+        .collect::<HashSet<_>>();
+    let mut removed = Vec::new();
+    if let Some(old) = old {
+        for module in &old.modules {
+            if !new_names.contains(&module.path) {
+                removed.push(module.name.clone());
+            }
+        }
+    }
+    let old_by_path = old
+        .map(|old| {
+            old.modules
+                .iter()
+                .map(|module| (module.path.clone(), module))
+                .collect::<HashMap<_, _>>()
+        })
+        .unwrap_or_default();
+    let new_by_path = new
+        .iter()
+        .map(|module| (module.path.clone(), module))
+        .collect::<HashMap<_, _>>();
+    // A module's surface changes if its own interface changed. Dependency
+    // surfaces are already folded into `surface_hash`, so this single
+    // comparison propagates interface edits transitively.
+    let surface_changed = new
+        .iter()
+        .filter(|module| {
+            old_by_path
+                .get(&module.path)
+                .is_none_or(|old| old.surface_hash != module.surface_hash)
+        })
+        .map(|module| module.path.clone())
+        .collect::<HashSet<_>>();
+    let mut statuses = Vec::with_capacity(new.len());
+    for module in new {
+        let mut reasons = Vec::new();
+        let old_module = old_by_path.get(&module.path);
+        if config_changed {
+            reasons.push("configuration changed".to_string());
+        }
+        match old_module {
+            None => reasons.push("new module".to_string()),
+            Some(old_module) => {
+                if old_module.source_hash != module.source_hash {
+                    reasons.push("source changed".to_string());
+                }
+            }
+        }
+        let mut changed_deps = module
+            .direct_deps
+            .iter()
+            .filter(|dep| surface_changed.contains(*dep))
+            .filter_map(|dep| new_by_path.get(dep).map(|module| module.name.clone()))
+            .collect::<Vec<_>>();
+        changed_deps.sort();
+        changed_deps.dedup();
+        for dep in changed_deps {
+            reasons.push(format!("dependency '{dep}' interface changed"));
+        }
+        statuses.push(ModuleStatus {
+            name: module.name.clone(),
+            path: module.path.clone(),
+            recompiled: !reasons.is_empty(),
+            reasons,
+            surface_changed: surface_changed.contains(&module.path),
+        });
+    }
+    Invalidation {
+        config_changed,
+        statuses,
+        removed,
+    }
+}
+
+fn module_display_names(modules: &[ModuleFingerprint]) -> HashMap<PathBuf, String> {
+    let mut counts = HashMap::new();
+    for module in modules {
+        *counts.entry(module.name.clone()).or_insert(0usize) += 1;
+    }
+    modules
+        .iter()
+        .map(|module| {
+            let name = if counts.get(&module.name).copied().unwrap_or(0) > 1 {
+                format!("{} ({})", module.name, module.path.display())
+            } else {
+                module.name.clone()
+            };
+            (module.path.clone(), name)
+        })
+        .collect()
+}
+
+fn print_module_graph(modules: &[ModuleFingerprint]) {
+    let names = module_display_names(modules);
+    eprintln!("digraph loi {{");
+    for module in modules {
+        let name = names
+            .get(&module.path)
+            .cloned()
+            .unwrap_or_else(|| module.path.display().to_string());
+        eprintln!("  \"{}\";", name.replace('"', "\\\""));
+        let mut deps = module.direct_deps.clone();
+        deps.sort();
+        for dep in deps {
+            let dep_name = names
+                .get(&dep)
+                .cloned()
+                .unwrap_or_else(|| dep.display().to_string());
+            eprintln!(
+                "  \"{}\" -> \"{}\";",
+                name.replace('"', "\\\""),
+                dep_name.replace('"', "\\\"")
+            );
+        }
+    }
+    eprintln!("}}");
+}
+
+fn print_explain(manifest: &BuildManifest, invalidation: &Invalidation, hit: bool) {
+    eprintln!("loi build report");
+    eprintln!("  target: {}", manifest.target.display());
+    eprintln!("  modules: {}", invalidation.statuses.len());
+    if hit {
+        eprintln!(
+            "  result: cache hit; {} modules reused, 0 recompiled",
+            invalidation.statuses.len()
+        );
+        eprintln!("  steps skipped: parse, check, codegen, compile, link");
+        return;
+    }
+    eprintln!(
+        "  result: {} recompiled, {} reused",
+        invalidation.recompiled_count(),
+        invalidation.reused_count()
+    );
+    if invalidation.config_changed {
+        eprintln!("  configuration changed: every module is invalid");
+    }
+    for removed in &invalidation.removed {
+        eprintln!("  removed module: {removed}");
+    }
+    for status in invalidation
+        .statuses
+        .iter()
+        .filter(|status| status.recompiled)
+    {
+        eprintln!(
+            "  recompiled {}: {}",
+            status.name,
+            status.reasons.join("; ")
+        );
+    }
+}
+
+fn print_why(manifest: &BuildManifest, invalidation: &Invalidation, needle: &str) {
+    let matches = invalidation
+        .statuses
+        .iter()
+        .filter(|status| {
+            status.name == needle
+                || status.name.contains(needle)
+                || status.path.to_string_lossy().contains(needle)
+        })
+        .collect::<Vec<_>>();
+    if matches.is_empty() {
+        eprintln!("loi: --why: no module matching '{needle}' in this build");
+        return;
+    }
+    let names = module_display_names(&manifest.modules);
+    for status in matches {
+        if status.recompiled {
+            eprintln!(
+                "{}: recompiled because {}",
+                status.name,
+                status.reasons.join("; ")
+            );
+        } else {
+            eprintln!(
+                "{}: reused (source and dependency surfaces unchanged)",
+                status.name
+            );
+        }
+        let module = manifest
+            .modules
+            .iter()
+            .find(|module| module.path == status.path);
+        if let Some(module) = module {
+            if module.direct_deps.is_empty() {
+                eprintln!("  dependencies: (none)");
+            } else {
+                let deps = module
+                    .direct_deps
+                    .iter()
+                    .map(|dep| {
+                        names
+                            .get(dep)
+                            .cloned()
+                            .unwrap_or_else(|| dep.display().to_string())
+                    })
+                    .collect::<Vec<_>>();
+                eprintln!("  dependencies: {}", deps.join(", "));
+            }
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5318,14 +6905,19 @@ fn resolve_and_flatten(
 /// Load a source file together with everything it imports. The first program
 /// is the flattened unit the checker and backend consume; the second is the
 /// primary file's own AST, which is the only source lint warnings may quote.
-/// Also returns the source files (path, content) for fingerprinting.
+/// Also returns the source files (path, content) and per-module fingerprints.
 fn load_program_with_imports(
     source: &str,
     path: &Path,
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
     tolerant: bool,
-) -> (loi::Program, loi::Program, Vec<(PathBuf, String)>) {
+) -> (
+    loi::Program,
+    loi::Program,
+    Vec<(PathBuf, String)>,
+    Vec<ModuleFingerprint>,
+) {
     let mut registry = ModuleRegistry::default();
     let primary_id = load_module(
         source,
@@ -5336,6 +6928,9 @@ fn load_program_with_imports(
         &mut Vec::new(),
         tolerant,
     );
+    // Fingerprints must see the module's own declarations and imports before
+    // flattening removes imports and mangles shared names.
+    let fingerprints = compute_module_fingerprints(&registry.modules);
     let (items, _) = resolve_and_flatten(&registry, diagnostics);
     let primary = loi::Program {
         items: registry.modules[primary_id].items.clone(),
@@ -5346,7 +6941,7 @@ fn load_program_with_imports(
         .iter()
         .map(|m| (m.path.clone(), m.source.clone()))
         .collect();
-    (loi::Program { items }, primary, sources)
+    (loi::Program { items }, primary, sources, fingerprints)
 }
 
 fn generate_checked_program(
@@ -5554,7 +7149,11 @@ fn available_backends() -> Vec<&'static str> {
 
 fn command_available(name: &str) -> bool {
     std::process::Command::new(name)
-        .arg(if name == "tcc" { "-version" } else { "--version" })
+        .arg(if name == "tcc" {
+            "-version"
+        } else {
+            "--version"
+        })
         .output()
         .map(|output| output.status.success())
         .unwrap_or(false)
@@ -5650,21 +7249,29 @@ fn resolve_auto_backend(options: &Options, primary_path: &std::path::Path) -> St
             .arg("-o")
             .arg(&output);
         match options.profile {
-            Some(BuildProfile::Release) => { command.arg("--release"); }
-            Some(BuildProfile::Size) => { command.arg("--profile").arg("size"); }
+            Some(BuildProfile::Release) => {
+                command.arg("--release");
+            }
+            Some(BuildProfile::Size) => {
+                command.arg("--profile").arg("size");
+            }
             _ => {}
         }
         let compile_start = std::time::Instant::now();
         let compile = command.output();
         let compile_time = compile_start.elapsed();
-        let Ok(compile) = compile else { continue; };
+        let Ok(compile) = compile else {
+            continue;
+        };
         if !compile.status.success() {
             continue;
         }
         let run_start = std::time::Instant::now();
         let run = std::process::Command::new(&output).output();
         let run_time = run_start.elapsed();
-        let Ok(run) = run else { continue; };
+        let Ok(run) = run else {
+            continue;
+        };
         if !run.status.success() {
             continue;
         }
@@ -5676,7 +7283,9 @@ fn resolve_auto_backend(options: &Options, primary_path: &std::path::Path) -> St
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    let chosen = best.map(|(backend, _, _)| backend).unwrap_or_else(|| "c".to_string());
+    let chosen = best
+        .map(|(backend, _, _)| backend)
+        .unwrap_or_else(|| "c".to_string());
     write_cached_backend(&key, &chosen);
     chosen
 }

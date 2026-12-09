@@ -11,6 +11,17 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Per-Module Fingerprints, Build Manifest & Object Reuse (`2026-12-08`):** Fase P0/P1/P2 implemented in `src/main.rs`:
+  - `ModuleFingerprint { source_hash, interface_hash, surface_hash, direct_deps }` computed from the real `ModuleRegistry` before flattening. `interface_hash` is span-free and covers only observable declarations (public shapes/flows/globals/marks/choices/opaques/open imports, plus bodies of `comptime` and generic flows); `surface_hash` folds dependency interfaces transitively.
+  - Versioned line-based `BuildManifest` (`loi-build-manifest-v1`) written atomically next to the output. It records the config hash, target fingerprint, link fingerprint, per-module hashes/deps, object fingerprints and external C source hashes. No `serde_json` dependency.
+  - Parse-free no-op: single-file and multi-object builds read the manifest, hash the recorded sources/artifacts, and skip parse, check, codegen, compile and link on a hit.
+  - Selective invalidation: private body edit recompiles only the owning module; interface change recompiles consumers transitively; config/compiler change invalidates everything; new/removed modules are reported.
+  - Multi-object artifact reuse: each translation unit gets a conservative fingerprint (owned source hashes + all interface hashes + assigned monomorphized instances + config); unchanged `.o` files are reused, changed ones recompiled, and the linker runs only when an object or link input changed.
+  - Diagnostics: `--explain` (reused/recompiled counts, reasons, object/linker status), `--graph` (Graphviz module graph), `--why <module>` (reason + direct dependencies). `--profile` remains the optimization flag; timing stays on `--timings`.
+  - Regression suite `tests/build_manifest.rs` (9 cases): no-op skip, private vs public body/signature changes, shared-module consumer reuse, missing object, config change, graph/why, deleted output, single-file no-op.
+  - `cargo test --all-targets --no-fail-fast` compared against a clean `HEAD` worktree: both report the same 77 pre-existing failures (unsafe-FFI fixtures, duplicated shims, LSP/LLVM suites, version/profile checks); no new failures from this change. Also repaired two pre-existing `tests/docs.rs` violations (missing 2026-12-07 anchors and an overlong index row), so that suite is green.
+  - Benchmark before/after recorded in `development/BUILD_PERFORMANCE_RESULTS.md`; audit updated in `development/CACHE_AUDIT.md`.
+
 - **Source Fingerprinting & Cache Hit Reporting (`2026-12-07`):** Implemented deterministic fingerprinting directly from Loi source files (FASE 1 complete). Key changes:
   - Modified `build_fingerprint` in `src/main.rs` to hash Loi source files (path + content) directly instead of generated C source. Sources sorted by path for determinism.
   - Modified `load_program_with_imports` to return source files (path, content) from the module registry for fingerprinting.

@@ -11,7 +11,8 @@
 
 | System | Location | Used By | Mechanism |
 |--------|----------|---------|-----------|
-| **Stamp-based (single-file)** | `src/main.rs` lines 4550-4650 | `loi build` (single file) | FNV-1a hash → `.loi-stamp` file |
+| **Stamp-based (single-file)** | `src/main.rs` | `loi build` (single file) | FNV-1a hash → `.loi-stamp` file |
+| **Build manifest** | `src/main.rs` | `loi build` (single and multi-object) | `loi-build-manifest-v1` line format → `<output>.loi-manifest` |
 | **FASE 4 Content Cache** | `stdlib/build/cache.loi` | `loi make` (multi-file) | FNV-1a versioned keys → `output/.loi-build/*.cache` |
 
 ### 1.2 Stamp-Based Cache (Single-File Builds)
@@ -81,15 +82,20 @@ emit-c=<percent-encoded path>  # only if --emit-c used
   - Tracks which Loi source files contribute to the fingerprint
   - No false invalidation when generated C is semantically identical
 
-### 2.3 No Source-Level Dependency Tracking (Partially Fixed 2026-12-07)
+### 2.3 No Source-Level Dependency Tracking (Fixed 2026-12-08)
 - **Previous**: Fingerprint hashed **entire generated C source** as a blob
-- **Fixed**: Now hashes Loi source files directly with per-file granularity
-- **Remaining**: Module-level invalidation not yet implemented (changing one module still invalidates entire project in single-file builds)
+- **Fixed**: Per-module `source_hash` + span-free `interface_hash`; `surface_hash`
+  folds dependency interfaces transitively
+- **Result**: A private body edit invalidates only its module; an interface edit
+  invalidates consumers, transitively
 
-### 2.4 No Module-Level Caching (Major)
-- **Single-file builds**: Entire project is one compilation unit (source-level fingerprinting implemented, but module-level invalidation pending)
-- **Multi-object (`--obj-dir`)**: Uses per-file C generation but no reuse of checker/monomorphizer results
-- **FASE 4 cache**: Only used by `loi make`, not `loi build`
+### 2.4 No Module-Level Caching (Fixed 2026-12-08)
+- **Single-file builds**: Parse-free no-op via the build manifest; diagnostics
+  report which modules would recompile, but C codegen remains one unity unit
+- **Multi-object (`--obj-dir`)**: Unchanged `.o` files are reused from the
+  manifest; changed units are recompiled in parallel
+- **FASE 4 cache**: Still only used by `loi make`; the compiler build keeps its
+  own manifest (deliberate, see `DECISIONS.md`)
 
 ### 2.5 Generated C Source Hashing Includes Non-Deterministic Elements (Minor)
 - **Location**: `c_source.as_bytes()` at line 4601
@@ -105,10 +111,12 @@ emit-c=<percent-encoded path>  # only if --emit-c used
 - **Issue**: Only shows phase durations, not cache effectiveness
 - **Benchmark evidence**: "Cache hit: false" for all runs including no-op
 
-### 2.8 Stamp File Doesn't Track Source Dependencies (Correctness Risk)
-- **Location**: `stamp_matches` line 4628-4640
-- **Issue**: Only validates fingerprint + emit-c path
-- **Missing**: No validation that source files haven't been added/removed
+### 2.8 Stamp File Doesn't Track Source Dependencies (Fixed 2026-12-08)
+- **Location**: `stamp_matches` + `BuildManifest`
+- **Previous**: Stamp only validated fingerprint + emit-c path
+- **Fix**: The manifest records every module path/source hash and every external
+  C source hash; a no-op hash check validates each one, and missing artifacts
+  defeat the fast path
 
 ---
 
@@ -139,15 +147,15 @@ emit-c=<percent-encoded path>  # only if --emit-c used
 2. ✅ Track per-module source hashes
 3. ✅ Basic source-level invalidation working
 
-### P2 — Module-Level Caching (High)
-1. Cache checker results per module
-2. Cache monomorphization results per module
-3. Reuse across builds when module fingerprint unchanged
+### P2 — Module-Level Caching (Done 2026-12-08)
+1. ✅ Per-module `ModuleFingerprint` (source, interface, transitive surface, direct deps)
+2. ✅ Manifest records module hashes and is validated before parsing
+3. ✅ Selective invalidation reported per module
 
-### P3 — Module Dependency Tracking (High)
-1. Build module dependency graph from imports
-2. Track interface vs implementation fingerprints separately
-3. Selective invalidation based on interface vs implementation changes
+### P3 — Module Dependency Tracking (Done 2026-12-08)
+1. ✅ Dependency graph built from the real resolver (`LoadedModule.imports` / `imported_items`)
+2. ✅ Interface vs implementation fingerprints
+3. ✅ Selective invalidation (private body stops at owner; interface propagates transitively)
 
 ### P4 — FASE 4 Cache Integration for `loi build` (Medium)
 1. Use `build/cache.loi` logic in `loi build` for multi-file
@@ -157,9 +165,10 @@ emit-c=<percent-encoded path>  # only if --emit-c used
 1. Ensure deterministic ordering in codegen (sort HashMap keys)
 2. Add test for deterministic fingerprint
 
-### P6 — Smart Linking (Medium)
-1. Skip linker when all object files and link inputs unchanged
-2. Track object file fingerprints separately
+### P6 — Smart Linking (Done 2026-12-08)
+1. ✅ Per-object fingerprints keyed by unit identity
+2. ✅ Linker skipped when objects and link inputs are unchanged
+3. ✅ Reuses unchanged `.o` files in partial rebuilds
 
 ---
 
@@ -177,11 +186,11 @@ emit-c=<percent-encoded path>  # only if --emit-c used
 
 ## 6. Test Plan
 
-1. **Cache hit detection**: Add test that verifies no-op build reports "cache hit"
-2. **Incremental build**: Change one module, verify only it recompiles
-3. **Deterministic fingerprint**: Build twice, verify identical fingerprint
-4. **Cross-build cache**: `loi make` then `loi build` shares cache
-4. **Benchmark regression**: Run baseline suite after each change
+1. **Cache hit detection**: `tests/build_manifest.rs` verifies no-op reports a cache hit ✅
+2. **Incremental build**: private body vs public interface changes ✅
+3. **Deterministic fingerprint**: manifest target fingerprint stable across runs ✅
+4. **Object reuse / smart linking**: per-object hashes + linker skip ✅
+5. **Benchmark regression**: run the baseline suite after each change ✅
 
 ---
 
@@ -217,4 +226,33 @@ struct Timings {
 
 ---
 
-**Next Step**: Implement P0 (Cache Hit Reporting) as it's the quickest win and enables measuring effectiveness of subsequent changes.
+**Next Step**: The remaining cache integration is P4 (`loi make`/`loi build` sharing) and P5 (fully deterministic codegen). The fast-path edge cases above are the first correctness follow-up if they become real.
+
+---
+
+## 8. Fast-Path Assumptions and Remaining Limits
+
+The parse-free no-op trusts the manifest's recorded module list. It is sound for
+the common cases:
+
+- Editing an importer is the only way to change an explicit `import` set, and
+  that edit changes the importer's `source_hash`.
+- A deleted module fails the manifest hash read and forces a miss.
+- Configuration, toolchain, compiler binary identity, `--lib-dir` roots, output
+  path and emit options are folded into `config_hash`.
+- External C link sources are recorded and rehashed, and every required output
+  must exist.
+
+Known edge cases, intentionally left conservative/unsolved for now:
+
+- A **new** file that shadows a logical import (`import pkg::item`) without
+  editing the importer is not detected by the manifest. Path imports are not
+  affected.
+- A **new** auto-discovered C shim that did not exist on the previous build is
+  likewise not detected until the source or configuration changes.
+- Single-file builds still regenerate the whole C unity unit on a miss; the
+  manifest proves the no-op and explains selective invalidation but cannot skip
+  a partial frontend for one module.
+
+If these become real, the fix is to record the resolver's candidate list (or a
+digest of the relevant directory listings) in the manifest.

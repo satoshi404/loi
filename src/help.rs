@@ -54,6 +54,9 @@ pub fn help_for_option(topic: &str) -> Option<&'static str> {
         "--c-source" => Some(C_SOURCE),
         "--auto-c-source" => Some(AUTO_C_SOURCE),
         "--timings" => Some(TIMINGS),
+        "--explain" => Some(EXPLAIN),
+        "--graph" => Some(GRAPH),
+        "--why" => Some(WHY),
         "--jobs" | "-j" => Some(JOBS),
         "--unity" => Some(UNITY),
         _ => None,
@@ -206,6 +209,7 @@ USAGE:
                       [--emit-h FILE] [--source-map FILE] [--arena-size BYTES]
                       [--cc-flag FLAG]... [--c-source FILE]...
                       [--auto-c-source] [--obj-dir DIR]
+                      [--explain] [--graph] [--why MODULE]
 
 About:
     Build an executable (default), object or static library. C11 is the
@@ -652,4 +656,47 @@ About:
 
 Example:
     loi build main.loi --unity -o main
+"#;
+
+const EXPLAIN: &str = r#"loi --explain — Explain the incremental build decision
+
+USAGE:
+    loi build FILE --explain
+
+About:
+    Print whether the target was a cache hit, how many modules and objects
+    were reused or recompiled, why each rebuilt module was invalidated,
+    whether the linker ran, and which phases were skipped. Reads the build
+    manifest next to the output.
+
+Example:
+    loi build main.loi --explain -o main
+"#;
+
+const GRAPH: &str = r#"loi --graph — Print the module dependency graph
+
+USAGE:
+    loi build FILE --graph
+
+About:
+    Print the resolved module graph as Graphviz DOT on stderr. Edges point
+    from a module to the modules it imports. On a cache hit the graph is
+    read from the build manifest; otherwise it comes from the real resolver.
+
+Example:
+    loi build main.loi --graph -o main 2> graph.dot
+"#;
+
+const WHY: &str = r#"loi --why — Explain why one module rebuilt or was reused
+
+USAGE:
+    loi build FILE --why MODULE
+
+About:
+    Print the incremental decision for the first module whose name or path
+    contains MODULE, including its direct dependencies and, when read from a
+    previous manifest, the reason it was recompiled.
+
+Example:
+    loi build main.loi --why json
 "#;
