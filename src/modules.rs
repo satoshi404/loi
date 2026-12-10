@@ -659,7 +659,12 @@ use serde::{Deserialize, Serialize};
 /// Human-readable format tag stored in every `.lmi` file.
 pub const LMI_FORMAT: &str = "loi-lmi";
 /// Current on-disk interface schema version. Bump when the payload changes.
-pub const LMI_VERSION: u32 = 1;
+///
+/// Version 2 adds `public_items`: the declarations visible to other modules.
+/// Readers still accept version 1 and derive the public view from `items`.
+pub const LMI_VERSION: u32 = 2;
+/// Oldest payload version this compiler can still read.
+pub const LMI_MIN_SUPPORTED_VERSION: u32 = 1;
 /// Current compiler ABI compatibility version. Bump on layout/ABI changes.
 pub const LMI_ABI_VERSION: u32 = 1;
 
@@ -688,6 +693,14 @@ pub struct ModuleInterface {
     pub dependencies: Vec<InterfaceDependency>,
     /// Public declaration names, sorted for determinism.
     pub public_names: Vec<String>,
+    /// The interface another module may consume: public declarations only.
+    ///
+    /// Private implementations are deliberately absent. Public bodies are
+    /// retained because generic/comptime declarations must be instantiated by
+    /// their consumers; every private item stays in `items` for the owner's
+    /// parse cache and code generation.
+    #[serde(default)]
+    pub public_items: Vec<Item>,
     /// Every top-level item in the module, including private declarations.
     /// Consumers only observe public ones; the implementation items let the
     /// parse cache reconstruct the same program without reading source text.
@@ -706,7 +719,8 @@ impl ModuleInterface {
         let module = module.into();
         let mut dependencies = dependencies;
         dependencies.sort_by(|left, right| left.path.cmp(&right.path));
-        let mut public_names = public_declared_names(&items);
+        let public_items = public_interface_items(&items);
+        let mut public_names = public_declared_names(&public_items);
         public_names.sort();
         public_names.dedup();
         Self {
@@ -719,6 +733,7 @@ impl ModuleInterface {
             surface_hash: surface_hash.into(),
             dependencies,
             public_names,
+            public_items,
             items,
         }
     }
@@ -795,6 +810,19 @@ pub fn interface_abi() -> String {
     )
 }
 
+/// The declarations other modules may consume.
+///
+/// Private functions, globals and types are removed entirely, so their bodies
+/// never leak into a consumer's interface. Public declarations keep their
+/// bodies: generic and `comptime` flows are instantiated/evaluated by callers.
+pub fn public_interface_items(items: &[Item]) -> Vec<Item> {
+    items
+        .iter()
+        .filter(|item| item.visibility() == Visibility::Visible)
+        .cloned()
+        .collect()
+}
+
 /// Public declaration names in an item list. Imports declare no name.
 pub fn public_declared_names(items: &[Item]) -> Vec<String> {
     items
@@ -819,29 +847,35 @@ pub fn encode_module_interface(interface: &ModuleInterface) -> Result<String, In
     let payload = serde_json::to_string(interface)?;
     let integrity = lmi_hash(payload.as_bytes());
     Ok(format!(
-        "{LMI_FORMAT}/{LMI_VERSION}\n{integrity}\n{payload}"
+        "{LMI_FORMAT}/{version}\n{integrity}\n{payload}",
+        version = interface.version
     ))
 }
 
 /// Decode an interface envelope, validating version, ABI, and integrity.
+///
+/// Version 1 files are still accepted: their public view is derived from the
+/// full item list. New files are written with [`LMI_VERSION`].
 pub fn decode_module_interface(text: &str) -> Result<ModuleInterface, InterfaceError> {
     let (header, rest) = text
         .split_once('\n')
         .ok_or_else(|| InterfaceError::Corrupt("missing envelope header".to_string()))?;
-    let expected_header = format!("{LMI_FORMAT}/{LMI_VERSION}");
-    if header != expected_header {
-        if let Some((tag, version)) = header.rsplit_once('/')
-            && tag == LMI_FORMAT
-            && let Ok(found) = version.parse::<u32>()
-        {
-            return Err(InterfaceError::Version {
-                found,
-                expected: LMI_VERSION,
-            });
-        }
+    let (tag, header_version) = header.rsplit_once('/').ok_or_else(|| {
+        InterfaceError::Corrupt(format!("unexpected interface header '{header}'"))
+    })?;
+    if tag != LMI_FORMAT {
         return Err(InterfaceError::Corrupt(format!(
             "unexpected interface header '{header}'"
         )));
+    }
+    let found_version = header_version.parse::<u32>().map_err(|_| {
+        InterfaceError::Corrupt(format!("unexpected interface header '{header}'"))
+    })?;
+    if !(LMI_MIN_SUPPORTED_VERSION..=LMI_VERSION).contains(&found_version) {
+        return Err(InterfaceError::Version {
+            found: found_version,
+            expected: LMI_VERSION,
+        });
     }
     let (integrity, payload) = rest
         .split_once('\n')
@@ -849,19 +883,28 @@ pub fn decode_module_interface(text: &str) -> Result<ModuleInterface, InterfaceE
     if integrity != lmi_hash(payload.as_bytes()) {
         return Err(InterfaceError::Integrity);
     }
-    let interface: ModuleInterface = serde_json::from_str(payload)?;
+    let mut interface: ModuleInterface = serde_json::from_str(payload)?;
     if interface.format != LMI_FORMAT {
         return Err(InterfaceError::Corrupt(format!(
             "unexpected payload format '{}'",
             interface.format
         )));
     }
-    if interface.version != LMI_VERSION {
-        return Err(InterfaceError::Version {
-            found: interface.version,
-            expected: LMI_VERSION,
-        });
+    if interface.version != found_version {
+        return Err(InterfaceError::Corrupt(format!(
+            "envelope version {found_version} disagrees with payload version {}",
+            interface.version
+        )));
     }
+    // Version 1 had no public view; derive it from the full snapshot. Also
+    // heal a version 2 payload whose public view is absent or empty.
+    if interface.version < 2 || interface.public_items.is_empty() {
+        interface.public_items = public_interface_items(&interface.items);
+    }
+    let mut public_names = public_declared_names(&interface.public_items);
+    public_names.sort();
+    public_names.dedup();
+    interface.public_names = public_names;
     let expected_abi = interface_abi();
     if interface.abi != expected_abi {
         return Err(InterfaceError::Abi {

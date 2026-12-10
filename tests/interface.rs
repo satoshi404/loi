@@ -136,7 +136,7 @@ fn interface_round_trips_through_the_envelope() {
 
     let encoded = encode_module_interface(&interface).expect("interface should encode");
     assert!(
-        encoded.starts_with("loi-lmi/1\n"),
+        encoded.starts_with("loi-lmi/2\n"),
         "envelope must carry format and version: {encoded:.40}"
     );
     let decoded = decode_module_interface(&encoded).expect("interface should decode");
@@ -258,7 +258,7 @@ fn build_emits_and_reuses_module_interfaces() {
     assert_eq!(interfaces.len(), 2, "one .lmi per module");
     for path in &interfaces {
         let text = fs::read_to_string(path).expect("interface is readable");
-        assert!(text.starts_with("loi-lmi/1\n"), "{}", path.display());
+        assert!(text.starts_with("loi-lmi/2\n"), "{}", path.display());
     }
 
     write(
@@ -460,4 +460,156 @@ fn parallel_module_resolution_is_deterministic() {
     assert_success(&clean);
     let third_c = fs::read(dir.join("third.c")).expect("third C should exist");
     assert_eq!(first_c, third_c, "clean builds must match");
+}
+
+/// The stored public view excludes private implementations, while the owner's
+/// full snapshot keeps them for the parse cache.
+#[test]
+fn public_interface_excludes_private_bodies() {
+    let interface = fixture_interface();
+    assert!(
+        interface.items.iter().any(|item| item.declared_name() == Some("private_helper")),
+        "the owner snapshot must keep private items"
+    );
+    assert!(
+        !interface
+            .public_items
+            .iter()
+            .any(|item| item.declared_name() == Some("private_helper")),
+        "the public interface must not expose private items"
+    );
+    assert_eq!(interface.public_names, vec!["add".to_string()]);
+    // Every public item (including its signature) is present.
+    let public_add = interface
+        .public_items
+        .iter()
+        .find(|item| item.declared_name() == Some("add"))
+        .expect("public flow");
+    match public_add {
+        Item::Function(decl) => {
+            assert_eq!(decl.params.len(), 2);
+            assert_eq!(decl.visibility, loi::ast::Visibility::Visible);
+        }
+        other => panic!("expected a function, got {other:?}"),
+    }
+}
+
+/// Version 1 files remain readable even though they predate `public_items`.
+#[test]
+fn version_one_interface_is_migrated_on_read() {
+    let interface = fixture_interface();
+    let mut payload: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&interface).unwrap()).unwrap();
+    payload["version"] = serde_json::json!(1);
+    payload.as_object_mut().unwrap().remove("public_items");
+    let payload = serde_json::to_string(&payload).unwrap();
+    // Reuse the crate's FNV so the fixture envelope is valid.
+    let integrity = {
+        let mut hash = 0xcbf2_9ce4_8422_2325u64;
+        for byte in payload.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        format!("{hash:016x}")
+    };
+    let encoded = format!("loi-lmi/1\n{integrity}\n{payload}");
+    let decoded = decode_module_interface(&encoded).expect("v1 interfaces should load");
+    assert_eq!(decoded.version, 1);
+    assert_eq!(decoded.public_names, vec!["add".to_string()]);
+    assert!(
+        !decoded
+            .public_items
+            .iter()
+            .any(|item| item.declared_name() == Some("private_helper"))
+    );
+}
+
+/// A private body edit changes the owner's source snapshot but not its public
+/// interface, so consumers see the same declarations and hashes.
+#[test]
+fn private_body_edit_leaves_the_public_interface_unchanged() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("public-stability");
+    write(
+        &dir,
+        "b.loi",
+        "flow helper\n    => i32\n{\n    => 1\n}\n\nopen flow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b + helper()\n}\n",
+    );
+    write(
+        &dir,
+        "a.loi",
+        "import \"b.loi\" as b\n\nopen flow main\n    => i32\n{\n    => b::add(1, 2)\n}\n",
+    );
+    assert_success(&run_loi(&dir, &["build", "a.loi", "-o", "app"]));
+    let b_path = interface_for(&dir, "b");
+    let a_path = interface_for(&dir, "a");
+    let b_before = read_module_interface(&b_path).expect("b interface");
+    let a_before = read_module_interface(&a_path).expect("a interface");
+    let a_bytes_before = fs::read(&a_path).expect("a interface bytes");
+
+    write(
+        &dir,
+        "b.loi",
+        "flow helper\n    => i32\n{\n    => 2\n}\n\nopen flow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b + helper()\n}\n",
+    );
+    assert_success(&run_loi(&dir, &["build", "a.loi", "-o", "app"]));
+
+    let b_after = read_module_interface(&b_path).expect("rewritten b interface");
+    let a_after = read_module_interface(&a_path).expect("rewritten a interface");
+    assert_ne!(b_before.source_hash, b_after.source_hash);
+    assert_eq!(b_before.interface_hash, b_after.interface_hash);
+    assert_eq!(b_before.surface_hash, b_after.surface_hash);
+    assert_eq!(b_before.public_names, b_after.public_names);
+    assert_eq!(b_before.public_items, b_after.public_items);
+    assert_eq!(a_before, a_after, "the consumer interface must not change");
+    assert_eq!(
+        fs::read(&a_path).expect("a interface bytes"),
+        a_bytes_before,
+        "the consumer interface file should be byte-identical"
+    );
+    // The private body is still part of the owner's parse snapshot.
+    assert_ne!(b_before.items, b_after.items);
+}
+
+/// A damaged `.lmi` file is ignored: the loader falls back to source and
+/// rewrites a valid interface instead of failing the build.
+#[test]
+fn corrupted_interface_falls_back_to_source_and_is_rewritten() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("corrupt-lmi");
+    write(
+        &dir,
+        "b.loi",
+        "open flow answer\n    => i32\n{\n    => 1\n}\n",
+    );
+    write(
+        &dir,
+        "a.loi",
+        "import \"b.loi\" as b\n\nopen flow main\n    => i32\n{\n    => b::answer()\n}\n",
+    );
+    assert_success(&run_loi(&dir, &["build", "a.loi", "-o", "app"]));
+    let b_path = interface_for(&dir, "b");
+    fs::write(&b_path, "loi-lmi/2\nnot-the-checksum\n{truncated").unwrap();
+
+    let rebuild = run_loi(
+        &dir,
+        &["build", "a.loi", "-o", "app", "--rebuild", "--timings"],
+    );
+    assert_success(&rebuild);
+    let report = stderr(&rebuild);
+    assert!(
+        report.contains("parse: 1 hit, 1 miss"),
+        "the damaged module must be reparsed from source: {report}"
+    );
+    let healed = read_module_interface(&b_path).expect("the interface should be rewritten");
+    assert_eq!(healed.module, "b");
+    assert_eq!(healed.public_names, vec!["answer".to_string()]);
+    let run = Command::new(dir.join("app"))
+        .output()
+        .expect("built binary should run");
+    assert_eq!(run.status.code(), Some(1));
 }

@@ -1,5 +1,12 @@
 # Loi Build System — Performance Results (Before / After)
 
+> **Historical (2026-12-08).** These numbers predate the `.lmi` public-interface
+> and semantic stage-cache work. The current, reproducible baseline is
+> `development/BUILD_BENCHMARK_BASELINE.md` (2026-12-09), and the limitations
+> stated below changed: checker/monomorphizer results now *are* cached
+> (whole-program, not per-module). Keep this file for the P0 before/after
+> context only.
+
 **Before commit**: `a34f887` (fase 0 - build speed) + source fingerprinting changes
 **After commit**: current working tree (per-module fingerprints + build manifest + object reuse)
 **Hardware**: Linux, PRoot/Termux environment

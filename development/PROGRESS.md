@@ -11,6 +11,32 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **`.lmi` interfaces + semantic stage caches + closure-scoped objects (`2026-12-09`):**
+  - `.lmi` version 2 (`loi-lmi/2` envelope + integrity line + JSON
+    `ModuleInterface`) adds `public_items` / `public_names` alongside the
+    owner-only `items` snapshot. Consumers see only public declarations;
+    private bodies stay in the owner's parse cache. v1 files are migrated on
+    read; corrupt/foreign-ABI files are discarded and reparsed.
+  - Checker and monomorphizer results are cached whole-program under
+    `<output>.loi-cache/stages/` with key `loi-stage-cache-v2` + compiler
+    identity + `interface_abi()` + every module's path/source/interface hash.
+    They are profile-independent, so debug/release may share them; objects may
+    not, because codegen applies checked arithmetic and the object fingerprint
+    includes the config hash.
+  - Multi-object unit fingerprints now cover only each unit's real transitive
+    import closure (input path + closure interface hashes + owned source hashes
+    + assigned instances + config hash). Editing an unrelated module no longer
+    recompiles every object.
+  - `--timings` reports parse/check/mono hits and objects compiled/reused; the
+    `--explain` report adds links run/skipped. The benchmark harness records
+    these counters for cold/no-op/private/public/unrelated/config scenarios.
+  - Regression tests: `tests/interface.rs` (13 cases), `tests/build_manifest.rs`
+    (16 cases), including transitive dependency propagation, unrelated-module
+    reuse, corrupted `.lmi`/stage-cache fallback, debug/release object rebuild
+    with reused semantic stages, and real checker/mono/object/link counts.
+  - Real benchmark run recorded in `development/BUILD_BENCHMARK_BASELINE.md`;
+    cache status and remaining limits in `development/CACHE_AUDIT.md` §0/§3/§9.
+
 - **Per-Module Fingerprints, Build Manifest & Object Reuse (`2026-12-08`):** Fase P0/P1/P2 implemented in `src/main.rs`:
   - `ModuleFingerprint { source_hash, interface_hash, surface_hash, direct_deps }` computed from the real `ModuleRegistry` before flattening. `interface_hash` is span-free and covers only observable declarations (public shapes/flows/globals/marks/choices/opaques/open imports, plus bodies of `comptime` and generic flows); `surface_hash` folds dependency interfaces transitively.
   - Versioned line-based `BuildManifest` (`loi-build-manifest-v1`) written atomically next to the output. It records the config hash, target fingerprint, link fingerprint, per-module hashes/deps, object fingerprints and external C source hashes. No `serde_json` dependency.

@@ -1,7 +1,42 @@
 # Loi Build System — Cache Audit
 
-**Date**: 2026-12-07
-**Auditor**: Based on code inspection of `src/main.rs`, `stdlib/build/cache.loi`, and benchmark results.
+**Date**: 2026-12-09
+**Auditor**: Based on code inspection of `src/main.rs`, `src/modules.rs`,
+`tests/interface.rs`, `tests/build_manifest.rs`, and recorded benchmark runs.
+
+> **Current status (2026-12-09).** The P0–P3 items below are implemented and
+> covered by regression tests. The build now has four distinct cache layers:
+> (1) persistent `.lmi` module interfaces with a public/private split,
+> (2) whole-program checker/monomorphizer stage caches, (3) per-unit object
+> reuse keyed by the real import closure, and (4) a manifest fast path plus a
+> link fingerprint. What is *not* implemented is a per-module semantic cache:
+> the checker and monomorphizer still run as one whole-program unit, so a
+> private body edit re-runs them for the whole program even though only the
+> owner's object is rebuilt. See §9 for the precise limitations.
+
+---
+
+## 0. Implemented Cache Layers (2026-12-09)
+
+| Layer | Location | Key | What it avoids |
+|-------|----------|-----|----------------|
+| Manifest fast path | `<output>.loi-manifest` (`loi-build-manifest-v1`) | config hash + per-module source hashes + object/link fingerprints + external C hashes | lexing, parsing, checking, codegen, compiling and linking on a no-op |
+| `.lmi` module interface | `<output>.loi-cache/lmi/*.lmi` | module name + source hash + `interface_abi()` | reparsing an unchanged module |
+| Stage cache | `<output>.loi-cache/stages/*.json` | `loi-stage-cache-v2` + compiler identity + ABI + every module's path/source/interface hash | re-running the checker or monomorphizer when no semantic input changed |
+| Object reuse | manifest `object` entries | unit input path + closure interface hashes + owned source hashes + monomorphized instances + config hash | recompiling and relinking unchanged translation units |
+
+`.lmi` version 2 is `loi-lmi/2`, an integrity line, and a JSON
+`ModuleInterface`. `public_items` holds only declarations a consumer can
+observe; `items` holds the owner's full snapshot (private bodies included) for
+cached-AST codegen. Version 1 files are migrated on read. Corrupt, truncated or
+foreign-ABI files are discarded and the module is reparsed.
+
+The checker/monomorphizer stage caches are **whole-program**, not per-module.
+They are also **profile-independent** (the passes read only the expanded AST),
+so debug and release may share them. That is safe because codegen, not the
+checker, applies checked arithmetic, and object fingerprints include the
+configuration hash, which prevents a debug object from being reused for a
+release build.
 
 ---
 
@@ -120,18 +155,54 @@ emit-c=<percent-encoded path>  # only if --emit-c used
 
 ---
 
-## 3. Benchmark Evidence
+## 3. Benchmark Evidence (2026-12-09)
 
-| Project | Clean Build | No-op (Expected Hit) | Speedup |
-|---------|-------------|---------------------|---------|
-| Small (5 mods) | 1.14s | 0.46s | 2.48x |
-| Medium (50 mods) | 4.69s | 3.52s | 1.33x |
-| Large (200 mods) | 19.11s | 18.13s | 1.05x |
+Recorded by `target/debug/benchmark_runner` in
+`development/BUILD_BENCHMARK_BASELINE.md`. The harness builds a real
+multi-object project (`main` + `solo` roots, `main -> dep -> lib`) and parses
+`--timings`/`--explain` to record what actually ran. Times are wall-clock for a
+debug compiler; use the shape, not the absolute numbers, for comparison.
 
-**Analysis**:
-- Large project no-op is only 5% faster → cache not working effectively
-- Medium project: 29% speedup on no-op → partial cache working
-- Cache hit detection broken → "Cache hit: false" for all runs
+| Project | Scenario | Time (s) | Modules recompiled | Objects compiled/reused | Links run/skipped | Parse hit/miss | Check hit/miss | Mono hit/miss |
+|---------|----------|----------|--------------------|-------------------------|-------------------|----------------|----------------|---------------|
+| small (9 mods) | cold | 1.023 | 9 | 2/0 | 1/0 | 0/9 | 0/1 | 0/1 |
+| small | no-op | **0.021** | 0 | 0/2 | 0/1 | 0/0 | 1/0 | 1/0 |
+| small | private body | 0.770 | 1 | 1/1 | 1/0 | 8/1 | 0/1 | 0/1 |
+| small | public interface | 0.908 | 3 | 1/1 | 1/0 | 8/1 | 0/1 | 0/1 |
+| small | unrelated module | 0.817 | 1 | 1/1 | 1/0 | 8/1 | 0/1 | 0/1 |
+| medium (54 mods) | cold | 2.402 | 54 | 2/0 | 1/0 | 0/54 | 0/1 | 0/1 |
+| medium | no-op | **0.064** | 0 | 0/2 | 0/1 | 0/0 | 1/0 | 1/0 |
+| medium | private body | 2.194 | 1 | 1/1 | 1/0 | 53/1 | 0/1 | 0/1 |
+| medium | public interface | 2.191 | 3 | 1/1 | 1/0 | 53/1 | 0/1 | 0/1 |
+| medium | unrelated module | 1.750 | 1 | 1/1 | 1/0 | 53/1 | 0/1 | 0/1 |
+| large (204 mods) | cold | 8.013 | 204 | 2/0 | 1/0 | 0/204 | 0/1 | 0/1 |
+| large | no-op | **0.121** | 0 | 0/2 | 0/1 | 0/0 | 1/0 | 1/0 |
+| large | private body | 7.286 | 1 | 1/1 | 1/0 | 203/1 | 0/1 | 0/1 |
+| large | public interface | 8.444 | 3 | 1/1 | 1/0 | 203/1 | 0/1 | 0/1 |
+| large | unrelated module | 4.421 | 1 | 1/1 | 1/0 | 203/1 | 0/1 | 0/1 |
+
+No-op speedups versus cold: small **48.2x**, medium **37.5x**, large
+**66.2x**. A no-op validates the manifest, so `modules` counts are reported as
+manifest-validated and the frontend never runs.
+
+**What the numbers prove and do not prove:**
+
+- A private body edit recompiles exactly one module and reuses every other
+  object, but it still shows `check: 0/1` and `mono: 0/1`: the semantic stage
+  cache is whole-program and re-runs. The build is fast on a no-op, not on a
+  one-line edit. This is the main remaining gap.
+- An unrelated module edit recompiles only that module's unit and skips the
+  other objects; the linker still runs because one object changed.
+- A public interface edit updates the declaring module, its direct consumer
+  (`dep`) and the transitive consumer (`main`); an independent unit stays
+  reusable.
+- Debug→release reuses parse/check/mono because the passes are
+  profile-independent, and recompiles every object because the config hash is
+  part of the object fingerprint.
+
+Previous P0 measurements (before `.lmi`/stage-cache work) reported no-op wins
+of 12.4x/49x/126x on a different project generator; they are kept in
+`BUILD_PERFORMANCE_RESULTS.md` as historical context, not as a current claim.
 
 ---
 
@@ -256,3 +327,37 @@ Known edge cases, intentionally left conservative/unsolved for now:
 
 If these become real, the fix is to record the resolver's candidate list (or a
 digest of the relevant directory listings) in the manifest.
+
+---
+
+## 9. Precisely What Is and Is Not Cached
+
+**Implemented and tested:**
+
+- `.lmi` public/private split, v1 migration, corruption fallback, ABI check,
+  deterministic round-trip (`tests/interface.rs`).
+- Parse-free no-op for single-file and multi-object builds.
+- Private body edit recompiles only the owning object; public interface edit
+  recompiles real dependents transitively; unrelated module leaves other
+  objects reusable (`tests/build_manifest.rs`).
+- Corrupted stage cache is discarded and the pass re-runs.
+- Debug/release reuses checker and monomorphizer, rebuilds all objects.
+- Checker/monomorphizer hits are proven by `--timings` counts, and object/link
+  work by `--explain` counts.
+
+**Not implemented (do not claim otherwise):**
+
+- **Per-module semantic results.** The checker and monomorphizer cache one
+  whole-program result keyed by all module hashes. Any source edit anywhere in
+  the graph is a semantic miss, so `check`/`monomorphize` re-run for the whole
+  program even when only one private body changed. This is the dominant cost of
+  a one-line edit (see §3).
+- **Per-module C code generation for the single-file path.** A single-file
+  miss still regenerates the whole unity translation unit. Only the
+  multi-object path (`--obj-dir`) gets per-unit object reuse.
+- **`loi make` / `loi build` cache sharing.** `stdlib/build/cache.loi` remains
+  the `loi make` cache; the compiler manifest is separate by decision.
+- **Resolver candidate-list invalidation** for the new-file edge cases in §8.
+- **Deterministic codegen audit.** Codegen ordering is deterministic enough for
+  the current fingerprints, but there is no dedicated test that hashes generated
+  C across runs.

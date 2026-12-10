@@ -431,3 +431,249 @@ fn flag_only_rebuild_reuses_checker_and_monomorphizer_results() {
         "monomorphization result should be reused: {report}"
     );
 }
+
+/// A unit only depends on its own import closure. A public interface edit in
+/// an unrelated module must not recompile the other units.
+#[test]
+fn unrelated_module_interface_change_keeps_other_units_reusable() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("unrelated-interface");
+    multi_project(&dir);
+    write(
+        &dir,
+        "src/unrelated.loi",
+        "open flow unrelated\n    => i32\n{\n    => 1\n}\n",
+    );
+    let args = [
+        "build",
+        "src/main.loi",
+        "src/other.loi",
+        "src/unrelated.loi",
+        "-o",
+        "out",
+        "--obj-dir",
+        "obj",
+        "--explain",
+    ];
+    assert_success(&run_loi(&dir, &args));
+    let main_before = hash(&dir.join("obj/main.o"));
+    let other_before = hash(&dir.join("obj/other.o"));
+
+    let unrelated = dir.join("src/unrelated.loi");
+    let mut source = fs::read_to_string(&unrelated).unwrap();
+    source.push_str("\nopen flow extra\n    => i32\n{\n    => 2\n}\n");
+    fs::write(&unrelated, source).unwrap();
+
+    let output = run_loi(&dir, &args);
+    assert_success(&output);
+    let report = stderr(&output);
+    assert!(
+        report.contains("recompiled unrelated: source changed"),
+        "the edited module itself must rebuild: {report}"
+    );
+    assert!(
+        report.contains("objects: 2 reused, 1 recompiled"),
+        "only the unrelated unit should rebuild: {report}"
+    );
+    assert_eq!(hash(&dir.join("obj/main.o")), main_before);
+    assert_eq!(hash(&dir.join("obj/other.o")), other_before);
+}
+
+/// `top -> mid -> base`: an interface edit in `base` reaches `top` through
+/// `mid`, while an independent unit stays reusable.
+fn transitive_project(dir: &Path) {
+    write(
+        dir,
+        "src/base.loi",
+        "open flow base_value\n    => i32\n{\n    => 1\n}\n",
+    );
+    write(
+        dir,
+        "src/mid.loi",
+        "import \"base.loi\" as b\n\nopen flow mid_value\n    => i32\n{\n    => b::base_value()\n}\n",
+    );
+    write(
+        dir,
+        "src/top.loi",
+        "import \"mid.loi\" as m\n\nopen flow main\n    => i32\n{\n    => m::mid_value()\n}\n",
+    );
+    write(
+        dir,
+        "src/solo.loi",
+        "open flow solo\n    => i32\n{\n    => 9\n}\n",
+    );
+}
+
+fn build_transitive(dir: &Path, extra: &[&str]) -> Output {
+    let mut args = vec![
+        "build",
+        "src/top.loi",
+        "src/solo.loi",
+        "-o",
+        "out",
+        "--obj-dir",
+        "obj",
+        "--explain",
+    ];
+    args.extend_from_slice(extra);
+    run_loi(dir, &args)
+}
+
+#[test]
+fn transitive_interface_change_invalidates_real_dependents_only() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("transitive-interface");
+    transitive_project(&dir);
+    assert_success(&build_transitive(&dir, &[]));
+    let solo_before = hash(&dir.join("obj/solo.o"));
+
+    let base = dir.join("src/base.loi");
+    let mut source = fs::read_to_string(&base).unwrap();
+    source.push_str("\nopen flow extra\n    => i32\n{\n    => 2\n}\n");
+    fs::write(&base, source).unwrap();
+
+    let output = build_transitive(&dir, &[]);
+    assert_success(&output);
+    let report = stderr(&output);
+    assert!(
+        report.contains("recompiled top: dependency 'mid' interface changed"),
+        "the interface change must propagate transitively through `mid`: {report}"
+    );
+    assert!(
+        report.contains("objects: 1 reused, 1 recompiled"),
+        "the independent unit must stay reusable: {report}"
+    );
+    assert_eq!(
+        hash(&dir.join("obj/solo.o")),
+        solo_before,
+        "unrelated unit must not be rebuilt"
+    );
+}
+
+#[test]
+fn transitive_private_change_stays_in_the_owning_unit() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("transitive-private");
+    transitive_project(&dir);
+    assert_success(&build_transitive(&dir, &[]));
+    let solo_before = hash(&dir.join("obj/solo.o"));
+    let top_before = hash(&dir.join("obj/top.o"));
+
+    let base = dir.join("src/base.loi");
+    let source = fs::read_to_string(&base)
+        .unwrap()
+        .replace("=> 1", "=> 3");
+    fs::write(&base, source).unwrap();
+
+    let output = build_transitive(&dir, &[]);
+    assert_success(&output);
+    let report = stderr(&output);
+    assert!(
+        report.contains("recompiled base: source changed"),
+        "the owning module must be recompiled: {report}"
+    );
+    assert!(
+        report.contains("objects: 1 reused, 1 recompiled"),
+        "a private body edit must not invalidate the independent unit: {report}"
+    );
+    assert_ne!(hash(&dir.join("obj/top.o")), top_before);
+    assert_eq!(hash(&dir.join("obj/solo.o")), solo_before);
+}
+
+/// A truncated or hand-edited stage cache is not trusted. The build must fall
+/// back to running the pass and rewrite a valid cache entry.
+#[test]
+fn corrupted_stage_cache_is_discarded_and_rebuilt() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("corrupt-stage-cache");
+    write(
+        &dir,
+        "b.loi",
+        "flow helper\n    => i32\n{\n    => 1\n}\n\nopen flow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b + helper()\n}\n",
+    );
+    write(
+        &dir,
+        "a.loi",
+        "import \"b.loi\" as b\n\nopen flow main\n    => i32\n{\n    => b::add(1, 2)\n}\n",
+    );
+    assert_success(&run_loi(&dir, &["build", "a.loi", "-o", "app"]));
+    let stages = dir.join("app.loi-cache").join("stages");
+    let files = fs::read_dir(&stages)
+        .expect("stage cache directory should exist")
+        .map(|entry| entry.expect("readable entry").path())
+        .collect::<Vec<_>>();
+    assert!(files.len() >= 2, "expected checker and mono entries");
+    for path in &files {
+        fs::write(path, "{ this is not a cache entry").unwrap();
+    }
+
+    let rebuild = run_loi(&dir, &["build", "a.loi", "-o", "app", "--rebuild", "--timings"]);
+    assert_success(&rebuild);
+    let report = stderr(&rebuild);
+    assert!(
+        report.contains("check: 0 hit, 1 miss"),
+        "a corrupt checker cache must be re-run: {report}"
+    );
+    assert!(
+        report.contains("monomorphize: 0 hit, 1 miss"),
+        "a corrupt mono cache must be re-run: {report}"
+    );
+    for path in &files {
+        let text = fs::read_to_string(path).expect("rewritten cache should be readable");
+        assert_ne!(text, "{ this is not a cache entry");
+        assert!(
+            text.trim_start().starts_with('[') || text.trim_start().starts_with('{'),
+            "{} should contain a JSON payload",
+            path.display()
+        );
+    }
+}
+
+/// Debug and release use different arithmetic lowering, so their objects are
+/// not interchangeable. The semantic stages themselves only see the AST and
+/// may still be reused.
+#[test]
+fn profile_change_rebuilds_objects_and_keeps_semantic_stages_reusable() {
+    if !has_c_compiler() {
+        return;
+    }
+    let dir = test_dir("profile-objects");
+    multi_project(&dir);
+    assert_success(&build_multi(&dir, &["--debug"]));
+    let main_debug = hash(&dir.join("obj/main.o"));
+    let other_debug = hash(&dir.join("obj/other.o"));
+
+    let output = build_multi(&dir, &["--release", "--timings"]);
+    assert_success(&output);
+    let report = stderr(&output);
+    assert!(
+        report.contains("configuration changed: every module is invalid"),
+        "a profile change is a configuration change: {report}"
+    );
+    assert!(
+        report.contains("objects: 0 reused, 2 recompiled"),
+        "debug objects must not be reused for release: {report}"
+    );
+    assert!(
+        report.contains("check: 1 hit, 0 miss"),
+        "the checker only sees the AST and may be reused: {report}"
+    );
+    assert!(
+        report.contains("monomorphize: 1 hit, 0 miss"),
+        "the monomorphizer only sees the AST and may be reused: {report}"
+    );
+    // The artifacts must actually be regenerated, not merely relabelled.
+    assert!(
+        hash(&dir.join("obj/main.o")) != main_debug
+            || hash(&dir.join("obj/other.o")) != other_debug,
+        "at least one object should differ after the profile change"
+    );
+}

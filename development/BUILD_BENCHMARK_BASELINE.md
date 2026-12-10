@@ -1,72 +1,63 @@
 # Loi Build System Benchmark Baseline
 
-Generated: 2026-12-08 18:49:17
+Generated: 2026-12-10 00:18:54
 
-| Project | Build Type | Duration (s) | Cache Hit | Modules Recompiled | Workers | Success |
-|---------|------------|--------------|-----------|-------------------|---------|---------|
-| project-small | clean | 1.290 | ✗ | 0 | 1 | ✓ |
-| project-small | noop | 0.037 | ✓ | 0 | 1 | ✓ |
-| project-small | incremental-independent | 1.242 | ✓ | 0 | 1 | ✓ |
-| project-small | incremental-dependency | 1.214 | ✓ | 0 | 1 | ✓ |
-| project-small | header | 1.251 | ✗ | 0 | 1 | ✓ |
-| project-small | config | 1.713 | ✗ | 0 | 1 | ✓ |
-| project-small | parallel | 1.166 | ✗ | 0 | 1 | ✓ |
-| project-small | serial | 0.033 | ✓ | 0 | 1 | ✓ |
-| project-medium | clean | 4.455 | ✗ | 0 | 1 | ✓ |
-| project-medium | noop | 0.070 | ✓ | 0 | 1 | ✓ |
-| project-medium | incremental-independent | 4.141 | ✓ | 0 | 1 | ✓ |
-| project-medium | incremental-dependency | 4.201 | ✓ | 0 | 1 | ✓ |
-| project-medium | header | 4.091 | ✗ | 0 | 1 | ✓ |
-| project-medium | config | 5.102 | ✗ | 0 | 1 | ✓ |
-| project-medium | parallel | 4.357 | ✗ | 0 | 1 | ✓ |
-| project-medium | serial | 0.063 | ✓ | 0 | 1 | ✓ |
-| project-large | clean | 19.062 | ✗ | 0 | 1 | ✓ |
-| project-large | noop | 0.132 | ✓ | 0 | 1 | ✓ |
-| project-large | incremental-independent | 18.488 | ✓ | 0 | 1 | ✓ |
-| project-large | incremental-dependency | 18.637 | ✓ | 0 | 1 | ✓ |
-| project-large | header | 17.680 | ✗ | 0 | 1 | ✓ |
-| project-large | config | 21.176 | ✗ | 0 | 1 | ✓ |
-| project-large | parallel | 19.268 | ✗ | 0 | 1 | ✓ |
-| project-large | serial | 0.135 | ✓ | 0 | 1 | ✓ |
+Measured with the debug `loi` binary against a multi-object project (`main` + `solo` roots, `main -> dep -> lib`, filler modules imported by `main`).
+Every row records what actually ran, parsed from `--timings` and `--explain`.
 
-## Summary by Project Size
+| Project | Scenario | Time (s) | Cache hit | Modules | Parsed | .lmi | Manifest | Parse hit/miss | Check hit/miss | Mono hit/miss | Objects compiled/reused | Links run/skipped | Modules recompiled |
+|---------|----------|----------|-----------|---------|--------|------|----------|----------------|----------------|---------------|-------------------------|-------------------|--------------------|
+| project-small | cold | 1.023 | no | 9 | 9 | 0 | 0 | 0/9 | 0/1 | 0/1 | 2/0 | 1/0 | 9 |
+| project-small | noop | 0.021 | yes | 9 | 0 | 0 | 9 | 0/0 | 1/0 | 1/0 | 0/2 | 0/1 | 0 |
+| project-small | private-body | 0.770 | no | 9 | 1 | 8 | 0 | 8/1 | 0/1 | 0/1 | 1/1 | 1/0 | 1 |
+| project-small | public-interface | 0.908 | no | 9 | 1 | 8 | 0 | 8/1 | 0/1 | 0/1 | 1/1 | 1/0 | 3 |
+| project-small | unrelated-module | 0.817 | no | 9 | 1 | 8 | 0 | 8/1 | 0/1 | 0/1 | 1/1 | 1/0 | 1 |
+| project-small | config-debug-to-release | 1.271 | no | 9 | 0 | 9 | 0 | 9/0 | 1/0 | 1/0 | 2/0 | 1/0 | 9 |
+| project-medium | cold | 2.402 | no | 54 | 54 | 0 | 0 | 0/54 | 0/1 | 0/1 | 2/0 | 1/0 | 54 |
+| project-medium | noop | 0.064 | yes | 54 | 0 | 0 | 54 | 0/0 | 1/0 | 1/0 | 0/2 | 0/1 | 0 |
+| project-medium | private-body | 2.194 | no | 54 | 1 | 53 | 0 | 53/1 | 0/1 | 0/1 | 1/1 | 1/0 | 1 |
+| project-medium | public-interface | 2.191 | no | 54 | 1 | 53 | 0 | 53/1 | 0/1 | 0/1 | 1/1 | 1/0 | 3 |
+| project-medium | unrelated-module | 1.750 | no | 54 | 1 | 53 | 0 | 53/1 | 0/1 | 0/1 | 1/1 | 1/0 | 1 |
+| project-medium | config-debug-to-release | 2.555 | no | 54 | 0 | 54 | 0 | 54/0 | 1/0 | 1/0 | 2/0 | 1/0 | 54 |
+| project-large | cold | 8.013 | no | 204 | 204 | 0 | 0 | 0/204 | 0/1 | 0/1 | 2/0 | 1/0 | 204 |
+| project-large | noop | 0.121 | yes | 204 | 0 | 0 | 204 | 0/0 | 1/0 | 1/0 | 0/2 | 0/1 | 0 |
+| project-large | private-body | 7.286 | no | 204 | 1 | 203 | 0 | 203/1 | 0/1 | 0/1 | 1/1 | 1/0 | 1 |
+| project-large | public-interface | 8.444 | no | 204 | 1 | 203 | 0 | 203/1 | 0/1 | 0/1 | 1/1 | 1/0 | 3 |
+| project-large | unrelated-module | 4.421 | no | 204 | 1 | 203 | 0 | 203/1 | 0/1 | 0/1 | 1/1 | 1/0 | 1 |
+| project-large | config-debug-to-release | 9.036 | no | 204 | 0 | 204 | 0 | 204/0 | 1/0 | 1/0 | 2/0 | 1/0 | 204 |
+
+## Speedup vs cold build
 
 
 ### small
 
-| Build Type | Duration (s) | Speedup vs Clean |
-|------------|--------------|------------------|
-| clean | 1.290 | - |
-| noop | 0.037 | 35.25x |
-| incremental-independent | 1.242 | 1.04x |
-| incremental-dependency | 1.214 | 1.06x |
-| header | 1.251 | 1.03x |
-| config | 1.713 | 0.75x |
-| parallel | 1.166 | 1.11x |
-| serial | 0.033 | 39.46x |
+| Scenario | Time (s) | Speedup vs cold |
+|----------|----------|------------------|
+| cold | 1.023 | 1.00x |
+| noop | 0.021 | 48.21x |
+| private-body | 0.770 | 1.33x |
+| public-interface | 0.908 | 1.13x |
+| unrelated-module | 0.817 | 1.25x |
+| config-debug-to-release | 1.271 | 0.80x |
 
 ### medium
 
-| Build Type | Duration (s) | Speedup vs Clean |
-|------------|--------------|------------------|
-| clean | 4.455 | - |
-| noop | 0.070 | 63.68x |
-| incremental-independent | 4.141 | 1.08x |
-| incremental-dependency | 4.201 | 1.06x |
-| header | 4.091 | 1.09x |
-| config | 5.102 | 0.87x |
-| parallel | 4.357 | 1.02x |
-| serial | 0.063 | 70.85x |
+| Scenario | Time (s) | Speedup vs cold |
+|----------|----------|------------------|
+| cold | 2.402 | 1.00x |
+| noop | 0.064 | 37.31x |
+| private-body | 2.194 | 1.09x |
+| public-interface | 2.191 | 1.10x |
+| unrelated-module | 1.750 | 1.37x |
+| config-debug-to-release | 2.555 | 0.94x |
 
 ### large
 
-| Build Type | Duration (s) | Speedup vs Clean |
-|------------|--------------|------------------|
-| clean | 19.062 | - |
-| noop | 0.132 | 143.94x |
-| incremental-independent | 18.488 | 1.03x |
-| incremental-dependency | 18.637 | 1.02x |
-| header | 17.680 | 1.08x |
-| config | 21.176 | 0.90x |
-| parallel | 19.268 | 0.99x |
-| serial | 0.135 | 141.04x |
+| Scenario | Time (s) | Speedup vs cold |
+|----------|----------|------------------|
+| cold | 8.013 | 1.00x |
+| noop | 0.121 | 66.29x |
+| private-body | 7.286 | 1.10x |
+| public-interface | 8.444 | 0.95x |
+| unrelated-module | 4.421 | 1.81x |
+| config-debug-to-release | 9.036 | 0.89x |

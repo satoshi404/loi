@@ -1,15 +1,19 @@
-//! Benchmark runner for Loi build system performance measurement.
+//! Benchmark runner for Loi build-system performance measurement.
 //!
 //! Run with: cargo run --release --bin benchmark_runner
 //!
-//! This creates test projects of various sizes and measures:
-//! - Clean build time
-//! - No-op build time (cache hit)
-//! - Incremental build time (single file change)
-//! - Dependency build time (change in widely-used module)
-//! - Header build time (C header change)
-//! - Configuration build time (flag change)
-//! - Parallel vs serial build time
+//! The benchmark builds a real multi-object project through the `loi` binary
+//! and records what the compiler actually did on each run, not just elapsed
+//! time: modules parsed from source, modules loaded from `.lmi`, checker and
+//! monomorphizer executions, objects compiled/reused, and links run/skipped.
+//!
+//! Scenarios:
+//! - cold: remove the output/cache and build
+//! - noop: rebuild with no source change (manifest fast path)
+//! - private-body: edit a private flow body in the shared library
+//! - public-interface: add a public flow to the shared library
+//! - unrelated: edit an independent module that no other unit imports
+//! - config: rebuild with a different profile (debug -> release)
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,18 +22,49 @@ use std::time::{Duration, Instant};
 
 const LOI_BIN: &str = "/root/loi/target/debug/loi";
 const STDLIB_DIR: &str = "/root/loi/stdlib";
+const RESULTS_PATH: &str = "/root/loi/development/BUILD_BENCHMARK_BASELINE.md";
+
+#[derive(Debug, Clone, Default)]
+struct Work {
+    modules_total: usize,
+    modules_parsed: usize,
+    modules_loaded: usize,
+    modules_validated: usize,
+    parse_hits: usize,
+    parse_misses: usize,
+    check_hits: usize,
+    check_misses: usize,
+    mono_hits: usize,
+    mono_misses: usize,
+    objects_compiled: usize,
+    objects_reused: usize,
+    links_run: usize,
+    links_skipped: usize,
+    modules_recompiled: usize,
+}
 
 #[derive(Debug, Clone)]
 struct BenchmarkResult {
-    name: String,
+    scenario: String,
     project_size: String,
-    build_type: String,
     duration: Duration,
     cache_hit: bool,
-    modules_recompiled: usize,
-    workers: usize,
+    work: Work,
     success: bool,
     error: Option<String>,
+}
+
+struct Project {
+    dir: PathBuf,
+}
+
+impl Project {
+    fn size_label(&self) -> String {
+        self.dir
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| "unknown".to_string())
+    }
 }
 
 fn main() {
@@ -38,89 +73,56 @@ fn main() {
     println!("Using stdlib: {}", STDLIB_DIR);
     println!();
 
-    // Verify loi binary exists
     if !Path::new(LOI_BIN).exists() {
         eprintln!("ERROR: loi binary not found at {}", LOI_BIN);
         eprintln!("Run: cargo build --bin loi");
         std::process::exit(1);
     }
-
-    // Verify stdlib exists
     if !Path::new(STDLIB_DIR).exists() {
         eprintln!("ERROR: stdlib not found at {}", STDLIB_DIR);
         std::process::exit(1);
     }
 
     let mut all_results = Vec::new();
-
-    // Run benchmarks for different project sizes
     for size in ["small", "medium", "large"] {
         println!("\n=== Project size: {} ===", size);
-        let project_dir = create_test_project(size);
-        
-        // A. Clean build
-        println!("\n--- Clean build ---");
-        let result = run_build(&project_dir, "clean", &["--timings"], true);
-        all_results.push(result.clone());
-        print_result(&result);
+        let project = create_test_project(size);
 
-        // B. No-op build (cache hit)
-        println!("\n--- No-op build (cache hit) ---");
-        let result = run_build(&project_dir, "noop", &["--timings"], false);
-        all_results.push(result.clone());
-        print_result(&result);
+        all_results.push(run_scenario(&project, "cold", true, &[]));
+        all_results.push(run_scenario(&project, "noop", false, &[]));
 
-        // C. Incremental build (modify independent file)
-        println!("\n--- Incremental build (independent file) ---");
-        let result = run_incremental_build(&project_dir, "independent", false);
-        all_results.push(result.clone());
-        print_result(&result);
+        edit_private_body(&project);
+        all_results.push(run_scenario(&project, "private-body", false, &[]));
 
-        // D. Dependency build (modify widely-used module)
-        println!("\n--- Dependency build (widely-used module) ---");
-        let result = run_incremental_build(&project_dir, "dependency", false);
-        all_results.push(result.clone());
-        print_result(&result);
+        edit_public_interface(&project);
+        all_results.push(run_scenario(&project, "public-interface", false, &[]));
 
-        // E. Header build (modify C header)
-        println!("\n--- Header build (C header change) ---");
-        let result = run_header_build(&project_dir);
-        all_results.push(result.clone());
-        print_result(&result);
+        edit_unrelated_module(&project);
+        all_results.push(run_scenario(&project, "unrelated-module", false, &[]));
 
-        // F. Configuration build (change flag)
-        println!("\n--- Configuration build (flag change) ---");
-        let result = run_config_build(&project_dir);
-        all_results.push(result.clone());
-        print_result(&result);
+        all_results.push(run_scenario(
+            &project,
+            "config-debug-to-release",
+            false,
+            &["--release"],
+        ));
 
-        // G. Parallel vs serial
-        println!("\n--- Parallel build (4 workers) ---");
-        let result = run_build(&project_dir, "parallel", &["--timings", "--jobs", "4"], false);
-        all_results.push(result.clone());
-        print_result(&result);
-
-        println!("\n--- Serial build (1 worker) ---");
-        let result = run_build(&project_dir, "serial", &["--timings", "--jobs", "1"], false);
-        all_results.push(result.clone());
-        print_result(&result);
-
-        // Clean up
-        let _ = fs::remove_dir_all(&project_dir);
+        for result in all_results.iter().rev().take(6).rev() {
+            print_result(result);
+        }
+        let _ = fs::remove_dir_all(&project.dir);
     }
 
-    // Write results to file
     write_results(&all_results);
     println!("\n=== Benchmark complete ===");
-    println!("Results written to bench/BUILD_BENCHMARK_BASELINE.md");
+    println!("Results written to {}", RESULTS_PATH);
 }
 
-fn create_test_project(size: &str) -> PathBuf {
+fn create_test_project(size: &str) -> Project {
     let base_dir = PathBuf::from("/tmp/loi-bench");
     let project_dir = base_dir.join(format!("project-{}", size));
     let _ = fs::remove_dir_all(&project_dir);
     fs::create_dir_all(project_dir.join("src")).unwrap();
-    fs::create_dir_all(project_dir.join("output/objects")).unwrap();
 
     let num_modules = match size {
         "small" => 5,
@@ -129,219 +131,241 @@ fn create_test_project(size: &str) -> PathBuf {
         _ => 5,
     };
 
-    // Create modules - each is a simple independent module with some work
+    // `lib` has a stable public flow and a private helper. The helper body is
+    // the private-body scenario; adding a public flow is the interface case.
+    fs::write(
+        project_dir.join("src/lib.loi"),
+        "flow helper\n    <- x: i32\n    => i32\n{\n    => x + 1\n}\n\nopen flow value\n    <- x: i32\n    => i32\n{\n    => helper(x)\n}\n",
+    )
+    .unwrap();
+
+    // `dep` makes `main -> dep -> lib` a real transitive chain.
+    fs::write(
+        project_dir.join("src/dep.loi"),
+        "import \"lib.loi\" as lib\n\nopen flow dep_value\n    <- x: i32\n    => i32\n{\n    => lib::value(x)\n}\n",
+    )
+    .unwrap();
+
+    // Independent roots: `main` and `solo` are separate translation units.
+    fs::write(
+        project_dir.join("src/solo.loi"),
+        "open flow solo_value\n    <- x: i32\n    => i32\n{\n    => x * 2\n}\n",
+    )
+    .unwrap();
+
     for i in 0..num_modules {
-        let module_path = project_dir.join("src").join(format!("mod{}.loi", i));
-        
-        let mut content = String::new();
-        content.push_str(&format!("// Module {}\n", i));
-        content.push_str("open import std::vec\n");
-        content.push_str("open import std::str\n\n");
-        
-        // Add a shape and a function that does some computation
-        content.push_str(&format!("shape Data{} {{\n", i));
-        content.push_str("    value: i32,\n");
-        content.push_str("    name: [u8],\n");
-        content.push_str("}\n\n");
-        
-        content.push_str(&format!("open flow process{} \n", i));
-        content.push_str("    <- input: i32\n");
-        content.push_str("    => i32\n");
-        content.push_str("{\n");
-        // Do some computation to make compilation non-trivial
-        content.push_str("    mut result: i32 <- input\n");
-        content.push_str("    mut j: i32 <- 0\n");
-        content.push_str("    while j < 100 {\n");
-        content.push_str("        result += j\n");
-        content.push_str("        j += 1\n");
-        content.push_str("    }\n");
-        content.push_str("    => result\n");
-        content.push_str("}\n\n");
-        
-        fs::write(&module_path, content).unwrap();
+        fs::write(
+            project_dir.join("src").join(format!("mod{}.loi", i)),
+            format!(
+                "open flow process{i}\n    <- input: i32\n    => i32\n{{\n    mut result: i32 <- input\n    mut j: i32 <- 0\n    while j < 10 {{\n        result += j\n        j += 1\n    }}\n    => result\n}}\n"
+            ),
+        )
+        .unwrap();
     }
 
-    // Create main.loi - simple main that calls each module's function using qualified names
-    let mut main_content = String::new();
-    main_content.push_str("// Main entry point\n");
+    let mut main_content = String::from("import \"dep.loi\" as dep\n");
     for i in 0..num_modules {
-        main_content.push_str(&format!("open import \"mod{}.loi\"\n", i));
+        main_content.push_str(&format!("import \"mod{}.loi\" as mod{}\n", i, i));
     }
     main_content.push_str("\nopen flow main\n    => i32\n{\n");
-    main_content.push_str("    mut sum: i32 <- 0\n");
+    main_content.push_str("    mut sum: i32 <- dep::dep_value(1)\n");
     for i in 0..num_modules {
         main_content.push_str(&format!("    sum += mod{}::process{}({})\n", i, i, i));
     }
     main_content.push_str("    => sum\n}\n");
-    
     fs::write(project_dir.join("src/main.loi"), main_content).unwrap();
 
-    // Create build.loi
-    let build_content = format!(
-r#"// Build script for {size} project
-open import build::model
-import build::runner
-
-open flow main
-    => i32
-{{
-    protect {{
-        mut project: model::Project
-        model::project("bench-{size}", -> project)
-        
-        // Add all modules as separate executables (they'll be linked into main)
-        mut i: u64 <- 0
-        while i < {num_modules} {{
-            model::executable(<-> project, fmt::("mod{{}}", i), -> mut _)
-            model::add_source(<-> project, _, fmt::("src/mod{{}}.loi", i))
-            i += 1
-        }}
-        
-        // Main executable
-        model::executable(<-> project, "main", -> mut main_target)
-        model::add_source(<-> project, main_target, "src/main.loi")
-        
-        // Add dependencies - main depends on all modules
-        mut j: u64 <- 0
-        while j < {num_modules} {{
-            model::add_dep(<-> project, "main", fmt::("mod{{}}", j))
-            j += 1
-        }}
-        
-        model::default_target(<-> project, "main")
-        => runner::make(<-> project)
-    }}
-}}
-"#,
-        size = size,
-        num_modules = num_modules,
-    );
-
-    fs::write(project_dir.join("build.loi"), build_content).unwrap();
-
-    // Create a simple C header for header build test
-    fs::write(project_dir.join("src/common.h"), "// Common header\n#define VERSION 1\n#define MAX_SIZE 1024\n").unwrap();
-
-    project_dir
+    Project { dir: project_dir }
 }
 
-fn run_build(project_dir: &Path, build_type: &str, extra_args: &[&str], clean_first: bool) -> BenchmarkResult {
-    let start = Instant::now();
-    
-    if clean_first {
-        // Clean previous build artifacts
-        let _ = fs::remove_dir_all(project_dir.join("output"));
-        let _ = fs::remove_dir_all(project_dir.join(".loi"));
-        fs::create_dir_all(project_dir.join("output/objects")).unwrap();
-    }
-    
+fn build_command(project: &Project, extra_args: &[&str]) -> Command {
     let mut cmd = Command::new(LOI_BIN);
-    cmd.current_dir(project_dir)
+    cmd.current_dir(&project.dir)
         .arg("build")
         .arg("src/main.loi")
+        .arg("src/solo.loi")
         .arg("-o")
-        .arg("output/main")
+        .arg("output/app")
+        .arg("--obj-dir")
+        .arg("output/objects")
         .arg("--lib-dir")
         .arg(STDLIB_DIR)
+        .arg("--timings")
+        .arg("--explain")
         .args(extra_args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    
-    let output = cmd.output().expect("Failed to execute loi");
+    cmd
+}
+
+fn run_scenario(
+    project: &Project,
+    scenario: &str,
+    clean_first: bool,
+    extra_args: &[&str],
+) -> BenchmarkResult {
+    if clean_first {
+        let _ = fs::remove_dir_all(project.dir.join("output"));
+        let _ = fs::remove_dir_all(project.dir.join(".loi"));
+    }
+    let start = Instant::now();
+    let output = build_command(project, extra_args)
+        .output()
+        .expect("Failed to execute loi");
     let duration = start.elapsed();
-    let success = output.status.success();
-    
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
-    let _stdout = String::from_utf8_lossy(&output.stdout).to_string();
-    
-    // Parse timings from stderr
-    let (modules_recompiled, workers, cache_hit) = parse_timings(&stderr);
-    
+    let work = parse_work(&stderr);
+
     BenchmarkResult {
-        name: format!("build-{}", build_type),
-        project_size: project_dir.file_name().unwrap().to_string_lossy().to_string(),
-        build_type: build_type.to_string(),
+        scenario: scenario.to_string(),
+        project_size: project.size_label(),
         duration,
-        cache_hit,
-        modules_recompiled,
-        workers,
-        success,
-        error: if success { None } else { Some(stderr.clone()) },
+        cache_hit: stderr.contains("cache hit"),
+        work,
+        success: output.status.success(),
+        error: if output.status.success() {
+            None
+        } else {
+            Some(stderr)
+        },
     }
 }
 
-fn run_incremental_build(project_dir: &Path, change_type: &str, _clean_first: bool) -> BenchmarkResult {
-    // Modify a source file
-    let module_to_change = if change_type == "independent" { "mod0" } else { "mod1" };
-    let module_path = project_dir.join("src").join(format!("{}.loi", module_to_change));
-    
-    let mut content = fs::read_to_string(&module_path).unwrap();
-    // Add a comment to trigger rebuild
-    content.push_str(&format!("\n// Incremental change: {}\n", Instant::now().elapsed().as_nanos()));
-    fs::write(&module_path, content).unwrap();
-    
-    // For dependency build, we need to rebuild with the changed module
-    run_build(project_dir, &format!("incremental-{}", change_type), &["--timings"], false)
+fn edit_private_body(project: &Project) {
+    let path = project.dir.join("src/lib.loi");
+    let source = fs::read_to_string(&path).unwrap().replace("=> x + 1", "=> x + 2");
+    fs::write(path, source).unwrap();
 }
 
-fn run_header_build(project_dir: &Path) -> BenchmarkResult {
-    // Modify a C header
-    let header_path = project_dir.join("src/common.h");
-    let mut content = fs::read_to_string(&header_path).unwrap();
-    content.push_str(&format!("\n// Header change: {}\n", Instant::now().elapsed().as_nanos()));
-    fs::write(&header_path, content).unwrap();
-    
-    // Need to rebuild with the header - use --cc-flag to include it
-    run_build(project_dir, "header", &["--timings", "--cc-flag", "-I./src"], false)
+fn edit_public_interface(project: &Project) {
+    let path = project.dir.join("src/lib.loi");
+    let mut source = fs::read_to_string(&path).unwrap();
+    source.push_str(
+        "\nopen flow extra\n    <- x: i32\n    => i32\n{\n    => x + 7\n}\n",
+    );
+    fs::write(path, source).unwrap();
 }
 
-fn run_config_build(project_dir: &Path) -> BenchmarkResult {
-    // Change optimization level
-    run_build(project_dir, "config", &["--timings", "--release"], false)
+fn edit_unrelated_module(project: &Project) {
+    let path = project.dir.join("src/solo.loi");
+    let mut source = fs::read_to_string(&path).unwrap();
+    source.push_str(
+        "\nopen flow solo_extra\n    <- x: i32\n    => i32\n{\n    => x + 3\n}\n",
+    );
+    fs::write(path, source).unwrap();
 }
 
-fn parse_timings(stderr: &str) -> (usize, usize, bool) {
-    let mut modules_recompiled = 0;
-    let mut workers = 1;
-    let mut cache_hit = false;
-    
+fn numbers(line: &str) -> Vec<usize> {
+    line.split_whitespace()
+        .filter_map(|word| {
+            word.trim_matches(|c: char| !c.is_ascii_digit())
+                .parse::<usize>()
+                .ok()
+        })
+        .collect()
+}
+
+fn parse_work(stderr: &str) -> Work {
+    let mut work = Work::default();
     for line in stderr.lines() {
-        if line.contains("modules recompiled") || line.contains("compiled") {
-            for word in line.split_whitespace() {
-                if let Ok(n) = word.parse::<usize>() {
-                    modules_recompiled = n;
-                    break;
-                }
+        let line = line.trim();
+        if line.starts_with("modules:") {
+            let values = numbers(line);
+            if values.len() >= 3 {
+                work.modules_total = values[0];
+                work.modules_parsed = values[1];
+                work.modules_loaded = values[2];
             }
-        }
-        if line.contains("workers") || line.contains("jobs") {
-            for word in line.split_whitespace() {
-                if let Ok(n) = word.parse::<usize>() {
-                    workers = n;
-                    break;
-                }
+            if values.len() >= 4 {
+                work.modules_validated = values[3];
             }
-        }
-        // New cache hit format: "  target: HIT" or "  target: MISS"
-        if line.contains(": HIT") {
-            cache_hit = true;
-        }
-        if line.contains("Cache hit rate") {
-            // Already captured by the HIT line
+        } else if line.starts_with("semantic passes:") {
+            let values = numbers(line);
+            if values.len() >= 2 {
+                work.check_misses = values[0];
+                work.mono_misses = values[1];
+            }
+        } else if line.starts_with("objects:") {
+            let values = numbers(line);
+            if values.len() >= 2 {
+                work.objects_compiled = values[0];
+                work.objects_reused = values[1];
+            }
+        } else if line.starts_with("links:") {
+            let values = numbers(line);
+            if values.len() >= 2 {
+                work.links_run = values[0];
+                work.links_skipped = values[1];
+            }
+        } else if line.starts_with("parse:") {
+            let values = numbers(line);
+            if values.len() >= 2 {
+                work.parse_hits = values[0];
+                work.parse_misses = values[1];
+            }
+        } else if line.starts_with("check:") {
+            let values = numbers(line);
+            if values.len() >= 2 {
+                work.check_hits = values[0];
+                work.check_misses = values[1];
+            }
+        } else if line.starts_with("monomorphize:") {
+            let values = numbers(line);
+            if values.len() >= 2 {
+                work.mono_hits = values[0];
+                work.mono_misses = values[1];
+            }
+        } else if line.starts_with("result:") {
+            // `result: cache hit; N modules reused, 0 recompiled`
+            // `result: N recompiled, M reused`
+            if line.contains("cache hit") {
+                work.modules_recompiled = 0;
+            } else if let Some((recompiled, _)) = line
+                .strip_prefix("result: ")
+                .and_then(|rest| rest.split_once(" recompiled"))
+                .and_then(|(head, tail)| {
+                    head.trim()
+                        .parse::<usize>()
+                        .ok()
+                        .map(|value| (value, tail))
+                })
+            {
+                work.modules_recompiled = recompiled;
+            }
         }
     }
-    
-    (modules_recompiled, workers, cache_hit)
+    work
 }
 
 fn print_result(result: &BenchmarkResult) {
-    println!("  Name: {}", result.name);
+    println!("\n--- {} ---", result.scenario);
     println!("  Project: {}", result.project_size);
-    println!("  Type: {}", result.build_type);
     println!("  Duration: {:.3}s", result.duration.as_secs_f64());
     println!("  Cache hit: {}", result.cache_hit);
-    println!("  Modules recompiled: {}", result.modules_recompiled);
-    println!("  Workers: {}", result.workers);
+    println!(
+        "  Modules: {} total, {} parsed, {} from .lmi, {} manifest-validated",
+        result.work.modules_total,
+        result.work.modules_parsed,
+        result.work.modules_loaded,
+        result.work.modules_validated
+    );
+    println!(
+        "  Stage cache: parse {}/{} hit, check {}/{} hit, mono {}/{} hit",
+        result.work.parse_hits,
+        result.work.parse_misses,
+        result.work.check_hits,
+        result.work.check_misses,
+        result.work.mono_hits,
+        result.work.mono_misses
+    );
+    println!(
+        "  Objects: {} compiled, {} reused; links: {} run, {} skipped",
+        result.work.objects_compiled,
+        result.work.objects_reused,
+        result.work.links_run,
+        result.work.links_skipped
+    );
+    println!("  Modules recompiled: {}", result.work.modules_recompiled);
     println!("  Success: {}", result.success);
     if let Some(err) = &result.error {
         println!("  Error: {}", err.lines().next().unwrap_or(""));
@@ -351,43 +375,74 @@ fn print_result(result: &BenchmarkResult) {
 fn write_results(results: &[BenchmarkResult]) {
     let mut content = String::new();
     content.push_str("# Loi Build System Benchmark Baseline\n\n");
-    content.push_str(&format!("Generated: {}\n\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S")));
-    content.push_str("| Project | Build Type | Duration (s) | Cache Hit | Modules Recompiled | Workers | Success |\n");
-    content.push_str("|---------|------------|--------------|-----------|-------------------|---------|---------|\n");
-    
+    content.push_str(&format!(
+        "Generated: {}\n\n",
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+    ));
+    content.push_str(
+        "Measured with the debug `loi` binary against a multi-object project \
+         (`main` + `solo` roots, `main -> dep -> lib`, filler modules imported by `main`).\n\
+         Every row records what actually ran, parsed from `--timings` and `--explain`.\n\n",
+    );
+    content.push_str(
+        "| Project | Scenario | Time (s) | Cache hit | Modules | Parsed | .lmi | Manifest | Parse hit/miss | Check hit/miss | Mono hit/miss | Objects compiled/reused | Links run/skipped | Modules recompiled |\n",
+    );
+    content.push_str(
+        "|---------|----------|----------|-----------|---------|--------|------|----------|----------------|----------------|---------------|-------------------------|-------------------|--------------------|\n",
+    );
     for r in results {
         content.push_str(&format!(
-            "| {} | {} | {:.3} | {} | {} | {} | {} |\n",
+            "| {} | {} | {:.3} | {} | {} | {} | {} | {} | {}/{} | {}/{} | {}/{} | {}/{} | {}/{} | {} |\n",
             r.project_size,
-            r.build_type,
+            r.scenario,
             r.duration.as_secs_f64(),
-            if r.cache_hit { "✓" } else { "✗" },
-            r.modules_recompiled,
-            r.workers,
-            if r.success { "✓" } else { "✗" }
+            if r.cache_hit { "yes" } else { "no" },
+            r.work.modules_total,
+            r.work.modules_parsed,
+            r.work.modules_loaded,
+            r.work.modules_validated,
+            r.work.parse_hits,
+            r.work.parse_misses,
+            r.work.check_hits,
+            r.work.check_misses,
+            r.work.mono_hits,
+            r.work.mono_misses,
+            r.work.objects_compiled,
+            r.work.objects_reused,
+            r.work.links_run,
+            r.work.links_skipped,
+            r.work.modules_recompiled,
         ));
     }
-    
-    // Add summary by project size
-    content.push_str("\n## Summary by Project Size\n\n");
+
+    content.push_str("\n## Speedup vs cold build\n\n");
     for size in ["small", "medium", "large"] {
-        let size_results: Vec<_> = results.iter().filter(|r| r.project_size.contains(size)).collect();
-        if size_results.is_empty() { continue; }
-        
+        let size_results = results
+            .iter()
+            .filter(|result| result.project_size.contains(size))
+            .collect::<Vec<_>>();
+        if size_results.is_empty() {
+            continue;
+        }
+        let Some(cold) = size_results
+            .iter()
+            .find(|result| result.scenario == "cold")
+            .map(|result| result.duration.as_secs_f64())
+        else {
+            continue;
+        };
         content.push_str(&format!("\n### {}\n\n", size));
-        content.push_str("| Build Type | Duration (s) | Speedup vs Clean |\n");
-        content.push_str("|------------|--------------|------------------|\n");
-        
-        let clean_time = size_results.iter().find(|r| r.build_type == "clean").map(|r| r.duration.as_secs_f64()).unwrap_or(0.0);
-        for r in &size_results {
-            if r.build_type != "clean" && clean_time > 0.0 {
-                let speedup = clean_time / r.duration.as_secs_f64();
-                content.push_str(&format!("| {} | {:.3} | {:.2}x |\n", r.build_type, r.duration.as_secs_f64(), speedup));
-            } else {
-                content.push_str(&format!("| {} | {:.3} | - |\n", r.build_type, r.duration.as_secs_f64()));
-            }
+        content.push_str("| Scenario | Time (s) | Speedup vs cold |\n");
+        content.push_str("|----------|----------|------------------|\n");
+        for result in size_results {
+            let time = result.duration.as_secs_f64();
+            let speedup = if time > 0.0 { cold / time } else { 0.0 };
+            content.push_str(&format!(
+                "| {} | {:.3} | {:.2}x |\n",
+                result.scenario, time, speedup
+            ));
         }
     }
-    
-    fs::write("/root/loi/development/BUILD_BENCHMARK_BASELINE.md", content).unwrap();
+
+    fs::write(RESULTS_PATH, content).unwrap();
 }

@@ -2831,6 +2831,14 @@ struct Timings {
     module_cache_hits: Vec<(String, bool)>, // (module, hit)
     /// `(stage, hits, misses)` for persistent parser/checker/mono caches.
     stage_results: Vec<(String, usize, usize)>,
+    /// Real artifact work, not just cache labels. These counters let tests and
+    /// benchmarks prove what actually ran.
+    objects_compiled: usize,
+    objects_reused: usize,
+    links_run: usize,
+    links_skipped: usize,
+    /// Modules accepted by the manifest fast path without loading or parsing.
+    manifest_modules: usize,
     last: Instant,
 }
 
@@ -2842,6 +2850,11 @@ impl Timings {
             cache_hits: Vec::new(),
             module_cache_hits: Vec::new(),
             stage_results: Vec::new(),
+            objects_compiled: 0,
+            objects_reused: 0,
+            links_run: 0,
+            links_skipped: 0,
+            manifest_modules: 0,
             last: Instant::now(),
         }
     }
@@ -2886,6 +2899,29 @@ impl Timings {
             entry.2 += misses;
         } else {
             self.stage_results.push((stage.to_string(), hits, misses));
+        }
+    }
+    fn record_objects(&mut self, compiled: usize, reused: usize) {
+        if !self.enabled {
+            return;
+        }
+        self.objects_compiled += compiled;
+        self.objects_reused += reused;
+    }
+    fn record_manifest(&mut self, modules: usize) {
+        if !self.enabled {
+            return;
+        }
+        self.manifest_modules += modules;
+    }
+    fn record_link(&mut self, ran: bool) {
+        if !self.enabled {
+            return;
+        }
+        if ran {
+            self.links_run += 1;
+        } else {
+            self.links_skipped += 1;
         }
     }
     fn print(&self) {
@@ -2940,6 +2976,50 @@ impl Timings {
             for (stage, hits, misses) in &self.stage_results {
                 eprintln!("  {stage}: {hits} hit, {misses} miss");
             }
+            let parse_hits = self
+                .stage_results
+                .iter()
+                .find(|(name, ..)| name == "parse")
+                .map(|(_, hits, _)| *hits)
+                .unwrap_or(0);
+            let parse_misses = self
+                .stage_results
+                .iter()
+                .find(|(name, ..)| name == "parse")
+                .map(|(_, _, misses)| *misses)
+                .unwrap_or(0);
+            let check_misses = self
+                .stage_results
+                .iter()
+                .find(|(name, ..)| name == "check")
+                .map(|(_, _, misses)| *misses)
+                .unwrap_or(0);
+            let mono_misses = self
+                .stage_results
+                .iter()
+                .find(|(name, ..)| name == "monomorphize")
+                .map(|(_, _, misses)| *misses)
+                .unwrap_or(0);
+            eprintln!();
+            eprintln!("=== Build Work ===");
+            eprintln!(
+                "  modules: {} total, {} parsed from source, {} loaded from .lmi, {} validated by manifest",
+                parse_hits + parse_misses + self.manifest_modules,
+                parse_misses,
+                parse_hits,
+                self.manifest_modules
+            );
+            eprintln!(
+                "  semantic passes: checker ran {check_misses}, monomorphizer ran {mono_misses}"
+            );
+            eprintln!(
+                "  objects: {} compiled, {} reused",
+                self.objects_compiled, self.objects_reused
+            );
+            eprintln!(
+                "  links: {} run, {} skipped",
+                self.links_run, self.links_skipped
+            );
         }
     }
 }
@@ -3098,6 +3178,7 @@ fn build_unity(
     }
 
     // Compile and link
+    timings.record_link(kind != BuildKind::Object);
     timings.mark("compile+link");
     let success = match kind {
         BuildKind::Exe => {
@@ -3828,9 +3909,10 @@ fn build_source(
             for module in &manifest.modules {
                 timings.record_module_cache_hit(&module.name, true);
             }
-            timings.record_stage("parse", manifest.modules.len(), 0);
+            timings.record_manifest(manifest.modules.len());
             timings.record_stage("check", 1, 0);
             timings.record_stage("monomorphize", 1, 0);
+            timings.record_link(false);
             if explain {
                 print_explain(manifest, &invalidation, true);
             }
@@ -4062,6 +4144,7 @@ fn build_source(
                 &link_sources,
             ),
         };
+        timings.record_link(kind != BuildKind::Object);
         timings.mark("link");
         if !success {
             process::exit(1);
@@ -4098,60 +4181,12 @@ fn build_source(
         eprintln!("loi: {}: {error}", dir.display());
         process::exit(1);
     }
-    let mut object_stems: HashMap<String, usize> = HashMap::new();
-
-    let cache_dir = output
-        .map(module_cache_dir)
-        .unwrap_or_else(|| match obj_dir {
-            Some(dir) => dir.join(".loi-cache"),
-            None => module_cache_dir(primary_path),
-        });
-    let mut registry = ModuleRegistry::default();
-    registry.cache_dir = Some(cache_dir.clone());
-    let mut seen_inputs = HashSet::new();
-    let mut roots: Vec<(PathBuf, HashSet<usize>, String)> = Vec::new();
-    for input_path in paths {
-        if !seen_inputs.insert(canonical_key(input_path)) {
-            continue;
-        }
-        let source = match fs::read_to_string(input_path) {
-            Ok(source) => source,
-            Err(error) => {
-                eprintln!("loi: {}: {error}", input_path.display());
-                process::exit(1);
-            }
-        };
-        let before = registry.modules.len();
-        load_module(
-            &source,
-            input_path,
-            diagnostics,
-            lib_dirs,
-            &mut registry,
-            &mut Vec::new(),
-            false,
-        );
-        // Only the unit that first loaded a module defines its symbols. Later
-        // roots see the same module as an external prototype, as before.
-        if let Some(&id) = registry.by_path.get(&canonical_key(input_path)) {
-            registry.roots.push(id);
-        }
-        let owned = (before..registry.modules.len()).collect::<HashSet<usize>>();
-        roots.push((input_path.clone(), owned, source));
-    }
 
     let output_path = output
         .map(Path::to_path_buf)
         .expect("multi-file build requires '-o OUTPUT'");
     ensure_distinct_output(primary_path, &output_path);
-    let module_keys = registry
-        .modules
-        .iter()
-        .map(|module| canonical_key(&module.path))
-        .collect::<Vec<_>>();
-    let fingerprints = compute_module_fingerprints(&registry.modules);
-    write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
-    timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
+    let cache_dir = module_cache_dir(&output_path);
     let config_hash = build_config_hash(
         primary_path,
         &output_path,
@@ -4214,9 +4249,11 @@ fn build_source(
         for module in &manifest.modules {
             timings.record_module_cache_hit(&module.name, true);
         }
-        timings.record_stage("parse", manifest.modules.len(), 0);
+        timings.record_manifest(manifest.modules.len());
         timings.record_stage("check", 1, 0);
         timings.record_stage("monomorphize", 1, 0);
+        timings.record_objects(0, manifest.objects.len());
+        timings.record_link(false);
         if explain {
             print_explain(manifest, &invalidation, true);
             eprintln!("  objects: {} reused, 0 recompiled", manifest.objects.len());
@@ -4231,6 +4268,52 @@ fn build_source(
         timings.finish("cache-hit");
         return;
     }
+
+    // Only now, after the manifest fast path has failed, do we pay for module
+    // loading. A no-op multi-object build therefore performs no lexing, no
+    // parsing, no `.lmi` reads and no semantic analysis.
+    let mut object_stems: HashMap<String, usize> = HashMap::new();
+    let mut registry = ModuleRegistry::default();
+    registry.cache_dir = Some(cache_dir.clone());
+    let mut seen_inputs = HashSet::new();
+    let mut roots: Vec<(PathBuf, HashSet<usize>, String)> = Vec::new();
+    for input_path in paths {
+        if !seen_inputs.insert(canonical_key(input_path)) {
+            continue;
+        }
+        let source = match fs::read_to_string(input_path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
+        let before = registry.modules.len();
+        load_module(
+            &source,
+            input_path,
+            diagnostics,
+            lib_dirs,
+            &mut registry,
+            &mut Vec::new(),
+            false,
+        );
+        // Only the unit that first loaded a module defines its symbols. Later
+        // roots see the same module as an external prototype, as before.
+        if let Some(&id) = registry.by_path.get(&canonical_key(input_path)) {
+            registry.roots.push(id);
+        }
+        let owned = (before..registry.modules.len()).collect::<HashSet<usize>>();
+        roots.push((input_path.clone(), owned, source));
+    }
+    let module_keys = registry
+        .modules
+        .iter()
+        .map(|module| canonical_key(&module.path))
+        .collect::<Vec<_>>();
+    let fingerprints = compute_module_fingerprints(&registry.modules);
+    write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
+    timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
 
     let config_changed = old_manifest
         .as_ref()
@@ -4359,7 +4442,38 @@ fn build_source(
     let mut jobs_list: Vec<CompileJob> = Vec::new();
     let mut all_objects: Vec<BuildObject> = Vec::new();
     let mut reused_objects = 0usize;
-    let root_module_keys = roots
+    // One unit only observes the modules in its own import closure. An
+    // unrelated module's interface may add a prototype to the generated C, but
+    // the unit never calls it, so the existing object stays semantically valid.
+    let module_deps = (0..registry.modules.len())
+        .map(|id| module_dependency_ids(&registry.modules, id))
+        .collect::<Vec<_>>();
+    let unit_module_ids = roots
+        .iter()
+        .map(|(_, owned, _)| {
+            let mut closure = owned.clone();
+            let mut pending = owned.iter().copied().collect::<Vec<_>>();
+            while let Some(id) = pending.pop() {
+                for dep in &module_deps[id] {
+                    if closure.insert(*dep) {
+                        pending.push(*dep);
+                    }
+                }
+            }
+            let mut ids = closure.into_iter().collect::<Vec<_>>();
+            ids.sort_by_key(|id| module_keys[*id].clone());
+            ids
+        })
+        .collect::<Vec<_>>();
+    let root_module_keys = unit_module_ids
+        .iter()
+        .map(|ids| {
+            ids.iter()
+                .map(|id| module_keys[*id].clone())
+                .collect::<Vec<_>>()
+        })
+        .collect::<Vec<_>>();
+    let root_owned_keys = roots
         .iter()
         .map(|(_, owned, _)| {
             let mut keys = owned
@@ -4433,6 +4547,7 @@ fn build_source(
             &config_hash,
             input_path,
             &root_module_keys[index],
+            &root_owned_keys[index],
             &unit_instance_names[index],
             &fingerprints,
         );
@@ -4584,6 +4699,7 @@ fn build_source(
         process::exit(1);
     }
     // Objects are linked in unit order, which is stable across runs.
+    timings.record_objects(jobs_list.len(), reused_objects);
     let object_files = all_objects
         .iter()
         .map(|object| object.object_path.clone())
@@ -4617,6 +4733,7 @@ fn build_source(
             .as_ref()
             .is_some_and(|manifest| manifest.link_fingerprint == link_fp)
         && (kind == BuildKind::Object || output_path.is_file());
+    timings.record_link(!link_reusable && kind != BuildKind::Object);
 
     match kind {
         BuildKind::Exe => {
@@ -5820,6 +5937,26 @@ fn tool_metadata(hash: &mut u64, tool: &Tool) {
     mix_tool(hash, tool);
 }
 
+/// Mix the running compiler's identity into a fingerprint.
+///
+/// The package version alone does not change between local rebuilds, so a
+/// rebuilt compiler with the same version could otherwise reuse artifacts
+/// produced by the previous binary.
+fn mix_compiler_identity(hash: &mut u64) {
+    mix(hash, env!("CARGO_PKG_VERSION").as_bytes());
+    if let Ok(exe) = env::current_exe() {
+        mix_path(hash, &exe);
+        if let Ok(metadata) = fs::metadata(&exe) {
+            mix(hash, &metadata.len().to_le_bytes());
+            if let Ok(modified) = metadata.modified()
+                && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
+            {
+                mix(hash, &duration.as_nanos().to_le_bytes());
+            }
+        }
+    }
+}
+
 /// Fingerprint everything except module sources: tools, target identity,
 /// import roots and output-selection flags. If this changes, every cached
 /// module is invalid.
@@ -5843,21 +5980,7 @@ fn build_config_hash(
     source_map: Option<&Path>,
 ) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
-    mix(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
-    // The package version does not change between local rebuilds, so include
-    // the running compiler binary's identity too. Otherwise a compiler change
-    // could silently reuse an artifact produced by the previous binary.
-    if let Ok(exe) = env::current_exe() {
-        mix_path(&mut hash, &exe);
-        if let Ok(metadata) = fs::metadata(&exe) {
-            mix(&mut hash, &metadata.len().to_le_bytes());
-            if let Ok(modified) = metadata.modified()
-                && let Ok(duration) = modified.duration_since(std::time::UNIX_EPOCH)
-            {
-                mix(&mut hash, &duration.as_nanos().to_le_bytes());
-            }
-        }
-    }
+    mix_compiler_identity(&mut hash);
     mix_path(&mut hash, primary);
     mix_path(&mut hash, output);
     if let Some(obj_dir) = obj_dir {
@@ -5929,13 +6052,15 @@ fn unit_key(input_path: &Path, module_paths: &[PathBuf]) -> String {
 
 /// Fingerprint one translation unit for artifact reuse.
 ///
-/// A unit's generated C depends on its own module bodies, the interfaces of
-/// every module in the merged program, and the monomorphized instances that
-/// are assigned to it. Private body edits in modules it does not own therefore
-/// do not invalidate its object, while any interface edit does.
+/// A unit's generated C depends on its own module bodies, the interfaces of the
+/// modules in its transitive import closure, and the monomorphized instances
+/// assigned to it. Private body edits in modules it does not own, and interface
+/// edits in modules outside its closure, therefore do not invalidate its
+/// object, while any interface edit inside the closure does.
 fn unit_fingerprint(
     config_hash: &str,
     input_path: &Path,
+    unit_keys: &[PathBuf],
     owned_keys: &[PathBuf],
     instances: &[String],
     modules: &[ModuleFingerprint],
@@ -5943,7 +6068,11 @@ fn unit_fingerprint(
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     mix(&mut hash, config_hash.as_bytes());
     mix_path(&mut hash, input_path);
-    let mut modules = modules.to_vec();
+    let mut modules = modules
+        .iter()
+        .filter(|module| unit_keys.contains(&module.path))
+        .cloned()
+        .collect::<Vec<_>>();
     modules.sort_by(|left, right| left.path.cmp(&right.path));
     for module in &modules {
         mix_path(&mut hash, &module.path);
@@ -6786,7 +6915,7 @@ fn write_module_interfaces(
     }
 }
 
-const STAGE_CACHE_SCHEMA: &str = "loi-stage-cache-v1";
+const STAGE_CACHE_SCHEMA: &str = "loi-stage-cache-v2";
 
 /// Cached monomorphizer output plus the template-to-instance map the
 /// multi-object pipeline needs to assign generated declarations to units.
@@ -6815,7 +6944,15 @@ fn semantic_stage_key(fingerprints: &[ModuleFingerprint]) -> String {
     entries.sort();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     mix(&mut hash, STAGE_CACHE_SCHEMA.as_bytes());
-    mix(&mut hash, env!("CARGO_PKG_VERSION").as_bytes());
+    mix_compiler_identity(&mut hash);
+    // A cached semantic result is only valid for the same ABI. Architecture,
+    // pointer width and endianness are all part of the interface ABI string.
+    mix(&mut hash, loi::modules::interface_abi().as_bytes());
+    // Profile, target, backend and C compiler flags are deliberately absent:
+    // the checker and monomorphizer take only the expanded AST, so those
+    // settings cannot change their result. Object and link fingerprints do
+    // include the configuration hash, which is what prevents a debug object
+    // from being reused for a release build (checked arithmetic differs).
     for (path, source_hash, interface_hash) in entries {
         mix(&mut hash, path.as_bytes());
         mix(&mut hash, source_hash.as_bytes());
