@@ -31,6 +31,15 @@ fn formats_import_aliases_and_qualified_names_stably() {
 }
 
 #[test]
+fn formats_indexed_foreach_stably() {
+    let formatted = assert_format_stable(
+        "flow main\n    => i32\n{\n    for i, <-> item in values {\n        item = i\n    }\n    for j, <- value in values {\n        print_int(value as i32)\n    }\n    => 0\n}\n",
+    );
+    assert!(formatted.contains("for i, <-> item in values {"));
+    assert!(formatted.contains("for j, <- value in values {"));
+}
+
+#[test]
 fn formats_open_imports_stably() {
     let formatted = assert_format_stable("open import \"stdlib/core/option.loi\" as core\n");
     assert_eq!(

@@ -1,5 +1,5 @@
 Declarations skipped by tools/bindgen/bindgen.py
-Header: /workspace/chats/7b3ce1f7d06c06f7f6fbf478/vendor/raylib/include/raylib.h
+Header: include/raylib.h
 Functions bound: 431
 Constants bound: 312
 Shapes bound: 20

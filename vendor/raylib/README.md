@@ -25,6 +25,36 @@ Generation summary: **410 flows**, **312 constants**, **17 shapes**,
 
 ## Building a program
 
+Import this module and build normally. `bindings.json` supplies the include
+directory, shim and link inputs automatically:
+
+```sh
+loi build examples/raylib_window.loi -o janela
+```
+
+The linker fields are applied after the objects, so `raylib` and `-lm` resolve
+in the expected order. The generated shim includes the vendored header with a
+path relative to the shim file, so the build does not depend on the repository
+root being the working directory.
+
+A real static archive works the same way. Replace the system library with an
+explicit `archives` entry (or a `lib_dirs` directory that contains only
+`libraylib.a`):
+
+```json
+{
+  "link": {
+    "kind": "static",
+    "archives": ["/opt/raylib/lib/libraylib.a"],
+    "link_flags": ["-lm"]
+  }
+}
+```
+
+A system raylib installation works too: point `include_dirs` at its headers and
+`link` at its library. The older explicit form is still accepted as an
+override:
+
 ```sh
 loi build game.loi -o game \
     --c-source vendor/raylib/raylib_shim.c \
@@ -32,15 +62,6 @@ loi build game.loi -o game \
     --cc-flag -lraylib \
     --cc-flag -lm
 ```
-
-`--cc-flag` values are forwarded to the C compiler. On link steps they follow
-the objects, so `-lraylib` resolves normally. `-lm` is needed by raylib's math
-code on most Unix platforms. A system raylib installation works too: point
-`--cc-flag -I...` at its include directory and link with `-lraylib`.
-
-The generated shim includes the vendored header with a path relative to the
-shim file, so the build does not depend on the repository root being the
-working directory.
 
 There is no raylib runtime in the development container, so these bindings and
 the shim are syntax-verified (`loi check` and `clang -fsyntax-only`) but not

@@ -556,6 +556,8 @@ pub enum StmtKind {
         body: Block,
     },
     ForEach {
+        /// Optional index binding: `for i, <- item in items`.
+        index: Option<String>,
         direction: Direction,
         variable: String,
         iterable: Expr,

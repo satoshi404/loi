@@ -1277,12 +1277,7 @@ impl Parser {
             self.current().kind,
             TokenKind::ArrowIn | TokenKind::ArrowInOut
         ) {
-            let direction = if self.matches(TokenKind::ArrowIn) {
-                Direction::In
-            } else {
-                self.expect(TokenKind::ArrowInOut, "'<->'")?;
-                Direction::Inout
-            };
+            let direction = self.parse_for_direction()?;
             let variable = self.parse_identifier("loop variable")?;
             self.expect(TokenKind::In, "'in'")?;
             let iterable = self.parse_expression()?;
@@ -1291,6 +1286,7 @@ impl Parser {
 
             Ok(Stmt::new(
                 StmtKind::ForEach {
+                    index: None,
                     direction,
                     variable,
                     iterable,
@@ -1299,23 +1295,65 @@ impl Parser {
                 span,
             ))
         } else {
-            let variable = self.parse_identifier("loop variable")?;
-            self.expect(TokenKind::In, "'in'")?;
-            let start = self.parse_expression()?;
-            self.expect(TokenKind::DotDot, "'..'")?;
-            let end = self.parse_expression()?;
-            self.skip_newlines();
-            let body = self.parse_block()?;
+            let first = self.parse_identifier("loop variable")?;
+            if self.at(TokenKind::Comma) {
+                // `for index, <- item in items`: bind the element index next
+                // to the element itself.
+                self.advance();
+                let direction = if matches!(
+                    self.current().kind,
+                    TokenKind::ArrowIn | TokenKind::ArrowInOut
+                ) {
+                    self.parse_for_direction()?
+                } else {
+                    return Err(self.error_current(format!(
+                        "expected '<-' or '<->' after the index binding, found {}",
+                        self.describe_current()
+                    )));
+                };
+                let variable = self.parse_identifier("loop variable")?;
+                self.expect(TokenKind::In, "'in'")?;
+                let iterable = self.parse_expression()?;
+                self.skip_newlines();
+                let body = self.parse_block()?;
 
-            Ok(Stmt::new(
-                StmtKind::ForRange {
-                    variable,
-                    start,
-                    end,
-                    body,
-                },
-                span,
-            ))
+                Ok(Stmt::new(
+                    StmtKind::ForEach {
+                        index: Some(first),
+                        direction,
+                        variable,
+                        iterable,
+                        body,
+                    },
+                    span,
+                ))
+            } else {
+                self.expect(TokenKind::In, "'in'")?;
+                let start = self.parse_expression()?;
+                self.expect(TokenKind::DotDot, "'..'")?;
+                let end = self.parse_expression()?;
+                self.skip_newlines();
+                let body = self.parse_block()?;
+
+                Ok(Stmt::new(
+                    StmtKind::ForRange {
+                        variable: first,
+                        start,
+                        end,
+                        body,
+                    },
+                    span,
+                ))
+            }
+        }
+    }
+
+    fn parse_for_direction(&mut self) -> ParseResult<Direction> {
+        if self.matches(TokenKind::ArrowIn) {
+            Ok(Direction::In)
+        } else {
+            self.expect(TokenKind::ArrowInOut, "'<->'")?;
+            Ok(Direction::Inout)
         }
     }
 

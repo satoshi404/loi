@@ -258,6 +258,24 @@ struct ChoiceLayout {
     words: i64,
 }
 
+/// How an extern parameter or return value crosses the C ABI.
+#[derive(Clone)]
+enum ExternValueAbi {
+    /// The natural LLVM type is already ABI-correct.
+    Plain(String),
+    /// A scalar-only record that C passes in registers (or indirectly).
+    Aggregate {
+        /// Natural LLVM type of the record (`%loi_t_X`).
+        llvm: String,
+        abi: crate::abi::AggregateAbi,
+    },
+}
+
+struct ExternAbi {
+    ret: ExternValueAbi,
+    params: Vec<ExternValueAbi>,
+}
+
 struct Emitter<'a> {
     program: &'a Program,
     target: LlvmTarget,
@@ -1182,20 +1200,7 @@ impl<'a> Emitter<'a> {
             {
                 continue;
             }
-            let return_ty = self.llvm_type(&self.signature_return(decl))?;
-            let params = decl
-                .params
-                .iter()
-                .map(|param| {
-                    if param.direction == Direction::In {
-                        self.param_ty(param).and_then(|ty| self.llvm_type(&ty))
-                    } else {
-                        Ok("ptr".to_string())
-                    }
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            let signature = params.join(", ");
-            declarations.push_str(&format!("declare {return_ty} @{name}({signature})\n"));
+            declarations.push_str(&self.extern_declaration_text(decl)?);
         }
 
         let is_multi_file = self.is_multi_file;
@@ -1724,6 +1729,7 @@ impl<'a> Emitter<'a> {
                 self.scopes.pop();
             }
             StmtKind::ForEach {
+                index: index_binding,
                 direction,
                 variable,
                 iterable,
@@ -1738,6 +1744,10 @@ impl<'a> Emitter<'a> {
                 let slice = self.fresh_local("foreach.slice");
                 let index = self.fresh_local("foreach.index");
                 let length = self.fresh_local("foreach.len");
+                let index_value = match index_binding {
+                    Some(name) if name != "_" => Some(self.fresh_local("foreach.index_value")),
+                    _ => None,
+                };
                 let slice_llvm = self.llvm_type(&iterable_ty)?;
                 let element_llvm = self.llvm_type(&element)?;
                 let element_size = self.element_size(&element)?;
@@ -1745,6 +1755,10 @@ impl<'a> Emitter<'a> {
                 self.current.line(format!("{slice} = alloca {slice_llvm}"));
                 self.current.line(format!("{index} = alloca {index_llvm}"));
                 self.current.line(format!("{length} = alloca {index_llvm}"));
+                if let Some(value) = &index_value {
+                    let value_llvm = self.llvm_type(&Ty::U64)?;
+                    self.current.line(format!("{value} = alloca {value_llvm}"));
+                }
                 self.current
                     .line(format!("store {slice_llvm} {iterable_code}, ptr {slice}"));
                 self.current
@@ -1774,6 +1788,16 @@ impl<'a> Emitter<'a> {
                 self.loop_guard_bases.push(self.guards.len());
                 self.push_block(body_label);
                 self.scopes.push(HashMap::new());
+                if let Some(name) = &index_binding {
+                    if name != "_" {
+                        let local = index_value
+                            .as_ref()
+                            .expect("a named index has an alloca");
+                        let widened = self.coerce(&at, &self.size_ty(), &Ty::U64)?;
+                        self.current.line(format!("store i64 {widened}, ptr {local}"));
+                        self.bind(name, local.clone(), Ty::U64);
+                    }
+                }
                 if variable != "_" {
                     let pointer = self.fresh("%foreach.elem");
                     {
@@ -2018,6 +2042,9 @@ impl<'a> Emitter<'a> {
                     let decl = *self.functions.get(name).ok_or_else(|| {
                         format!("LLVM backend could not resolve function '{name}'")
                     })?;
+                    if decl.external {
+                        return self.gen_extern_call(decl, args);
+                    }
                     let mut values = Vec::new();
                     let variadic_index = decl.params.iter().position(|param| param.variadic);
                     let fixed_params = variadic_index.unwrap_or(decl.params.len());
@@ -4059,6 +4086,457 @@ impl<'a> Emitter<'a> {
                 .unwrap_or_else(|| sanitize(&decl.name));
         }
         format!("loi_fn_{}", sanitize(&decl.name))
+    }
+
+    /// Calling convention family used for by-value records. Untargeted IR is
+    /// compiled by the host clang, so the host architecture picks the rules.
+    /// wasm32 has no by-value record ABI without multivalue, so generated
+    /// bindings keep their shim there.
+    fn native_abi_arch(&self) -> Result<crate::abi::Arch, String> {
+        if self.target.is_wasm32() {
+            return Err(
+                "LLVM backend: records passed by value to extern flows need a C shim on wasm32"
+                    .to_string(),
+            );
+        }
+        crate::abi::native_arch()
+    }
+
+    /// Classify a shape for a by-value extern parameter or return.
+    fn record_abi(&self, name: &str) -> Result<crate::abi::AggregateAbi, String> {
+        let ty = Ty::Named(name.to_string());
+        let (size, align) = self.value_layout(&ty, &mut Vec::new())?;
+        let mut fields = Vec::new();
+        self.flatten_record_fields(name, 0, &mut fields)?;
+        crate::abi::classify(
+            self.native_abi_arch()?,
+            size as u32,
+            align as u32,
+            &fields,
+        )
+    }
+
+    /// Flatten a scalar-only record into ABI leaf fields at absolute byte
+    /// offsets. Packed or over-aligned shapes are rejected: their layout (and
+    /// sometimes their ABI class) differs enough that the shim remains safer.
+    fn flatten_record_fields(
+        &self,
+        name: &str,
+        base: u32,
+        out: &mut Vec<crate::abi::Field>,
+    ) -> Result<(), String> {
+        if let Some(decl) = self.shape_decl(name)
+            && let Some(attrs) = &decl.with_attrs
+            && (attrs.bool_attr("packed") == Some(true) || attrs.int_attr("align").is_some())
+        {
+            return Err(format!(
+                "LLVM backend: shape '{name}' with 'packed'/'align' needs a C shim for by-value extern calls"
+            ));
+        }
+        let fields = self
+            .shapes
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+        let mut offset = base;
+        for (_, field_type) in fields {
+            let ty = self.ast_type(&field_type)?;
+            let (size, align) = self.value_layout(&ty, &mut Vec::new())?;
+            offset = Self::align_up(offset as i64, align) as u32;
+            self.flatten_record_field(&ty, offset, out)?;
+            offset += size as u32;
+        }
+        Ok(())
+    }
+
+    fn flatten_record_field(
+        &self,
+        ty: &Ty,
+        offset: u32,
+        out: &mut Vec<crate::abi::Field>,
+    ) -> Result<(), String> {
+        use crate::abi::{Field, FieldClass};
+        match ty {
+            Ty::Named(name) if self.shapes.contains_key(name) => {
+                return self.flatten_record_fields(name, offset, out);
+            }
+            Ty::Choice(name) => {
+                return Err(format!(
+                    "LLVM backend: union '{name}' passed by value needs a C shim"
+                ));
+            }
+            Ty::Slice(_) => {
+                return Err(
+                    "LLVM backend: slice fields in a by-value record need a C shim".to_string(),
+                );
+            }
+            _ => {}
+        }
+        let (size, _) = self.value_layout(ty, &mut Vec::new())?;
+        if size == 0 {
+            return Ok(());
+        }
+        let class = match ty {
+            Ty::F32 | Ty::F64 | Ty::FloatLiteral => FieldClass::Float,
+            _ => FieldClass::Integer,
+        };
+        out.push(Field {
+            offset,
+            size: size as u32,
+            class,
+        });
+        Ok(())
+    }
+
+    fn extern_value_abi(&self, ty: &Ty) -> Result<ExternValueAbi, String> {
+        match ty {
+            Ty::Named(name) if self.shapes.contains_key(name) => Ok(ExternValueAbi::Aggregate {
+                llvm: self.llvm_type(ty)?,
+                abi: self.record_abi(name)?,
+            }),
+            Ty::Choice(_) => Err(
+                "LLVM backend: unions/choices passed by value to extern flows need a C shim"
+                    .to_string(),
+            ),
+            _ => Ok(ExternValueAbi::Plain(self.llvm_type(ty)?)),
+        }
+    }
+
+    fn extern_abi(&self, decl: &FunctionDecl) -> Result<ExternAbi, String> {
+        let ret = self.extern_value_abi(&self.signature_return(decl))?;
+        let mut params = Vec::with_capacity(decl.params.len());
+        for param in &decl.params {
+            if param.direction != Direction::In {
+                params.push(ExternValueAbi::Plain("ptr".to_string()));
+            } else if param.variadic {
+                params.push(ExternValueAbi::Plain("%LoiSlice".to_string()));
+            } else {
+                let ty = self.ast_type(&param.ty)?;
+                params.push(self.extern_value_abi(&ty)?);
+            }
+        }
+        Ok(ExternAbi { ret, params })
+    }
+
+    /// Render an extern declaration with the coerced C ABI types.
+    fn extern_declaration_text(&self, decl: &FunctionDecl) -> Result<String, String> {
+        let abi = self.extern_abi(decl)?;
+        let name = self.function_name(decl);
+        let mut operands: Vec<String> = Vec::new();
+        let return_ty = match &abi.ret {
+            ExternValueAbi::Plain(ty) => ty.clone(),
+            ExternValueAbi::Aggregate { llvm, abi } => match &abi.ret {
+                crate::abi::Ret::Struct => llvm.clone(),
+                crate::abi::Ret::Piece(piece) => piece.call.clone(),
+                crate::abi::Ret::Pair { first, second } => {
+                    format!("{{ {}, {} }}", first.call, second.call)
+                }
+                crate::abi::Ret::Int16 { .. } => "[2 x i64]".to_string(),
+                crate::abi::Ret::Indirect => {
+                    operands.push(format!("ptr sret({llvm}) align {}", abi.align));
+                    "void".to_string()
+                }
+            },
+        };
+        for value in &abi.params {
+            match value {
+                ExternValueAbi::Plain(ty) => operands.push(ty.clone()),
+                ExternValueAbi::Aggregate { llvm, abi } => match &abi.param {
+                    crate::abi::Param::Direct(pieces) => {
+                        operands.extend(pieces.iter().map(|piece| piece.call.clone()));
+                    }
+                    crate::abi::Param::Int8 { .. } => operands.push("i64".to_string()),
+                    crate::abi::Param::Int16 { .. } => operands.push("[2 x i64]".to_string()),
+                    crate::abi::Param::Hfa {
+                        element_size,
+                        count,
+                    } => {
+                        let element = if *element_size == 4 { "float" } else { "double" };
+                        operands.push(format!("[{count} x {element}] alignstack(8)"));
+                    }
+                    crate::abi::Param::Indirect { byval: true } => {
+                        operands.push(format!("ptr byval({llvm}) align {}", abi.align));
+                    }
+                    crate::abi::Param::Indirect { byval: false } => {
+                        operands.push("ptr".to_string());
+                    }
+                },
+            }
+        }
+        Ok(format!(
+            "declare {return_ty} @{name}({})\n",
+            operands.join(", ")
+        ))
+    }
+
+    fn spill_record(&mut self, llvm: &str, value: &str) -> String {
+        let slot = self.fresh("%abi.arg");
+        self.current.line(format!("{slot} = alloca {llvm}"));
+        self.current
+            .line(format!("store {llvm} {value}, ptr {slot}"));
+        slot
+    }
+
+    fn byte_pointer(&mut self, address: &str, offset: u32) -> String {
+        if offset == 0 {
+            return address.to_string();
+        }
+        let pointer = self.fresh("%abi.ptr");
+        self.current.line(format!(
+            "{pointer} = getelementptr i8, ptr {address}, i64 {offset}"
+        ));
+        pointer
+    }
+
+    fn lower_aggregate_param(
+        &mut self,
+        llvm: &str,
+        abi: &crate::abi::AggregateAbi,
+        address: &str,
+    ) -> Result<Vec<String>, String> {
+        let mut operands = Vec::new();
+        match &abi.param {
+            crate::abi::Param::Direct(pieces) => {
+                for piece in pieces {
+                    let pointer = self.byte_pointer(address, piece.offset);
+                    let value = self.fresh("%abi.piece");
+                    self.current.line(format!(
+                        "{value} = load {}, ptr {pointer}",
+                        piece.load.llvm()
+                    ));
+                    operands.push(format!("{} {value}", piece.call));
+                }
+            }
+            crate::abi::Param::Int8 { size } => {
+                let width = size * 8;
+                let value = self.fresh("%abi.int");
+                self.current.line(format!("{value} = load i{width}, ptr {address}"));
+                if width == 64 {
+                    operands.push(format!("i64 {value}"));
+                } else {
+                    let extended = self.fresh("%abi.ext");
+                    self.current
+                        .line(format!("{extended} = zext i{width} {value} to i64"));
+                    operands.push(format!("i64 {extended}"));
+                }
+            }
+            crate::abi::Param::Int16 { size } => {
+                let array = self.fresh("%abi.arr");
+                self.current.line(format!("{array} = alloca [2 x i64]"));
+                self.current
+                    .line(format!("store [2 x i64] zeroinitializer, ptr {array}"));
+                self.current.line(format!(
+                    "call void @llvm.memcpy.p0.p0.{sz}(ptr {array}, ptr {address}, {sz} {size}, i1 false)",
+                    sz = self.size_llvm()
+                ));
+                let value = self.fresh("%abi.pair");
+                self.current
+                    .line(format!("{value} = load [2 x i64], ptr {array}"));
+                operands.push(format!("[2 x i64] {value}"));
+            }
+            crate::abi::Param::Hfa {
+                element_size,
+                count,
+            } => {
+                let element = if *element_size == 4 { "float" } else { "double" };
+                let array = format!("[{count} x {element}]");
+                let value = self.fresh("%abi.hfa");
+                self.current
+                    .line(format!("{value} = load {array}, ptr {address}"));
+                operands.push(format!("{array} alignstack(8) {value}"));
+            }
+            crate::abi::Param::Indirect { byval } => {
+                if *byval {
+                    operands.push(format!("ptr byval({llvm}) align {} {address}", abi.align));
+                } else {
+                    operands.push(format!("ptr {address}"));
+                }
+            }
+        }
+        Ok(operands)
+    }
+
+    fn store_aggregate_return(
+        &mut self,
+        llvm: &str,
+        abi: &crate::abi::AggregateAbi,
+        slot: &str,
+        returned: &str,
+    ) -> Result<(), String> {
+        match &abi.ret {
+            crate::abi::Ret::Struct => {
+                self.current
+                    .line(format!("store {llvm} {returned}, ptr {slot}"));
+            }
+            crate::abi::Ret::Piece(piece) => {
+                let pointer = self.byte_pointer(slot, piece.offset);
+                self.current
+                    .line(format!("store {} {returned}, ptr {pointer}", piece.call));
+            }
+            crate::abi::Ret::Pair { first, second } => {
+                let literal = format!("{{ {}, {} }}", first.call, second.call);
+                let first_value = self.fresh("%abi.first");
+                self.current.line(format!(
+                    "{first_value} = extractvalue {literal} {returned}, 0"
+                ));
+                let first_pointer = self.byte_pointer(slot, first.offset);
+                self.current.line(format!(
+                    "store {} {first_value}, ptr {first_pointer}",
+                    first.call
+                ));
+                let second_value = self.fresh("%abi.second");
+                self.current.line(format!(
+                    "{second_value} = extractvalue {literal} {returned}, 1"
+                ));
+                let second_pointer = self.byte_pointer(slot, second.offset);
+                self.current.line(format!(
+                    "store {} {second_value}, ptr {second_pointer}",
+                    second.call
+                ));
+            }
+            crate::abi::Ret::Int16 { size } => {
+                let temporary = self.fresh("%abi.ret16");
+                self.current.line(format!("{temporary} = alloca [2 x i64]"));
+                self.current.line(format!(
+                    "store [2 x i64] {returned}, ptr {temporary}"
+                ));
+                self.current.line(format!(
+                    "call void @llvm.memcpy.p0.p0.{sz}(ptr {slot}, ptr {temporary}, {sz} {size}, i1 false)",
+                    sz = self.size_llvm()
+                ));
+            }
+            crate::abi::Ret::Indirect => {
+                return Err("LLVM backend: indirect sret return reached a direct path".to_string());
+            }
+        }
+        Ok(())
+    }
+
+    fn gen_extern_call(
+        &mut self,
+        decl: &FunctionDecl,
+        args: &[CallArg],
+    ) -> Result<String, String> {
+        let abi = self.extern_abi(decl)?;
+        let name = self.function_name(decl);
+        let mut operands: Vec<String> = Vec::new();
+
+        let sret_slot = match &abi.ret {
+            ExternValueAbi::Aggregate { llvm, abi }
+                if matches!(abi.ret, crate::abi::Ret::Indirect) =>
+            {
+                let slot = self.fresh("%sret");
+                self.current.line(format!("{slot} = alloca {llvm}"));
+                operands.push(format!("ptr sret({llvm}) align {} {slot}", abi.align));
+                Some(slot)
+            }
+            _ => None,
+        };
+
+        let variadic_index = decl.params.iter().position(|param| param.variadic);
+        let fixed = variadic_index.unwrap_or(decl.params.len());
+        for (index, (arg, param)) in args
+            .iter()
+            .zip(decl.params.iter().take(fixed))
+            .enumerate()
+        {
+            if param.direction != Direction::In {
+                let (address, _) = self.gen_place(&arg.value)?;
+                operands.push(format!("ptr {address}"));
+                continue;
+            }
+            match &abi.params[index] {
+                ExternValueAbi::Plain(ty) => {
+                    let expected = self.ast_type(&param.ty)?;
+                    let inferred = self.infer(&arg.value, Some(&expected))?;
+                    let code = self.gen_expr(&arg.value, Some(&expected))?;
+                    let code = self.coerce(&code, &inferred, &expected)?;
+                    operands.push(format!("{ty} {code}"));
+                }
+                ExternValueAbi::Aggregate { llvm, abi } => {
+                    let expected = self.ast_type(&param.ty)?;
+                    let value = self.gen_expr(&arg.value, Some(&expected))?;
+                    let slot = self.spill_record(llvm, &value);
+                    operands.extend(self.lower_aggregate_param(llvm, abi, &slot)?);
+                }
+            }
+        }
+        if let Some(index) = variadic_index {
+            let element = self.ast_type(&decl.params[index].ty)?;
+            let slice = self.gen_variadic_slice(&args[index.min(args.len())..], &element)?;
+            operands.push(format!("%LoiSlice {slice}"));
+        }
+
+        let rendered = operands.join(", ");
+        match &abi.ret {
+            ExternValueAbi::Plain(ty) => {
+                let ret = self.signature_return(decl);
+                if ret == Ty::Void || ret == Ty::Never {
+                    self.current
+                        .line(format!("call void @{name}({rendered})"));
+                    Ok("void".to_string())
+                } else {
+                    let result = self.fresh("%call");
+                    self.current
+                        .line(format!("{result} = call {ty} @{name}({rendered})"));
+                    Ok(result)
+                }
+            }
+            ExternValueAbi::Aggregate { llvm, abi } => {
+                let slot = match &abi.ret {
+                    crate::abi::Ret::Indirect => {
+                        sret_slot.expect("indirect aggregate return allocates an sret slot")
+                    }
+                    _ => {
+                        let slot = self.fresh("%abi.ret");
+                        self.current.line(format!("{slot} = alloca {llvm}"));
+                        slot
+                    }
+                };
+                let returned = match &abi.ret {
+                    crate::abi::Ret::Indirect => {
+                        self.current
+                            .line(format!("call void @{name}({rendered})"));
+                        None
+                    }
+                    crate::abi::Ret::Struct => {
+                        let result = self.fresh("%call");
+                        self.current
+                            .line(format!("{result} = call {llvm} @{name}({rendered})"));
+                        Some(result)
+                    }
+                    crate::abi::Ret::Piece(piece) => {
+                        let result = self.fresh("%call");
+                        self.current.line(format!(
+                            "{result} = call {} @{name}({rendered})",
+                            piece.call
+                        ));
+                        Some(result)
+                    }
+                    crate::abi::Ret::Pair { first, second } => {
+                        let result = self.fresh("%call");
+                        self.current.line(format!(
+                            "{result} = call {{ {}, {} }} @{name}({rendered})",
+                            first.call, second.call
+                        ));
+                        Some(result)
+                    }
+                    crate::abi::Ret::Int16 { .. } => {
+                        let result = self.fresh("%call");
+                        self.current
+                            .line(format!("{result} = call [2 x i64] @{name}({rendered})"));
+                        Some(result)
+                    }
+                };
+                if let Some(returned) = returned {
+                    self.store_aggregate_return(llvm, abi, &slot, &returned)?;
+                }
+                let value = self.fresh("%abi.value");
+                self.current
+                    .line(format!("{value} = load {llvm}, ptr {slot}"));
+                Ok(value)
+            }
+        }
     }
 
     fn cmp_helper_name(&self, ty: &Ty, ord: bool) -> String {

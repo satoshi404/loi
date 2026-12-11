@@ -498,6 +498,13 @@ fn inout_iteration_requires_a_writable_slice() {
 }
 
 #[test]
+fn indexed_iteration_binds_index_and_element() {
+    assert_clean(
+        "flow main\n    => i32\n{\n    mut values <- [i32: 1, 2, 3]\n    mut total: i32 <- 0\n    for i, <-> item in values {\n        item += i as i32\n        total += i as i32\n    }\n    for j, <- value in values {\n        total += value + j as i32\n    }\n    => total\n}\n",
+    );
+}
+
+#[test]
 fn diagnostics_carry_source_positions() {
     let diagnostics = diagnostics("flow f\n    <- x: i32\n{\n    if x {\n        =>\n    }\n}\n");
     assert_eq!(diagnostics.len(), 1);

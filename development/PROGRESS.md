@@ -11,6 +11,15 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Indexed element iteration (`2026-12-10`):**
+  - `for i, <- item in items` and `for i, <-> item in items` bind an immutable
+    `u64` index next to the element. `_` is allowed for either binding; `for
+    i, item in items` without a direction is rejected at parse time.
+  - Implemented in the parser, AST, checker, C backend, LLVM backend and
+    comptime evaluator; consumed by the free-name, lint and pretty-print passes.
+  - `SINTAXE.md`, `website/docs.html` and decision records document the form.
+    Tests cover parsing, formatting, type checking and cross-backend execution.
+
 - **`.lmi` interfaces + semantic stage caches + closure-scoped objects (`2026-12-09`):**
   - `.lmi` version 2 (`loi-lmi/2` envelope + integrity line + JSON
     `ModuleInterface`) adds `public_items` / `public_names` alongside the

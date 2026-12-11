@@ -458,6 +458,60 @@ fn parses_for_range_and_foreach() {
 }
 
 #[test]
+fn parses_indexed_foreach() {
+    let program = parse_source(
+        "flow main {\n    for i, <-> item in items {\n        item = i\n    }\n    for j, <- value in items {\n    }\n}\n",
+    );
+    let Item::Function(function) = &program.items[0] else {
+        panic!("expected a function");
+    };
+
+    match &function.body.statements[0].kind {
+        StmtKind::ForEach {
+            index,
+            direction,
+            variable,
+            ..
+        } => {
+            assert_eq!(index.as_deref(), Some("i"));
+            assert_eq!(*direction, Direction::Inout);
+            assert_eq!(variable, "item");
+        }
+        other => panic!("expected indexed foreach, got {other:?}"),
+    }
+
+    match &function.body.statements[1].kind {
+        StmtKind::ForEach {
+            index,
+            direction,
+            variable,
+            ..
+        } => {
+            assert_eq!(index.as_deref(), Some("j"));
+            assert_eq!(*direction, Direction::In);
+            assert_eq!(variable, "value");
+        }
+        other => panic!("expected indexed foreach, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_indexed_foreach_without_a_direction() {
+    let tokens = tokenize(
+        "flow main {\n    mut values <- [i32: 1]\n    for i, item in values {\n    }\n}\n",
+        "<test>",
+    )
+    .expect("source should lex");
+    let error = parse(tokens).unwrap_err();
+    assert!(
+        error
+            .message
+            .contains("expected '<-' or '<->' after the index binding"),
+        "unexpected error: {error}"
+    );
+}
+
+#[test]
 fn parses_main_and_protect() {
     let program = reference_program();
     let main = function(&program, "main");

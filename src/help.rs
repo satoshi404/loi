@@ -17,6 +17,7 @@ pub fn help_for_option(topic: &str) -> Option<&'static str> {
         "semantic-info" => Some(SEMANTIC_INFO),
         "gen" => Some(GEN),
         "build" => Some(BUILD),
+        "bind" => Some(BIND),
         "clean" => Some(CLEAN),
         "init" => Some(INIT),
         "make" => Some(MAKE),
@@ -219,6 +220,32 @@ About:
 Example:
     loi build main.loi -o main
     loi build main.loi --backend llvm -o main-llvm
+"#;
+
+const BIND: &str = r#"loi bind — Manage package C bindings
+
+USAGE:
+    loi bind generate [PKG...] [--check]
+    loi bind list [PKG...]
+
+About:
+    Each package that wraps a C library ships a bindings.json next to its
+    .loi module. `generate` reads that metadata and regenerates the tracked
+    .loi, C shim and skipped.txt with tools/bindgen/bindgen.py. The build
+    itself discovers the metadata from imports, so programs need no
+    --c-source or --cc-flag.
+
+    With no PKG, every bindings.json under the current directory is used. A
+    PKG may be a package directory, a .loi module or a name under vendor/.
+
+    --check regenerates into sibling temporary files and fails when any
+    tracked file differs; use it in CI. Generation is reproducible: the
+    command line and absolute checkout paths are not embedded.
+
+Example:
+    loi bind generate raylib
+    loi bind generate --check
+    loi bind list
 "#;
 
 const CLEAN: &str = r#"loi clean FILE — Remove a previous build

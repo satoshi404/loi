@@ -1265,6 +1265,7 @@ impl<'a> ConstEvaluator<'a> {
                 Ok(Flow::Normal)
             }
             StmtKind::ForEach {
+                index,
                 direction,
                 variable,
                 iterable,
@@ -1293,8 +1294,19 @@ impl<'a> ConstEvaluator<'a> {
                         ));
                     }
                 };
-                for value in values {
+                for (position, value) in values.into_iter().enumerate() {
                     self.tick(statement.span)?;
+                    if let Some(index) = index {
+                        if index != "_" {
+                            env.insert(
+                                index.clone(),
+                                Binding {
+                                    value: ConstValue::UInt(position as u128),
+                                    ty: Some(Ty::U64),
+                                },
+                            );
+                        }
+                    }
                     env.insert(
                         variable.clone(),
                         Binding {

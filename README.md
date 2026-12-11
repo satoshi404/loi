@@ -346,7 +346,12 @@ better; `str_map` is the one benchmark where Loi wins.
 - Editors in [`editors/`](editors/): VS Code (`vscode-loi`), Neovim (`nvim/loi.lua`),
   Emacs (`emacs-loi.el`).
 - Bindings: `python3 tools/bindgen/bindgen.py --header in.h --output out.loi
-  [--shim out.c]`; generated bindings live in `vendor/`.
+  [--shim out.c]`; generated bindings live in `vendor/`. Each package's
+  `bindings.json` supplies include dirs, defines, shims and link inputs
+  (including explicit `.a` static archives), so programs import the module and
+  build without manual `--c-source`/`--cc-flag` flags. `loi bind generate
+  [PKG...]` regenerates from that metadata deterministically and `loi bind
+  generate --check` verifies the tracked files in CI.
 
 ## Status and open work
 

@@ -2612,6 +2612,7 @@ impl Checker {
                 self.reachable = entry_reachable;
             }
             StmtKind::ForEach {
+                index,
                 direction,
                 variable,
                 iterable,
@@ -2643,6 +2644,25 @@ impl Checker {
                 let before = self.snapshot();
                 self.scopes.push(HashMap::new());
                 let body_region = self.begin_region(RegionKind::Block, Some(statement.span));
+                if let Some(index) = index {
+                    if index != "_" {
+                        self.declare_variable(
+                            index,
+                            VarInfo {
+                                ty: Ty::U64,
+                                mutable: false,
+                                initialized: true,
+                                direction: None,
+                                span: statement.span,
+                                moved: HashMap::new(),
+                                home_region: self.current_region(),
+                                taints: Vec::new(),
+                                views: Vec::new(),
+                                is_global: false,
+                            },
+                        );
+                    }
+                }
                 if variable != "_" {
                     self.declare_variable(
                         variable,
@@ -6610,6 +6630,7 @@ fn scan_statement_effects(
             scan_block_effects(checker, ctx, body, depth, scan, locals)
         }
         StmtKind::ForEach {
+            index,
             variable,
             iterable,
             body,
@@ -6621,6 +6642,11 @@ fn scan_statement_effects(
                 Ty::Slice(element) => *element,
                 _ => Ty::Error,
             };
+            if let Some(index) = index {
+                if index != "_" {
+                    locals.insert(index.clone(), Ty::U64);
+                }
+            }
             locals.insert(variable.clone(), element);
             scan_block_effects(checker, ctx, body, depth, scan, locals)
         }

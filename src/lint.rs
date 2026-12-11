@@ -101,7 +101,21 @@ fn collect_statement_bindings(statement: &Stmt, out: &mut Vec<Binding>) {
             }
             collect_bindings(body, out);
         }
-        StmtKind::ForEach { variable, body, .. } => {
+        StmtKind::ForEach {
+            index,
+            variable,
+            body,
+            ..
+        } => {
+            if let Some(index) = index {
+                if index != "_" {
+                    out.push(Binding {
+                        name: index.clone(),
+                        span: statement.span,
+                        kind: "loop index",
+                    });
+                }
+            }
             if variable != "_" {
                 out.push(Binding {
                     name: variable.clone(),

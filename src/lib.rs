@@ -1,7 +1,9 @@
 //! Loi compiler.
 
+pub mod abi;
 pub mod asm;
 pub mod ast;
+pub mod bindings;
 pub mod checker;
 pub mod codegen;
 pub mod complete;

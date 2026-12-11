@@ -8,6 +8,7 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
+| 2026-12-10 | Indexed element iteration is sugar: `for i, <- item in items` / `for i, <-> item in items`, with an immutable `u64` index and no iterator object. | Active | [details](decisions/2026-12.md) |
 | 2026-12-09 | Add persistent `.lmi` public interfaces (v2 envelope) and content-addressed checker/monomorphizer stage caches; report parse/check/mono hits and object/link work via `--timings`. | Active | [details](decisions/2026-12.md) |
 | 2026-12-09 | Key multi-object fingerprints by each unit's real import closure so an unrelated module change never recompiles other units. | Active | [details](decisions/2026-12.md) |
 | 2026-12-08 | Add per-module source/interface fingerprints and a versioned build manifest for parse-free no-ops, selective invalidation, object reuse and smart linking; report via `--explain`, `--graph`, `--why`. | Active | [details](decisions/2026-12.md) |

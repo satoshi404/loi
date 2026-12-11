@@ -44,6 +44,10 @@ COMMANDS
     loi make                              compile and run build.loi from the cwd
     loi test [FILE...]                    run test_ flows (discovers tests/*.loi)
 
+  Bindings
+    loi bind generate [PKG...] [--check]  regenerate C bindings from metadata
+    loi bind list [PKG...]                list discovered binding packages
+
   Help
     loi help [TOPIC]                      detailed help for a command or option
 
@@ -141,6 +145,10 @@ fn main() {
     }
     if options.mode == "clean" {
         clean_source(&options);
+        return;
+    }
+    if options.mode == "bind" {
+        run_bind(&options);
         return;
     }
 
@@ -504,6 +512,7 @@ struct Options {
     explain: bool,
     graph: bool,
     why: Option<String>,
+    bind_check: bool,
 }
 
 impl Options {
@@ -561,6 +570,7 @@ impl Options {
         let mut explain = false;
         let mut graph = false;
         let mut why = None;
+        let mut bind_check = false;
         let mut index = 1;
 
         while index < args.len() {
@@ -839,6 +849,9 @@ impl Options {
                     }
                     auto_c_source = true;
                 }
+                "--check" => {
+                    bind_check = true;
+                }
                 "--timings" => {
                     timings = true;
                 }
@@ -1035,9 +1048,14 @@ impl Options {
             process::exit(2);
         }
 
-        // Single-file modes only use the first path.
-        if !matches!(mode.as_str(), "build" | "test") && paths.len() > 1 {
+        // Single-file modes only use the first path. `bind` takes a subcommand
+        // plus any number of package names.
+        if !matches!(mode.as_str(), "build" | "test" | "bind") && paths.len() > 1 {
             eprintln!("loi: '{}' accepts only one input file", mode);
+            process::exit(2);
+        }
+        if bind_check && mode != "bind" {
+            eprintln!("loi: '--check' is only supported by 'bind generate'");
             process::exit(2);
         }
 
@@ -1224,6 +1242,7 @@ impl Options {
             explain,
             graph,
             why,
+            bind_check,
         }
     }
 }
@@ -2819,6 +2838,15 @@ struct BuildManifest {
     modules: Vec<ModuleFingerprint>,
     objects: Vec<BuildObject>,
     c_sources: Vec<(PathBuf, String)>,
+    /// Package `bindings.json` files that contributed flags to this build.
+    bindings: Vec<BindingRecord>,
+}
+
+/// A `bindings.json` whose metadata was applied to this build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BindingRecord {
+    path: PathBuf,
+    hash: String,
 }
 
 const BUILD_MANIFEST_SCHEMA: &str = "loi-build-manifest-v1";
@@ -3073,6 +3101,10 @@ fn build_unity(
     let fingerprints = compute_module_fingerprints(&registry.modules);
     write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
     timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
+    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
+    let cc_flags = effective_cc_flags(cc_flags, &bindings);
+    let c_sources = effective_c_sources(c_sources, &bindings);
+    let link_inputs = bindings.link_inputs();
     let (merged_items, _) = resolve_and_flatten(&registry, diagnostics);
     let merged = loi::Program {
         items: merged_items,
@@ -3155,7 +3187,7 @@ fn build_unity(
     // Collect extern flows and link sources
     let extern_flows = collect_extern_flows(&all_sources, primary_path, lib_dirs);
     let link_sources = with_auto_c_sources(
-        c_sources,
+        &c_sources,
         auto_c_source,
         &extern_flows,
         lib_dirs,
@@ -3189,24 +3221,26 @@ fn build_unity(
             compile_c(
                 &compiler,
                 profile,
-                cc_flags,
+                &cc_flags,
                 arena_flag.as_deref(),
                 &output_path,
                 &c_path,
                 &link_sources,
                 false,
+                &link_inputs,
                 Some(&exe_link_context),
             )
         }
         BuildKind::Object => compile_c(
             &compiler,
             profile,
-            cc_flags,
+            &cc_flags,
             arena_flag.as_deref(),
             &output_path,
             &c_path,
             &[],
             true,
+            &[],
             None,
         ),
         BuildKind::Library => build_library(
@@ -3215,7 +3249,7 @@ fn build_unity(
                 .as_ref()
                 .expect("archiver is configured for libraries"),
             profile,
-            cc_flags,
+            &cc_flags,
             arena_flag.as_deref(),
             &output_path,
             &c_path,
@@ -3287,6 +3321,423 @@ fn clean_source(options: &Options) {
     ));
 }
 
+/// `loi bind ...`: regenerate or verify the C bindings described by each
+/// package's `bindings.json`.
+fn run_bind(options: &Options) {
+    let subcommand = options
+        .paths
+        .first()
+        .map(|path| path.display().to_string())
+        .unwrap_or_default();
+    match subcommand.as_str() {
+        "generate" | "gen" => bind_generate(&options.paths[1..], options.bind_check),
+        "list" => bind_list(&options.paths[1..]),
+        "" => {
+            eprintln!("loi: 'bind' requires 'generate' or 'list'");
+            process::exit(2);
+        }
+        other => {
+            eprintln!("loi: unknown 'bind' subcommand '{other}' (expected 'generate' or 'list')");
+            process::exit(2);
+        }
+    }
+}
+
+fn bind_generate(targets: &[PathBuf], check: bool) {
+    let manifests = match resolve_bind_targets(targets) {
+        Ok(manifests) => manifests,
+        Err(message) => {
+            eprintln!("loi: {message}");
+            process::exit(2);
+        }
+    };
+    if manifests.is_empty() {
+        eprintln!("loi: no bindings.json found");
+        process::exit(2);
+    }
+
+    let script = match find_bindgen_script() {
+        Ok(script) => script,
+        Err(message) => {
+            eprintln!("loi: {message}");
+            process::exit(2);
+        }
+    };
+
+    let mut stale = Vec::new();
+    for manifest in manifests {
+        let loaded = match loi::bindings::load_manifest(&manifest) {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                eprintln!("loi: {message}");
+                process::exit(1);
+            }
+        };
+        match generate_one(&loaded, &script, check) {
+            Ok(mut outdated) => {
+                let name = &loaded.package.package;
+                if outdated.is_empty() {
+                    if check {
+                        eprintln!("loi: {name}: bindings are up to date");
+                    } else {
+                        eprintln!("loi: {name}: bindings generated");
+                    }
+                }
+                stale.append(&mut outdated);
+            }
+            Err(message) => {
+                eprintln!("loi: {}: {message}", display_path(&manifest));
+                process::exit(1);
+            }
+        }
+    }
+
+    if !stale.is_empty() {
+        for path in &stale {
+            eprintln!("loi: {} is out of date", display_path(path));
+        }
+        eprintln!("loi: run 'loi bind generate' to regenerate");
+        process::exit(1);
+    }
+}
+
+fn bind_list(targets: &[PathBuf]) {
+    let manifests = match resolve_bind_targets(targets) {
+        Ok(manifests) => manifests,
+        Err(message) => {
+            eprintln!("loi: {message}");
+            process::exit(2);
+        }
+    };
+    if manifests.is_empty() {
+        eprintln!("loi: no bindings.json found");
+        return;
+    }
+    for manifest in manifests {
+        let loaded = match loi::bindings::load_manifest(&manifest) {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                eprintln!("loi: {message}");
+                process::exit(1);
+            }
+        };
+        let file = loaded.file.merged_for_target(&loi::bindings::target_key());
+        let mut link = Vec::new();
+        if let Some(kind) = file.link.kind {
+            link.push(format!("{kind:?}").to_lowercase());
+        }
+        link.extend(file.link.libs.iter().map(|lib| format!("-l{lib}")));
+        link.extend(file.link.archives.iter().cloned());
+        link.extend(file.link.link_flags.iter().cloned());
+        println!(
+            "{}\t{}\t{}",
+            loaded.package.package,
+            display_path(&manifest),
+            link.join(" ")
+        );
+    }
+}
+
+/// Packages named on the command line, or every package under the cwd.
+fn resolve_bind_targets(targets: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+    let cwd = env::current_dir().map_err(|error| error.to_string())?;
+    let mut manifests = Vec::new();
+    if targets.is_empty() {
+        collect_bind_manifests(&cwd, &mut manifests)?;
+    } else {
+        for target in targets {
+            let path = if target.is_absolute() {
+                target.clone()
+            } else {
+                cwd.join(target)
+            };
+            if path.is_file() {
+                if path.file_name().is_some_and(|name| name == "bindings.json") {
+                    manifests.push(path);
+                } else {
+                    manifests.push(
+                        path.parent()
+                            .map(|parent| parent.join("bindings.json"))
+                            .unwrap_or_else(|| PathBuf::from("bindings.json")),
+                    );
+                }
+                continue;
+            }
+            if path.is_dir() {
+                let manifest = path.join("bindings.json");
+                if manifest.is_file() {
+                    manifests.push(manifest);
+                } else {
+                    collect_bind_manifests(&path, &mut manifests)?;
+                }
+                continue;
+            }
+            // A bare package name: `loi bind generate raylib` finds the
+            // vendored package without needing the full path.
+            let vendored = cwd.join("vendor").join(target).join("bindings.json");
+            if vendored.is_file() {
+                manifests.push(vendored);
+                continue;
+            }
+            return Err(format!(
+                "'{}' is not a package (expected a directory, a .loi file or vendor/<name>)",
+                target.display()
+            ));
+        }
+    }
+    manifests.sort();
+    manifests.dedup_by(|a, b| canonical_key(a) == canonical_key(b));
+    for manifest in &manifests {
+        if !manifest.is_file() {
+            return Err(format!("{}: not found", display_path(manifest)));
+        }
+    }
+    Ok(manifests)
+}
+
+fn collect_bind_manifests(root: &Path, manifests: &mut Vec<PathBuf>) -> Result<(), String> {
+    let entries = match fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", root.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("{}: {error}", root.display()))?;
+        let path = entry.path();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if matches!(
+                name.as_ref(),
+                "target" | ".git" | ".loi-cache" | "node_modules"
+            ) {
+                continue;
+            }
+            collect_bind_manifests(&path, manifests)?;
+        } else if file_type.is_file()
+            && entry.file_name().to_string_lossy() == "bindings.json"
+        {
+            manifests.push(path);
+        }
+    }
+    Ok(())
+}
+
+fn find_bindgen_script() -> Result<PathBuf, String> {
+    let mut candidates = Vec::new();
+    if let Ok(value) = env::var("LOI_BINDGEN") {
+        candidates.push(PathBuf::from(value));
+    }
+    if let Ok(cwd) = env::current_dir() {
+        candidates.push(cwd.join("tools/bindgen/bindgen.py"));
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tools/bindgen/bindgen.py"));
+    if let Ok(exe) = env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("../tools/bindgen/bindgen.py"));
+        candidates.push(dir.join("tools/bindgen/bindgen.py"));
+    }
+    for candidate in candidates {
+        if candidate.is_file() {
+            return Ok(candidate);
+        }
+    }
+    Err("bindgen script not found; set LOI_BINDGEN to tools/bindgen/bindgen.py".to_string())
+}
+
+fn generate_one(
+    loaded: &loi::bindings::LoadedBindings,
+    script: &Path,
+    check: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let directory = &loaded.package.directory;
+    let file = loaded.file.merged_for_target(&loi::bindings::target_key());
+    let header = file
+        .headers
+        .first()
+        .ok_or_else(|| "bindings.json has no 'headers' entry".to_string())?;
+    let header = package_path(directory, header);
+    let module = file
+        .module
+        .clone()
+        .or_else(|| file.package.clone())
+        .unwrap_or_else(|| loaded.package.package.clone());
+    let output_name = file
+        .generated
+        .loi
+        .clone()
+        .unwrap_or_else(|| format!("{module}.loi"));
+    let output = package_path(directory, &output_name);
+    let shim_name = file
+        .generated
+        .shim
+        .clone()
+        .or_else(|| file.shim.clone())
+        .or_else(|| {
+            if file.shims.len() == 1 {
+                file.shims.first().cloned()
+            } else {
+                None
+            }
+        });
+    if file.shims.len() > 1 && file.generated.shim.is_none() && file.shim.is_none() {
+        return Err("bindings.json declares multiple shims; set generated.shim".to_string());
+    }
+    let shim = shim_name.as_deref().map(|name| package_path(directory, name));
+    let skipped = file
+        .generated
+        .skipped
+        .as_deref()
+        .map(|name| package_path(directory, name));
+
+    // `--check` writes siblings of the real files. They share the package
+    // directory, so --reproducible labels stay identical, and the comparison
+    // covers the exact committed bytes.
+    let (target_output, target_shim, target_skipped) = if check {
+        (
+            check_sibling(&output),
+            shim.as_deref().map(check_sibling),
+            skipped.as_deref().map(check_sibling),
+        )
+    } else {
+        (output.clone(), shim.clone(), skipped.clone())
+    };
+
+    let python = env::var("PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let mut command = Command::new(&python);
+    command.arg(script);
+    command.arg("--header").arg(&header);
+    for include in &file.include_dirs {
+        command
+            .arg("--include")
+            .arg(package_path(directory, include));
+    }
+    for define in &file.defines {
+        command.arg("--define").arg(define);
+    }
+    for flag in &file.clang_flags {
+        // clang flags often begin with '-', which argparse would read as a
+        // separate option unless the value uses the `--flag=...` form.
+        command.arg(format!("--flag={flag}"));
+    }
+    command.arg("--output").arg(&target_output);
+    if let Some(shim) = &target_shim {
+        command.arg("--shim").arg(shim);
+    }
+    if let Some(skipped) = &target_skipped {
+        command.arg("--skipped").arg(skipped);
+    }
+    command.arg("--module").arg(&module);
+    for prefix in &file.prefixes {
+        command.arg("--prefix").arg(prefix);
+    }
+    command.arg("--reproducible");
+
+    let run = command.output().map_err(|error| {
+        format!("could not run '{python}': {error}; install Python 3 for bindgen")
+    })?;
+    if !run.status.success() {
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        if check {
+            remove_if_exists(&target_output);
+            if let Some(shim) = &target_shim {
+                remove_if_exists(shim);
+            }
+            if let Some(skipped) = &target_skipped {
+                remove_if_exists(skipped);
+            }
+        }
+        return Err(format!(
+            "bindgen failed\n{}",
+            stderr.trim_end_matches('\n')
+        ));
+    }
+
+    if !check {
+        let stderr = String::from_utf8_lossy(&run.stderr);
+        if !stderr.trim().is_empty() {
+            eprint!("{stderr}");
+        }
+        return Ok(Vec::new());
+    }
+
+    let mut stale = Vec::new();
+    if file_differs(&output, &target_output) {
+        stale.push(output.clone());
+    }
+    if let (Some(committed), Some(fresh)) = (&shim, &target_shim)
+        && file_differs(committed, fresh)
+    {
+        stale.push(committed.clone());
+    }
+    if let (Some(committed), Some(fresh)) = (&skipped, &target_skipped)
+        && file_differs(committed, fresh)
+    {
+        stale.push(committed.clone());
+    }
+    remove_if_exists(&target_output);
+    if let Some(shim) = &target_shim {
+        remove_if_exists(shim);
+    }
+    if let Some(skipped) = &target_skipped {
+        remove_if_exists(skipped);
+    }
+    Ok(stale)
+}
+
+fn file_differs(committed: &Path, fresh: &Path) -> bool {
+    match (fs::read(committed), fs::read(fresh)) {
+        (Ok(committed), Ok(fresh)) => committed != fresh,
+        (Err(error), _) if error.kind() == std::io::ErrorKind::NotFound => true,
+        (Err(_), _) => true,
+        (_, Err(error)) if error.kind() == std::io::ErrorKind::NotFound => true,
+        (_, Err(_)) => true,
+    }
+}
+
+fn check_sibling(path: &Path) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "bindgen-output".to_string());
+    path.with_file_name(format!(
+        ".{name}.bind-check-{}-{}",
+        process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0)
+    ))
+}
+
+fn remove_if_exists(path: &Path) {
+    let _ = fs::remove_file(path);
+}
+
+fn package_path(directory: &Path, value: &str) -> PathBuf {
+    let path = Path::new(value);
+    if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        directory.join(path)
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    match env::current_dir() {
+        Ok(cwd) => path
+            .strip_prefix(&cwd)
+            .unwrap_or(path)
+            .display()
+            .to_string(),
+        Err(_) => path.display().to_string(),
+    }
+}
+
 fn remove_build_artifact(path: &Path) {
     match fs::remove_file(path) {
         Ok(()) => {}
@@ -3347,7 +3798,7 @@ fn build_llvm_source(
         .clone()
         .unwrap_or_else(|| BuildKind::Exe.default_output(input_path));
     let cache_dir = module_cache_dir(&output_path);
-    let (program, primary, _sources, _fingerprints, _stats) = load_program_with_imports(
+    let (program, primary, _sources, fingerprints, _stats) = load_program_with_imports(
         source,
         input_path,
         diagnostics,
@@ -3361,9 +3812,13 @@ fn build_llvm_source(
         &loi::check_with_warnings_from(&program, &primary),
         diagnostics,
     );
+    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &options.lib_dirs);
+    let cc_flags = effective_cc_flags(&options.cc_flags, &bindings);
+    let c_sources = effective_c_sources(&options.c_sources, &bindings);
+    let link_inputs = bindings.link_inputs();
     let extern_flows = collect_extern_flows(source, input_path, &options.lib_dirs);
     let link_sources = with_auto_c_sources(
-        &options.c_sources,
+        &c_sources,
         options.auto_c_source,
         &extern_flows,
         &options.lib_dirs,
@@ -3437,8 +3892,11 @@ fn build_llvm_source(
         command.arg("-DSOKOL_GLCORE");
     }
     command.arg("-o").arg(&output_path);
-    for flag in &options.cc_flags {
+    for flag in &cc_flags {
         command.arg(flag);
+    }
+    for input in &link_inputs {
+        command.arg(input);
     }
     if target == loi::LlvmTarget::Native {
         command.arg("-lm");
@@ -3580,9 +4038,13 @@ fn build_llvm_multifile(
         diagnostics,
     );
 
+    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &options.lib_dirs);
+    let cc_flags = effective_cc_flags(&options.cc_flags, &bindings);
+    let c_sources = effective_c_sources(&options.c_sources, &bindings);
+    let link_inputs = bindings.link_inputs();
     let extern_flows = collect_extern_flows_from_units(&units, &options.lib_dirs);
     let link_sources = with_auto_c_sources(
-        &options.c_sources,
+        &c_sources,
         false, // auto_c_source is rejected above
         &extern_flows,
         &options.lib_dirs,
@@ -3607,7 +4069,7 @@ fn build_llvm_multifile(
                 unit_defined.insert(instance.clone());
             }
         }
-        let provided_symbols = loi::helper_symbols_in_c_sources(&options.c_sources);
+        let provided_symbols = loi::helper_symbols_in_c_sources(&link_sources);
         let ir = match loi::generate_llvm_ir_with_subset(
             &merged,
             &provided_symbols,
@@ -3739,7 +4201,7 @@ fn build_llvm_multifile(
     if let Some(profile) = options.profile {
         command.arg(profile.cc_flag());
     }
-    for flag in &options.cc_flags {
+    for flag in &cc_flags {
         command.arg(flag);
     }
     for obj in &object_files {
@@ -3747,6 +4209,11 @@ fn build_llvm_multifile(
     }
     for source in &link_sources {
         command.arg(source);
+    }
+    // Package metadata contributes `-L`, `-l`, explicit archives and extra
+    // link flags after the objects, so static archives resolve.
+    for input in &link_inputs {
+        command.arg(input);
     }
     command.arg("-o").arg(&output_path);
     if target == loi::LlvmTarget::Native {
@@ -3792,6 +4259,11 @@ fn build_source(
         graph,
         why,
     } = request;
+
+    // Keep the command-line spellings available after a branch shadows them
+    // with the effective (CLI + package metadata) lists.
+    let cli_cc_flags = cc_flags;
+    let cli_c_sources = c_sources;
 
     if (!c_sources.is_empty() || auto_c_source) && kind == BuildKind::Object {
         eprintln!(
@@ -3860,7 +4332,15 @@ fn build_source(
             }
         }
 
-        let config_hash = build_config_hash(
+        let manifest_path = build_manifest_path(&output_path);
+        let old_manifest = read_build_manifest(&manifest_path);
+        // The fast path reaches binding metadata through the module paths the
+        // previous manifest recorded, so it never parses a source file.
+        let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), lib_dirs);
+        let mut cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+        let mut c_sources = effective_c_sources(cli_c_sources, &bindings);
+        let mut binding_digest = bindings.digest();
+        let mut config_hash = build_config_hash(
             input_path,
             &output_path,
             None,
@@ -3868,18 +4348,17 @@ fn build_source(
             archiver.as_ref(),
             kind,
             profile,
-            cc_flags,
+            &cc_flags,
             arena_size,
             lib_dirs,
             auto_c_source,
-            c_sources,
+            &c_sources,
             emit_c,
             emit_h,
             emit_ir,
             source_map,
+            &binding_digest,
         );
-        let manifest_path = build_manifest_path(&output_path);
-        let old_manifest = read_build_manifest(&manifest_path);
         let stamp_path = build_stamp_path(&output_path);
 
         // Fast no-op: validate the manifest without parsing. Every recorded
@@ -3939,6 +4418,35 @@ fn build_source(
         );
         timings.record_stage("parse", parse_stats.hits, parse_stats.misses);
         timings.mark("resolve+check");
+        // A real build discovers bindings from the modules that actually
+        // loaded, not from the previous manifest. A new or changed package can
+        // therefore invalidate every cached artifact.
+        let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
+        if discovered != bindings {
+            bindings = discovered;
+            cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+            c_sources = effective_c_sources(cli_c_sources, &bindings);
+            binding_digest = bindings.digest();
+            config_hash = build_config_hash(
+                input_path,
+                &output_path,
+                None,
+                &compiler,
+                archiver.as_ref(),
+                kind,
+                profile,
+                &cc_flags,
+                arena_size,
+                lib_dirs,
+                auto_c_source,
+                &c_sources,
+                emit_c,
+                emit_h,
+                emit_ir,
+                source_map,
+                &binding_digest,
+            );
+        }
         let config_changed = old_manifest
             .as_ref()
             .is_some_and(|manifest| manifest.config_hash != config_hash);
@@ -4020,7 +4528,7 @@ fn build_source(
         timings.mark("codegen");
         let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
         let link_sources = with_auto_c_sources(
-            c_sources,
+            &c_sources,
             auto_c_source,
             &extern_flows,
             lib_dirs,
@@ -4030,6 +4538,7 @@ fn build_source(
             .iter()
             .filter_map(|path| hash_file_bytes(path).map(|hash| (path.clone(), hash)))
             .collect::<Vec<_>>();
+        let link_inputs = bindings.link_inputs();
 
         let fingerprint =
             modules_target_fingerprint(&fingerprints, &config_hash, &manifest_c_sources);
@@ -4052,6 +4561,7 @@ fn build_source(
                 modules: fingerprints.clone(),
                 objects: Vec::new(),
                 c_sources: manifest_c_sources.clone(),
+                bindings: binding_records(&bindings),
             };
             print_explain(&report, &invalidation, false);
         }
@@ -4108,12 +4618,13 @@ fn build_source(
                 compile_c(
                     &compiler,
                     profile,
-                    cc_flags,
+                    &cc_flags,
                     arena_flag.as_deref(),
                     &output_path,
                     &c_path,
                     &link_sources,
                     false,
+                    &link_inputs,
                     Some(&exe_link_context),
                 )
             }
@@ -4122,12 +4633,13 @@ fn build_source(
                 compile_c(
                     &compiler,
                     profile,
-                    cc_flags,
+                    &cc_flags,
                     arena_flag.as_deref(),
                     &output_path,
                     &c_path,
                     &[],
                     true,
+                    &[],
                     None,
                 )
             }
@@ -4137,7 +4649,7 @@ fn build_source(
                     .as_ref()
                     .expect("archiver is configured for libraries"),
                 profile,
-                cc_flags,
+                &cc_flags,
                 arena_flag.as_deref(),
                 &output_path,
                 &c_path,
@@ -4164,6 +4676,7 @@ fn build_source(
             modules: fingerprints,
             objects: Vec::new(),
             c_sources: manifest_c_sources,
+            bindings: binding_records(&bindings),
         };
         let _ = write_build_manifest(&manifest_path, &manifest);
         return;
@@ -4187,7 +4700,13 @@ fn build_source(
         .expect("multi-file build requires '-o OUTPUT'");
     ensure_distinct_output(primary_path, &output_path);
     let cache_dir = module_cache_dir(&output_path);
-    let config_hash = build_config_hash(
+    let manifest_path = multi_build_manifest_path(primary_path, Some(&output_path), obj_dir);
+    let old_manifest = read_build_manifest(&manifest_path);
+    let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), lib_dirs);
+    let mut cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+    let mut c_sources = effective_c_sources(cli_c_sources, &bindings);
+    let mut binding_digest = bindings.digest();
+    let mut config_hash = build_config_hash(
         primary_path,
         &output_path,
         obj_dir,
@@ -4195,18 +4714,17 @@ fn build_source(
         archiver.as_ref(),
         kind,
         profile,
-        cc_flags,
+        &cc_flags,
         arena_size,
         lib_dirs,
         auto_c_source,
-        c_sources,
+        &c_sources,
         emit_c,
         emit_h,
         emit_ir,
         source_map,
+        &binding_digest,
     );
-    let manifest_path = multi_build_manifest_path(primary_path, Some(&output_path), obj_dir);
-    let old_manifest = read_build_manifest(&manifest_path);
 
     let mut required_outputs = Vec::new();
     match kind {
@@ -4315,6 +4833,34 @@ fn build_source(
     write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
     timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
 
+    // Bindings are resolved again now that the real module set is known. A
+    // changed package changes `config_hash`, which invalidates every object.
+    let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
+    if discovered != bindings {
+        bindings = discovered;
+        cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+        c_sources = effective_c_sources(cli_c_sources, &bindings);
+        binding_digest = bindings.digest();
+        config_hash = build_config_hash(
+            primary_path,
+            &output_path,
+            obj_dir,
+            &compiler,
+            archiver.as_ref(),
+            kind,
+            profile,
+            &cc_flags,
+            arena_size,
+            lib_dirs,
+            auto_c_source,
+            &c_sources,
+            emit_c,
+            emit_h,
+            emit_ir,
+            source_map,
+            &binding_digest,
+        );
+    }
     let config_changed = old_manifest
         .as_ref()
         .is_some_and(|manifest| manifest.config_hash != config_hash);
@@ -4418,7 +4964,7 @@ fn build_source(
 
     let extern_flows = collect_extern_flows_from_units(&units, lib_dirs);
     let link_sources = with_auto_c_sources(
-        c_sources,
+        &c_sources,
         auto_c_source,
         &extern_flows,
         lib_dirs,
@@ -4428,6 +4974,7 @@ fn build_source(
         .iter()
         .filter_map(|path| hash_file_bytes(path).map(|hash| (path.clone(), hash)))
         .collect::<Vec<_>>();
+    let link_inputs = bindings.link_inputs();
 
     timings.mark("codegen");
 
@@ -4713,7 +5260,7 @@ fn build_source(
     if kind == BuildKind::Library && !link_sources.is_empty() {
         eprintln!(
             "loi: {} is not supported by multi-file library builds",
-            link_flag_names(c_sources, auto_c_source)
+            link_flag_names(&c_sources, auto_c_source)
         );
         process::exit(2);
     }
@@ -4760,8 +5307,11 @@ fn build_source(
                     command.arg(source);
                 }
                 // Linker inputs (notably `-l` flags) must follow the objects.
-                for flag in cc_flags {
+                for flag in &cc_flags {
                     command.arg(flag);
+                }
+                for input in &link_inputs {
+                    command.arg(input);
                 }
                 command.arg("-lm");
                 let link_context = LinkContext {
@@ -4818,6 +5368,7 @@ fn build_source(
             modules: fingerprints.clone(),
             objects: all_objects.clone(),
             c_sources: manifest_c_sources.clone(),
+            bindings: binding_records(&bindings),
         };
         print_explain(&report, &invalidation, false);
         eprintln!(
@@ -4843,6 +5394,7 @@ fn build_source(
         modules: fingerprints,
         objects: all_objects,
         c_sources: manifest_c_sources,
+        bindings: binding_records(&bindings),
     };
     let _ = write_build_manifest(&manifest_path, &manifest);
     timings.finish("done");
@@ -5978,6 +6530,7 @@ fn build_config_hash(
     emit_h: Option<&Path>,
     emit_ir: Option<&Path>,
     source_map: Option<&Path>,
+    binding_digest: &str,
 ) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     mix_compiler_identity(&mut hash);
@@ -6034,7 +6587,75 @@ fn build_config_hash(
     for path in [emit_c, emit_h, emit_ir, source_map].into_iter().flatten() {
         mix_path(&mut hash, path);
     }
+    mix(&mut hash, binding_digest.as_bytes());
     format!("{hash:016x}")
+}
+
+/// Resolve the binding metadata of the modules that were actually loaded.
+fn resolve_bindings(module_paths: &[PathBuf], lib_dirs: &[PathBuf]) -> loi::bindings::BindingSet {
+    match loi::bindings::BindingSet::discover(module_paths, lib_dirs) {
+        Ok(bindings) => bindings,
+        Err(message) => {
+            eprintln!("loi: {message}");
+            process::exit(1);
+        }
+    }
+}
+
+/// Resolve bindings for a fast path, using the module paths recorded in the
+/// manifest. This never parses a source file, so a no-op build stays cheap.
+fn resolve_manifest_bindings(
+    manifest: Option<&BuildManifest>,
+    lib_dirs: &[PathBuf],
+) -> loi::bindings::BindingSet {
+    let module_paths = manifest
+        .map(|manifest| {
+            manifest
+                .modules
+                .iter()
+                .map(|module| module.path.clone())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    resolve_bindings(&module_paths, lib_dirs)
+}
+
+fn module_fingerprint_paths(fingerprints: &[ModuleFingerprint]) -> Vec<PathBuf> {
+    fingerprints
+        .iter()
+        .map(|module| module.path.clone())
+        .collect()
+}
+
+fn binding_records(bindings: &loi::bindings::BindingSet) -> Vec<BindingRecord> {
+    bindings
+        .packages
+        .iter()
+        .map(|package| BindingRecord {
+            path: package.manifest.clone(),
+            hash: package.hash.clone(),
+        })
+        .collect()
+}
+
+fn effective_cc_flags(cli: &[String], bindings: &loi::bindings::BindingSet) -> Vec<String> {
+    let mut flags = cli.to_vec();
+    flags.extend(bindings.compile_flags());
+    flags
+}
+
+fn effective_c_sources(cli: &[PathBuf], bindings: &loi::bindings::BindingSet) -> Vec<PathBuf> {
+    let mut sources = cli.to_vec();
+    let mut seen = sources
+        .iter()
+        .map(|source| canonical_key(source))
+        .collect::<HashSet<_>>();
+    for shim in &bindings.shims {
+        if seen.insert(canonical_key(shim)) {
+            sources.push(shim.clone());
+        }
+    }
+    sources
 }
 
 fn unit_key(input_path: &Path, module_paths: &[PathBuf]) -> String {
@@ -6284,6 +6905,13 @@ fn write_build_manifest(path: &Path, manifest: &BuildManifest) -> std::io::Resul
             hash.clone(),
         ]));
     }
+    for binding in &manifest.bindings {
+        text.push_str(&manifest_line(&[
+            "binding".to_string(),
+            manifest_path_field(&binding.path),
+            binding.hash.clone(),
+        ]));
+    }
     text.push_str("end\n");
     write_atomic(path, &text)
 }
@@ -6301,6 +6929,7 @@ fn read_build_manifest(path: &Path) -> Option<BuildManifest> {
     let mut modules: Vec<ModuleFingerprint> = Vec::new();
     let mut objects = Vec::new();
     let mut c_sources = Vec::new();
+    let mut bindings = Vec::new();
     let mut deps: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
     for line in lines {
         let fields = line.split(' ').collect::<Vec<_>>();
@@ -6344,6 +6973,12 @@ fn read_build_manifest(path: &Path) -> Option<BuildManifest> {
                     fields[2].to_string(),
                 ));
             }
+            Some("binding") if fields.len() == 3 => {
+                bindings.push(BindingRecord {
+                    path: PathBuf::from(decode_manifest_field(fields[1])?),
+                    hash: fields[2].to_string(),
+                });
+            }
             _ => return None,
         }
     }
@@ -6360,6 +6995,7 @@ fn read_build_manifest(path: &Path) -> Option<BuildManifest> {
         modules,
         objects,
         c_sources,
+        bindings,
     })
 }
 
@@ -6660,6 +7296,7 @@ fn compile_c(
     c_path: &Path,
     c_sources: &[PathBuf],
     object_only: bool,
+    link_inputs: &[String],
     link_context: Option<&LinkContext>,
 ) -> bool {
     if object_only && !c_sources.is_empty() {
@@ -6689,6 +7326,11 @@ fn compile_c(
         // reference them, so forward extra compiler flags here.
         for flag in cc_flags {
             command.arg(flag);
+        }
+        // Package metadata contributes `-L`, `-l`, explicit archives and
+        // extra link flags. They follow the objects for static linking.
+        for input in link_inputs {
+            command.arg(input);
         }
         // Link with the math library so intrinsics such as `sqrt` resolve.
         command.arg("-lm");
@@ -6720,6 +7362,7 @@ fn build_library(
         c_path,
         &[],
         true,
+        &[],
         None,
     );
     let mut extra_objects = Vec::new();
@@ -6736,6 +7379,7 @@ fn build_library(
                 source,
                 &[],
                 true,
+                &[],
                 None,
             );
             if ok {

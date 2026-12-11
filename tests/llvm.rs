@@ -1367,14 +1367,14 @@ fn foreach_loops_match_c11_across_backends() {
 {
     mut values <- [i64: 1, 2, 3]
     mut sum: i64 <- 0
-    for <- value in values {
-        sum += value
+    for i, <- value in values {
+        sum += value + i as i64
     }
-    if sum != 6 { => 1 }
-    for <-> item in values {
-        item *= 2
+    if sum != 9 { => 1 }
+    for i, <-> item in values {
+        item = item * 2 + i as i64
     }
-    if values[0] != 2 or values[1] != 4 or values[2] != 6 { => 2 }
+    if values[0] != 2 or values[1] != 5 or values[2] != 8 { => 2 }
     print("foreach ok\n")
     => 0
 }
@@ -3185,7 +3185,9 @@ flow inc
 open flow main
     => i32
 {
-    print_int(apply_one(41, callback(inc)))
+    unsafe {
+        print_int(apply_one(41, callback(inc)))
+    }
     print("\n")
     => 0
 }
@@ -3319,8 +3321,10 @@ open flow main
     => i32
 {
     f <- callback(add)
-    print_int(apply(1, 2, f))
-    print_int(apply(3, 4, callback(add)))
+    unsafe {
+        print_int(apply(1, 2, f))
+        print_int(apply(3, 4, callback(add)))
+    }
     => 0
 }
 "#,

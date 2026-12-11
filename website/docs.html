@@ -667,6 +667,14 @@ for &lt;-&gt; item in items {     // mutate each element
     item.value += 1
 }
 
+for i, &lt;- item in items {    // read each element with its index
+    print_int(i as i32)
+}
+
+for i, &lt;-&gt; item in items {   // mutate each element with its index
+    item.value += i as i32
+}
+
 =&gt; 0                        // the result flows out</code></pre>
           </div>
 

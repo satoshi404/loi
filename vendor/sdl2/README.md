@@ -23,6 +23,33 @@ Files:
 
 ## Building a program
 
+Import this module and build normally. `bindings.json` supplies the include
+directories, defines, shim and link inputs automatically:
+
+```sh
+loi build game.loi -o game
+```
+
+The linker fields are applied after the generated objects, so the shim and
+`-lSDL2` resolve in the expected order. On Windows the target override adds
+`SDL2main`.
+
+The same metadata can point at a static archive instead of a system library.
+Use `link.archives` for an explicit `.a` path, or a `lib_dirs` entry containing
+only `libSDL2.a` together with `libs: ["SDL2"]`:
+
+```json
+{
+  "link": {
+    "kind": "static",
+    "archives": ["/opt/sdl2/lib/libSDL2.a"],
+    "link_flags": ["-lm"]
+  }
+}
+```
+
+Explicit command-line flags still override or supplement the metadata:
+
 ```sh
 loi build game.loi -o game \
     --c-source vendor/sdl2/sdl2_shim.c \
@@ -30,13 +57,10 @@ loi build game.loi -o game \
     --cc-flag -lSDL2
 ```
 
-`--cc-flag` values are forwarded to the C compiler. For link steps they are
-placed after the objects, so `-lSDL2` resolves normally.
-
 The generated `sdl2_shim.c` includes the vendored header with a path relative to
 the shim file; compiling the shim does not require the repository root as the
-working directory. A normal SDL2 installation also works: point `--cc-flag
--I...` at its include directory and `-lSDL2` at its library directory.
+working directory. A normal SDL2 installation also works: change the include
+directories and link fields in `bindings.json`.
 
 On platforms where SDL replaces `main` (notably Windows), call
 `SDL_SetMainReady` before `SDL_Init`, or link the platform's `SDL2main`

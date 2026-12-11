@@ -636,6 +636,14 @@ for <-> item in items {
     ...
 }
 
+for i, <- item in items {
+    ...
+}
+
+for i, <-> item in items {
+    ...
+}
+
 continue
 break
 ```
@@ -643,6 +651,9 @@ break
 - Ranges are half-open: `0..n` visits `0, 1, ..., n - 1`.
 - `for <- x in xs` reads each element.
 - `for <-> x in xs` mutably aliases each element in turn.
+- `for i, <- x in xs` and `for i, <-> x in xs` also bind the zero-based
+  element index. The index has type `u64` and is immutable. `_` may be used
+  for either binding when it is not needed.
 - Conditions are `bool`; there is no truthiness.
 - `and`, `or`, `not` are the logical operators. `&&`, `||`, `!` are invalid.
 - Equality `==` / `!=` is structural: numbers, `bool`, values of the same
@@ -1864,19 +1875,60 @@ extern flow SDL_Init
 
 ### 15.4 Building with C libraries
 
-```sh
-loi build game.loi -o game \
-    --c-source vendor/sdl2/sdl2_shim.c \
-    --cc-flag -Ivendor/sdl2/include \
-    --cc-flag -lSDL2
+A package may ship a `bindings.json` next to its `.loi` module. The build
+discovers that file from the modules it imported and applies the package's
+include directories, defines, compiler flags, shims and link inputs
+automatically:
 
-# raylib 5.5
-loi build game.loi -o game \
-    --c-source vendor/raylib/raylib_shim.c \
-    --cc-flag -Ivendor/raylib/include \
-    --cc-flag -lraylib \
-    --cc-flag -lm
+```sh
+# No --c-source or --cc-flag needed: vendor/sdl2/bindings.json supplies them.
+loi build game.loi -o game
+
+# raylib 5.5, same idea
+loi build examples/raylib_window.loi -o janela
 ```
+
+`bindings.json` paths are relative to the package directory. The linker fields
+are applied after the generated objects, so a real static archive links with
+the expected order:
+
+```json
+{
+  "schema": 1,
+  "package": "mylib",
+  "include_dirs": ["include"],
+  "defines": ["MYLIB_STATIC"],
+  "shim": "mylib_shim.c",
+  "link": {
+    "kind": "static",
+    "lib_dirs": ["lib"],
+    "libs": ["mylib"],
+    "archives": ["lib/libmylib.a"],
+    "link_flags": ["-lm"]
+  }
+}
+```
+
+- `archives` lists explicit `.a` (or object) paths. They are passed to the
+  linker verbatim, after the program objects. `libs` still passes `-l<name>`;
+  with a `lib_dirs` entry that contains only `libname.a`, `-lname` also resolves
+  to the static archive. Use `archives` when the file name does not follow the
+  `lib<name>.a` convention or when the order matters.
+- `targets` overrides the package defaults by host. Keys are matched first by
+  OS (`linux`, `windows`, `macos`, ...) and then by the exact
+  `<os>-<arch>` key (`linux-x86_64`, `windows-x86_64`, ...).
+- The metadata hash is folded into the build configuration hash, so editing a
+  `bindings.json` (or a referenced header/shim) invalidates cached objects and
+  re-runs the linker. It is recorded in the build manifest.
+- Command-line flags still win for overrides. The older explicit form remains
+  valid:
+
+  ```sh
+  loi build game.loi -o game \
+      --c-source vendor/sdl2/sdl2_shim.c \
+      --cc-flag -Ivendor/sdl2/include \
+      --cc-flag -lSDL2
+  ```
 
 - `--c-source FILE` compiles and links an extra C source (a vendored shim).
 - `--auto-c-source` discovers shim files from imported packages and links only
@@ -1943,8 +1995,28 @@ python3 tools/bindgen/bindgen.py \
 
 Generated bindings are conservative by design. Add a small hand-written shim
 for the specific unsupported calls a program needs. `vendor/sdl2/` and
-`vendor/raylib/` are complete worked examples, including their skip reports and
-build instructions.
+`vendor/raylib/` are complete worked examples, including their skip reports,
+`bindings.json` metadata and build instructions.
+
+The metadata next to the generated `.loi` is the single source of truth for
+building and regenerating a package. It records the headers and generation
+flags, the optional shim, and the link recipe (libraries, explicit archives,
+defines and link flags). Consumers import the `.loi`; they do not repeat the
+generation command or the FFI flags.
+
+Regenerate from that metadata instead of repeating the long bindgen command
+line:
+
+```sh
+loi bind generate raylib          # rewrite raylib.loi, its shim and skipped.txt
+loi bind generate --check         # CI: fail if any tracked file is out of date
+loi bind list                     # show discovered packages and link recipes
+```
+
+With no package name, `generate` uses every `bindings.json` under the current
+directory. `--check` writes sibling temporary files and compares them byte for
+byte, then removes them. Generation is reproducible: the command line and
+absolute checkout paths are not embedded in the generated files.
 
 ### 15.6 C callbacks
 

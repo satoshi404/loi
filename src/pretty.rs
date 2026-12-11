@@ -596,16 +596,21 @@ impl PrettyPrinter {
                 self.line_at(body.close_line, "}");
             }
             StmtKind::ForEach {
+                index,
                 direction,
                 variable,
                 iterable,
                 body,
             } => {
+                let binding = match index {
+                    Some(index) => format!("{index}, {}", direction_glyph(*direction)),
+                    None => direction_glyph(*direction).to_string(),
+                };
                 self.line_at(
                     source_line,
                     format!(
                         "for {} {} in {} {{",
-                        direction_glyph(*direction),
+                        binding,
                         variable,
                         expr_str(iterable, 0)
                     ),

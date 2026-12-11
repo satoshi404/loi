@@ -479,13 +479,18 @@ impl Resolver<'_> {
                 self.scopes.pop();
             }
             StmtKind::ForEach {
+                index,
                 variable,
                 iterable,
                 body,
                 ..
             } => {
                 self.expr(iterable);
-                self.scopes.push(HashSet::from([variable.clone()]));
+                let mut scope = HashSet::from([variable.clone()]);
+                if let Some(index) = index {
+                    scope.insert(index.clone());
+                }
+                self.scopes.push(scope);
                 self.block(body);
                 self.scopes.pop();
             }

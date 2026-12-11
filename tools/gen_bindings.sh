@@ -17,7 +17,8 @@ python3 tools/bindgen/bindgen.py \
     --output vendor/raylib/raylib.loi \
     --shim vendor/raylib/raylib_shim.c \
     --skipped vendor/raylib/skipped.txt \
-    --module raylib
+    --module raylib \
+    --reproducible
 
 # SDL2
 python3 tools/bindgen/bindgen.py \
@@ -36,7 +37,8 @@ python3 tools/bindgen/bindgen.py \
     --shim vendor/sdl2/sdl2_shim.c \
     --skipped vendor/sdl2/skipped.txt \
     --module sdl2 \
-    --prefix SDL_
+    --prefix SDL_ \
+    --reproducible
 
 # Sokol (one binding per header)
 for header in vendor/sokol/sokol_*.h; do

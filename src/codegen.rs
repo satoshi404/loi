@@ -3543,6 +3543,7 @@ impl<'a> Generator<'a> {
                 self.emit_close();
             }
             StmtKind::ForEach {
+                index,
                 direction,
                 variable,
                 iterable,
@@ -3555,16 +3556,24 @@ impl<'a> Generator<'a> {
                 };
                 let iterable = self.gen_expr(iterable);
                 let slice_temp = self.fresh("slice");
-                let index_temp = self.fresh("index");
+                let index_temp = match index {
+                    Some(name) if name != "_" => self.c_local(name),
+                    _ => self.fresh("index"),
+                };
                 let element_c = self.c_type(&element_ty);
 
                 self.emit_open("");
                 self.emit(format!("LoiSlice {slice_temp} = {iterable};"));
                 self.emit(format!(
-                    "for (size_t {index_temp} = 0; {index_temp} < {slice_temp}.len; {index_temp}++) {{"
+                    "for (uint64_t {index_temp} = 0; {index_temp} < {slice_temp}.len; {index_temp}++) {{"
                 ));
                 self.depth += 1;
                 self.scopes.push(HashMap::new());
+                if let Some(name) = index {
+                    if name != "_" {
+                        self.declare_var(name, Ty::U64, Repr::Value);
+                    }
+                }
                 if variable.as_str() != "_" {
                     let c_var = self.c_local(variable);
                     if *direction == Direction::Inout {
