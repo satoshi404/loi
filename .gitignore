@@ -15,7 +15,8 @@ __pycache__/
 *.loi-stamp
 *.log
 *.loi-cache
-
+*.lmi
+/a.out.loi-cache/
 loi.lock
 
 /windows_playground/
