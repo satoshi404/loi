@@ -233,25 +233,23 @@ fn run_scenario(
 
 fn edit_private_body(project: &Project) {
     let path = project.dir.join("src/lib.loi");
-    let source = fs::read_to_string(&path).unwrap().replace("=> x + 1", "=> x + 2");
+    let source = fs::read_to_string(&path)
+        .unwrap()
+        .replace("=> x + 1", "=> x + 2");
     fs::write(path, source).unwrap();
 }
 
 fn edit_public_interface(project: &Project) {
     let path = project.dir.join("src/lib.loi");
     let mut source = fs::read_to_string(&path).unwrap();
-    source.push_str(
-        "\nopen flow extra\n    <- x: i32\n    => i32\n{\n    => x + 7\n}\n",
-    );
+    source.push_str("\nopen flow extra\n    <- x: i32\n    => i32\n{\n    => x + 7\n}\n");
     fs::write(path, source).unwrap();
 }
 
 fn edit_unrelated_module(project: &Project) {
     let path = project.dir.join("src/solo.loi");
     let mut source = fs::read_to_string(&path).unwrap();
-    source.push_str(
-        "\nopen flow solo_extra\n    <- x: i32\n    => i32\n{\n    => x + 3\n}\n",
-    );
+    source.push_str("\nopen flow solo_extra\n    <- x: i32\n    => i32\n{\n    => x + 3\n}\n");
     fs::write(path, source).unwrap();
 }
 
@@ -324,10 +322,7 @@ fn parse_work(stderr: &str) -> Work {
                 .strip_prefix("result: ")
                 .and_then(|rest| rest.split_once(" recompiled"))
                 .and_then(|(head, tail)| {
-                    head.trim()
-                        .parse::<usize>()
-                        .ok()
-                        .map(|value| (value, tail))
+                    head.trim().parse::<usize>().ok().map(|value| (value, tail))
                 })
             {
                 work.modules_recompiled = recompiled;

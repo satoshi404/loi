@@ -21,6 +21,7 @@ pub mod lsp_info;
 pub mod modules;
 pub mod monomorphize;
 pub mod optimize;
+pub mod package;
 pub mod parser;
 pub mod pretty;
 pub mod token;
@@ -43,9 +44,8 @@ pub use expand::expand_program;
 pub use ir::{IrBuilder, IrModule};
 pub use lexer::{Comment, LexError, Lexer, tokenize, tokenize_with_comments};
 pub use llvm::{
-    generate_llvm_ir, generate_llvm_ir_with, generate_llvm_ir_with_source,
+    LlvmTarget, generate_llvm_ir, generate_llvm_ir_with, generate_llvm_ir_with_source,
     generate_llvm_ir_with_source_target, generate_llvm_ir_with_subset, helper_symbols_in_c_sources,
-    LlvmTarget,
 };
 pub use lsp_info::{InfoKind, info_json as lsp_info_json};
 pub use monomorphize::{
@@ -55,3 +55,16 @@ pub use parser::{ParseError, Parser, parse};
 pub use pretty::{format_expr, format_program, format_program_with_comments, format_type};
 pub use token::{Token, TokenKind};
 pub use types::{CallbackSig, Ty, assignable, common_numeric};
+
+pub use package::{
+    PackageBuildConfig, PackageManager, ResolvedDependency,
+    cache::PackageCache,
+    error::{PackageError, PackageResult},
+    graph::PackageGraph,
+    lock::Lockfile,
+    manifest::{DependencySpec, DetailedDependency, Manifest, SourceKind},
+    resolver::ResolvedPackage,
+    source::{
+        FetchedPackage, GitSource, LocalSource, RegistrySource, Source, UrlSource, source_from_spec,
+    },
+};

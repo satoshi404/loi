@@ -14,7 +14,11 @@ fn loi() -> PathBuf {
 }
 
 fn has_tool(name: &str) -> bool {
-    Command::new("which").arg(name).output().map(|o| o.status.success()).unwrap_or(false)
+    Command::new("which")
+        .arg(name)
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
 }
 
 fn write_program(dir: &Path, text: &str) -> PathBuf {
@@ -179,29 +183,46 @@ open flow main
     let c_exe = dir.join("ref");
     build_c(&dir, &fixture_c, &c_exe);
     let (c_code, c_out) = run_exe(&c_exe);
-    assert_eq!(c_code, 0, "C reference failed with {c_code}: {}", String::from_utf8_lossy(&c_out));
+    assert_eq!(
+        c_code,
+        0,
+        "C reference failed with {c_code}: {}",
+        String::from_utf8_lossy(&c_out)
+    );
 
     // Build with C11 backend
     let c11_exe = dir.join("c11");
     build_loi(&loi_bin, &input, "c", &c11_exe, Some(&fixture_c));
     let (c11_code, c11_out) = run_exe(&c11_exe);
-    assert_eq!(c11_code, 0, "C11 failed with {c11_code}: {}", String::from_utf8_lossy(&c11_out));
+    assert_eq!(
+        c11_code,
+        0,
+        "C11 failed with {c11_code}: {}",
+        String::from_utf8_lossy(&c11_out)
+    );
 
     // Build with LLVM backend
     let llvm_exe = dir.join("llvm");
     build_loi(&loi_bin, &input, "llvm", &llvm_exe, Some(&fixture_c));
     let (llvm_code, llvm_out) = run_exe(&llvm_exe);
-    assert_eq!(llvm_code, 0, "LLVM failed with {llvm_code}: {}", String::from_utf8_lossy(&llvm_out));
+    assert_eq!(
+        llvm_code,
+        0,
+        "LLVM failed with {llvm_code}: {}",
+        String::from_utf8_lossy(&llvm_out)
+    );
 
     // Assert parity
     assert_eq!(
-        c11_out, llvm_out,
+        c11_out,
+        llvm_out,
         "{name}: C11 and LLVM output differ\nC11: {}\nLLVM: {}",
         String::from_utf8_lossy(&c11_out),
         String::from_utf8_lossy(&llvm_out)
     );
     assert_eq!(
-        c11_out, c_out,
+        c11_out,
+        c_out,
         "{name}: Loi and C reference output differ\nLoi: {}\nC: {}",
         String::from_utf8_lossy(&c11_out),
         String::from_utf8_lossy(&c_out)
@@ -527,18 +548,36 @@ open flow main
     gen_c(&loi_bin, &input, &dir);
     build_c(&dir, &fixture_c, &c_exe);
     let (c_code, c_out) = run_exe(&c_exe);
-    assert_eq!(c_code, 0, "C reference failed: {}", String::from_utf8_lossy(&c_out));
+    assert_eq!(
+        c_code,
+        0,
+        "C reference failed: {}",
+        String::from_utf8_lossy(&c_out)
+    );
 
     let c11_exe = dir.join("c11");
     build_loi(&loi_bin, &input, "c", &c11_exe, Some(&fixture_c));
     let (c11_code, c11_out) = run_exe(&c11_exe);
-    assert_eq!(c11_code, 0, "C11 failed: {}", String::from_utf8_lossy(&c11_out));
+    assert_eq!(
+        c11_code,
+        0,
+        "C11 failed: {}",
+        String::from_utf8_lossy(&c11_out)
+    );
 
     let llvm_exe = dir.join("llvm");
     build_loi(&loi_bin, &input, "llvm", &llvm_exe, Some(&fixture_c));
     let (llvm_code, llvm_out) = run_exe(&llvm_exe);
-    assert_eq!(llvm_code, 0, "LLVM failed: {}", String::from_utf8_lossy(&llvm_out));
+    assert_eq!(
+        llvm_code,
+        0,
+        "LLVM failed: {}",
+        String::from_utf8_lossy(&llvm_out)
+    );
 
     assert_eq!(c11_out, llvm_out, "ptr_return: C11 and LLVM output differ");
-    assert_eq!(c11_out, c_out, "ptr_return: Loi and C reference output differ");
+    assert_eq!(
+        c11_out, c_out,
+        "ptr_return: Loi and C reference output differ"
+    );
 }

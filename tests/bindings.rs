@@ -71,11 +71,7 @@ fn static_package(dir: &Path, scale: i32) -> PathBuf {
         "pkg/pkg.loi",
         "open extern flow pkg_twice\n    <- x: i32\n    => i32\n",
     );
-    write(
-        dir,
-        "pkg/include/pkg.h",
-        "int pkg_raw_add(int a, int b);\n",
-    );
+    write(dir, "pkg/include/pkg.h", "int pkg_raw_add(int a, int b);\n");
     write(
         dir,
         "pkg/pkg_shim.c",
@@ -274,7 +270,9 @@ fn target_overrides_merge_with_the_package_defaults() {
         .expect("bindings should discover");
     assert_eq!(set.packages.len(), 1);
     assert!(
-        set.include_dirs.iter().any(|path| path.ends_with("include")),
+        set.include_dirs
+            .iter()
+            .any(|path| path.ends_with("include")),
         "{:?}",
         set.include_dirs
     );
@@ -316,7 +314,9 @@ fn the_vendored_examples_discover_their_metadata_and_static_capable_links() {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(set.packages.len(), 1, "{name}");
         assert!(
-            set.shims.iter().any(|path| path.ends_with(format!("{name}_shim.c"))),
+            set.shims
+                .iter()
+                .any(|path| path.ends_with(format!("{name}_shim.c"))),
             "{name}: {:?}",
             set.shims
         );
@@ -341,11 +341,7 @@ fn bind_generate_is_reproducible_and_check_catches_drift() {
         return;
     }
     let dir = test_dir("bind-generate");
-    write(
-        &dir,
-        "pkg/include/pkg.h",
-        "int pkg_add(int a, int b);\n",
-    );
+    write(&dir, "pkg/include/pkg.h", "int pkg_add(int a, int b);\n");
     write(
         &dir,
         "pkg/bindings.json",
@@ -397,7 +393,11 @@ fn bind_generate_is_reproducible_and_check_catches_drift() {
     .expect("generated file should be writable");
     let drifted = run(&["bind", "generate", "pkg", "--check"]);
     assert!(!drifted.status.success(), "--check must fail on drift");
-    assert!(stderr(&drifted).contains("out of date"), "{}", stderr(&drifted));
+    assert!(
+        stderr(&drifted).contains("out of date"),
+        "{}",
+        stderr(&drifted)
+    );
 
     let listed = run(&["bind", "list"]);
     assert_success(&listed);
@@ -411,7 +411,11 @@ fn bind_generate_is_reproducible_and_check_catches_drift() {
 #[test]
 fn a_project_without_bindings_has_an_empty_set() {
     let dir = test_dir("none");
-    write(&dir, "main.loi", "open flow main\n    => i32\n{\n    => 0\n}\n");
+    write(
+        &dir,
+        "main.loi",
+        "open flow main\n    => i32\n{\n    => 0\n}\n",
+    );
     let set = loi::bindings::BindingSet::discover(&[dir.join("main.loi")], &[])
         .expect("discovery should succeed");
     assert!(set.is_empty());

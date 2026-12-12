@@ -1,0 +1,3 @@
+loi-lmi/2
+ecde790f0a13fdac
+{"format":"loi-lmi","version":2,"abi":"v1:aarch64-linux-64-le","module":"process","source_hash":"7e134102ba1f0a1a","interface_hash":"8dc860258f087a1e","surface_hash":"f5d01082667ac3d6","dependencies":[{"path":"/root/loi/stdlib/os/process.loi","interface_hash":"bbf0656827f38d24"}],"public_names":[],"public_items":[],"items":[{"Import":{"span":{"line":4,"column":1,"end_line":4,"end_column":44},"public":true,"kind":{"Path":{"span":{"line":4,"column":13,"end_line":4,"end_column":27},"path":"os/process.loi","alias":{"span":{"line":4,"column":33,"end_line":4,"end_column":44},"name":"process_api"}}}}}]}

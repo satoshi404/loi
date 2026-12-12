@@ -2245,10 +2245,25 @@ must start with an ASCII letter or `_` and contain only ASCII letters, digits,
 NAME/
   src/main.loi          # prints "hello, NAME"
   build.loi             # declares the project model and calls build::runner
-  .gitignore            # /output/
+  loi.zon               # package manifest (name, version, dependencies)
+  loi.lock              # lockfile for reproducible builds
+  .gitignore            # /output/ and /.loi/
   output/config.txt     # informational snapshot of the initial plan
   output/objects/.gitkeep
 ```
+
+A fresh project is a normal package-manager project: the manifest and an empty
+lockfile exist from the start, so `loi add` / `loi make` never have to invent
+them or create a lockfile beside an unrelated source tree.
+
+From the project root, `loi make` compiles and runs `build.loi`; it takes no
+file argument. The generated script imports `build::runner` from the toolchain
+library (`stdlib/build/runner.loi`), so build semantics stay in Loi and the Rust
+driver only locates files, sets environment variables and relays the exit code. A
+project `stdlib/` wins over the toolchain copy because logical imports prefer the
+nearest library root (§13). `make` builds only; run `./output/NAME` separately.
+`output/config.txt` is generated for humans and tools; the plan in `build.loi`
+is authoritative and editing the snapshot does not change the build.
 
 From the project root, `loi make` compiles and runs `build.loi`; it takes no
 file argument. The generated script imports `build::runner` from the toolchain
@@ -2388,3 +2403,80 @@ success. `config::apply_profile` documents named profiles and precedence, and
 `target_os` / `target_arch` / `target_abi` requires an explicit toolchain; no
 cross compiler, linker or flag is guessed. A script importing `build::exec`
 must link `stdlib/os_shim.c` and `stdlib/process_shim.c` explicitly.
+
+## 20. Package Manager (`loi add` / `fetch` / `tree` / `update` / `remove`)
+
+The built-in package manager handles local, Git and URL dependencies. `loi.zon`
+is the manifest (TOML format) and `loi.lock` is the lockfile.
+
+### 20.1 Manifest (`loi.zon`)
+
+```toml
+name = "myapp"
+version = "0.1.0"
+
+[dependencies.mylib]
+path = "../mylib"          # local path dependency
+
+[dependencies.glib]
+git = "https://github.com/user/glib"
+branch = "main"            # git dependency
+
+[dependencies.urlib]
+url = "https://example.com/urlib.tar.gz"
+integrity = "sha256-..."     # URL dependency with integrity
+```
+
+### 20.2 Lockfile (`loi.lock`)
+
+Records exact versions and sources for reproducible builds. Written by
+`loi fetch` and updated by `loi make` / `loi build` when package resolution runs.
+
+### 20.3 CLI Commands
+
+| Command | Description |
+|---------|-------------|
+| `loi init NAME` | Create project with `src/`, `build.loi`, `loi.zon`, `loi.lock`, `output/` |
+| `loi add <name> --path PATH` | Add local path dependency |
+| `loi add <name> --git URL --branch BRANCH` | Add git dependency |
+| `loi add <name> --url URL --integrity HASH` | Add URL dependency |
+| `loi fetch` | Resolve all dependencies, write `loi.lock` |
+| `loi tree` | Print locked dependency graph |
+| `loi update [PKG...]` | Refresh lockfile entries (all if no names) |
+| `loi remove <name>` | Remove from manifest, lockfile, and cache |
+| `loi clean --packages` | Remove `.loi/packages` cache |
+
+### 20.4 Integration with `loi make`
+
+`loi make` runs `build.loi` which spawns `loi build` for each target. Package
+resolution runs in `augment_lib_dirs_with_packages` before loading modules:
+package library roots (`<root>`, `<root>/src`, `<root>/lib`) are added to the
+import search paths, and package build config (`include_dirs`, `libs`,
+`cc_flags`, `link_flags`, `archives`) is merged into the target configuration.
+
+### 20.5 Declarative API (`build::package`)
+
+```loi
+import build::model
+import build::package
+
+open flow main => i32 {
+    protect {
+        mut project: model::Project
+        model::project("myapp", -> project)
+        
+        # Add local package root to import paths
+        build::package::local(<-> project, "mylib", "../mylib")
+        
+        # Select fetched git package root (must be declared in loi.zon first)
+        build::package::git(<-> project, "glib", "https://...", "main")
+        
+        # Copy package's build config onto a target
+        build::package::link(<-> project, target_index, "mylib")
+    }
+}
+```
+
+`local` and `git` add packages to `project.packages` for use with `link`.
+Manifest dependencies are resolved separately by the package manager and do not
+appear in `project.packages` unless explicitly added via these APIs.

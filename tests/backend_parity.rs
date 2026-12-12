@@ -7,7 +7,11 @@ fn loi() -> std::path::PathBuf {
 
 fn has_tool(name: &str) -> bool {
     Command::new(name)
-        .arg(if name == "tcc" { "-version" } else { "--version" })
+        .arg(if name == "tcc" {
+            "-version"
+        } else {
+            "--version"
+        })
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -224,7 +228,9 @@ fn tcc_fallback_when_missing() {
         .expect("loi should run");
     assert!(status.success(), "build should succeed via C fallback");
 
-    let run = std::process::Command::new(&output).output().expect("binary should run");
+    let run = std::process::Command::new(&output)
+        .output()
+        .expect("binary should run");
     assert!(run.status.success());
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -236,9 +242,15 @@ fn loop_program() -> &'static str {
 #[test]
 fn backend_loop_parity() {
     let mut backends = vec!["c"];
-    if has_tool("clang") { backends.push("llvm"); }
-    if has_tool("tcc") { backends.push("tcc"); }
-    if backends.len() < 2 { return; }
+    if has_tool("clang") {
+        backends.push("llvm");
+    }
+    if has_tool("tcc") {
+        backends.push("tcc");
+    }
+    if backends.len() < 2 {
+        return;
+    }
     let mut results = Vec::new();
     for backend in &backends {
         if let Some(r) = run_with_args(loop_program(), &["--backend", backend]) {
@@ -259,9 +271,15 @@ fn wrap_program() -> &'static str {
 #[test]
 fn backend_wrap_parity_release() {
     let mut backends = vec!["c"];
-    if has_tool("clang") { backends.push("llvm"); }
-    if has_tool("tcc") { backends.push("tcc"); }
-    if backends.len() < 2 { return; }
+    if has_tool("clang") {
+        backends.push("llvm");
+    }
+    if has_tool("tcc") {
+        backends.push("tcc");
+    }
+    if backends.len() < 2 {
+        return;
+    }
     let mut results = Vec::new();
     for backend in &backends {
         if let Some(result) = run_backend(wrap_program(), backend, true) {

@@ -62,6 +62,17 @@ open shape BuildToolchain {
     archiver: [u8]
 }
 
+/// Package information for build integration.
+open shape PackageInfo {
+    name: [u8]
+    path: [u8]
+    kind: [u8]
+    lib_dirs: vec::Vec<[u8]>
+    libs: vec::Vec<[u8]>
+    cc_flags: vec::Vec<[u8]>
+    link_flags: vec::Vec<[u8]>
+}
+
 /// One declared build output and everything that contributes to it.
 open shape BuildTarget {
     id: [u8]
@@ -80,6 +91,7 @@ open shape BuildTarget {
     link_flags: vec::Vec<[u8]>
     deps: vec::Vec<[u8]>
     tasks: vec::Vec<[u8]>
+    lib_dirs: vec::Vec<[u8]>
 }
 
 /// One explicit action in the graph. `operation` is a structured name such as
@@ -132,6 +144,10 @@ open shape Project {
     tasks: vec::Vec<BuildTask>
     artifacts: vec::Vec<Artifact>
     dependencies: vec::Vec<BuildDependency>
+    /// Packages declared with `build::package` for this project.
+    packages: vec::Vec<PackageInfo>
+    /// Extra module roots handed to the import resolver.
+    lib_dirs: vec::Vec<[u8]>
 }
 
 flow model_require_id
@@ -163,7 +179,7 @@ flow model_check_index
 
 /// Conservative defaults. `native` is the only triple accepted in FASE 2;
 /// later phases add real cross-compilation data.
-flow model_default_config
+open flow model_default_config
     -> config: BuildConfig
 {
     config.profile = "debug"
@@ -243,6 +259,91 @@ flow model_new_target
     vec::new<[u8]>(-> target.link_flags)
     vec::new<[u8]>(-> target.deps)
     vec::new<[u8]>(-> target.tasks)
+    vec::new<[u8]>(-> target.lib_dirs)
+}
+
+/// Get a target by index.
+open flow model_get_target
+    <- p: Project
+    <- index: u64
+    -> target: BuildTarget
+{
+    model_check_index(index, p.targets.len)
+    target = vec::get<BuildTarget>(p.targets, index)
+}
+
+/// Set a target by index.
+open flow model_set_target
+    <-> p: Project
+    <- index: u64
+    <- target: BuildTarget
+{
+    model_check_index(index, p.targets.len)
+    vec::set<BuildTarget>(<-> p.targets, index, target)
+}
+
+/// Get the lib_dirs field from a target.
+open flow get_target_lib_dirs
+    <- t: BuildTarget
+    -> value: vec::Vec<[u8]>
+{
+    value = clone(t.lib_dirs)
+}
+
+/// Get the libs field from a target.
+open flow get_target_libs
+    <- t: BuildTarget
+    -> value: vec::Vec<[u8]>
+{
+    value = clone(t.libs)
+}
+
+/// Get the cc_flags field from a target.
+open flow get_target_cc_flags
+    <- t: BuildTarget
+    -> value: vec::Vec<[u8]>
+{
+    value = clone(t.cc_flags)
+}
+
+/// Get the link_flags field from a target.
+open flow get_target_link_flags
+    <- t: BuildTarget
+    -> value: vec::Vec<[u8]>
+{
+    value = clone(t.link_flags)
+}
+
+/// Set the lib_dirs field on a target.
+open flow set_target_lib_dirs
+    <-> t: BuildTarget
+    <- value: vec::Vec<[u8]>
+{
+    t.lib_dirs = clone(value)
+}
+
+/// Set the libs field on a target.
+open flow set_target_libs
+    <-> t: BuildTarget
+    <- value: vec::Vec<[u8]>
+{
+    t.libs = clone(value)
+}
+
+/// Set the cc_flags field on a target.
+open flow set_target_cc_flags
+    <-> t: BuildTarget
+    <- value: vec::Vec<[u8]>
+{
+    t.cc_flags = clone(value)
+}
+
+/// Set the link_flags field on a target.
+open flow set_target_link_flags
+    <-> t: BuildTarget
+    <- value: vec::Vec<[u8]>
+{
+    t.link_flags = clone(value)
 }
 
 /// Start a project with explicit, conservative defaults.
@@ -259,6 +360,8 @@ open flow project
     vec::new<BuildTask>(-> p.tasks)
     vec::new<Artifact>(-> p.artifacts)
     vec::new<BuildDependency>(-> p.dependencies)
+    vec::new<PackageInfo>(-> p.packages)
+    vec::new<[u8]>(-> p.lib_dirs)
 }
 
 /// Add an executable target and return its vector index. Indices are stable for
@@ -490,6 +593,73 @@ open flow dependency
     vec::push<BuildDependency>(<-> p.dependencies, item)
     index = p.dependencies.len - 1
 }
+
+/// Append one declared package to the project.
+open flow add_package
+    <-> p: Project
+    <- value: PackageInfo
+{
+    vec::push<PackageInfo>(<-> p.packages, value)
+}
+
+/// Find a declared package by name. Returns `p.packages.len` when absent.
+open flow find_package
+    <- p: Project
+    <- name: [u8]
+    => u64
+{
+    mut at: u64 <- 0
+    while at < p.packages.len {
+        item <- vec::get<PackageInfo>(p.packages, at)
+        if str::eq(item.name, name) {
+            => at
+        }
+        at += 1
+    }
+    => p.packages.len
+}
+
+/// Append one extra module root to the project.
+open flow add_lib_dir
+    <-> p: Project
+    <- path: [u8]
+{
+    vec::push<[u8]>(<-> p.lib_dirs, path)
+}
+
+/// Set the packages field on the project.
+open flow set_field_packages
+    <-> p: Project
+    <- value: vec::Vec<PackageInfo>
+{
+    p.packages = clone(value)
+}
+
+/// Set the lib_dirs field on the project.
+open flow set_field_lib_dirs
+    <-> p: Project
+    <- value: vec::Vec<[u8]>
+{
+    p.lib_dirs = clone(value)
+}
+
+/// Get the packages field from the project.
+open flow get_field_packages
+    <- p: Project
+    -> value: vec::Vec<PackageInfo>
+{
+    value = clone(p.packages)
+}
+
+/// Get the lib_dirs field from the project.
+open flow get_field_lib_dirs
+    <- p: Project
+    -> value: vec::Vec<[u8]>
+{
+    value = clone(p.lib_dirs)
+}
+
+
 
 /// Select the target run by a future `build` call.
 open flow default_target

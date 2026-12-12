@@ -222,9 +222,13 @@ impl BindingsFile {
                 continue;
             };
             merged.headers.extend(target.headers.iter().cloned());
-            merged.include_dirs.extend(target.include_dirs.iter().cloned());
+            merged
+                .include_dirs
+                .extend(target.include_dirs.iter().cloned());
             merged.defines.extend(target.defines.iter().cloned());
-            merged.clang_flags.extend(target.clang_flags.iter().cloned());
+            merged
+                .clang_flags
+                .extend(target.clang_flags.iter().cloned());
             merged.cc_flags.extend(target.cc_flags.iter().cloned());
             if let Some(shim) = &target.shim {
                 merged.shim.get_or_insert_with(|| shim.clone());
@@ -416,8 +420,9 @@ impl BindingPackage {
     fn load(manifest: &Path, directory: &Path) -> Result<LoadedBindings, String> {
         let text = fs::read_to_string(manifest)
             .map_err(|error| format!("{}: {error}", manifest.display()))?;
-        let file: BindingsFile = serde_json::from_str(&text)
-            .map_err(|error| format!("{}: invalid bindings metadata: {error}", manifest.display()))?;
+        let file: BindingsFile = serde_json::from_str(&text).map_err(|error| {
+            format!("{}: invalid bindings metadata: {error}", manifest.display())
+        })?;
         if file.schema > SCHEMA_VERSION {
             return Err(format!(
                 "{}: bindings schema {} is newer than this compiler supports ({SCHEMA_VERSION})",
@@ -495,6 +500,10 @@ fn candidate_directories(module: &Path, lib_dirs: &[PathBuf]) -> Vec<PathBuf> {
             continue;
         }
         push_unique_path(&mut directories, absolute_root.join(first));
+        // A package may keep its modules under `src/` or `lib/` while shipping
+        // `bindings.json` at its root. The root itself is therefore a binding
+        // candidate whenever the module is nested.
+        push_unique_path(&mut directories, absolute_root);
     }
     directories
 }

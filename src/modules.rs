@@ -873,9 +873,9 @@ pub fn decode_module_interface(text: &str) -> Result<ModuleInterface, InterfaceE
             "unexpected interface header '{header}'"
         )));
     }
-    let found_version = header_version.parse::<u32>().map_err(|_| {
-        InterfaceError::Corrupt(format!("unexpected interface header '{header}'"))
-    })?;
+    let found_version = header_version
+        .parse::<u32>()
+        .map_err(|_| InterfaceError::Corrupt(format!("unexpected interface header '{header}'")))?;
     if !(LMI_MIN_SUPPORTED_VERSION..=LMI_VERSION).contains(&found_version) {
         return Err(InterfaceError::Version {
             found: found_version,

@@ -2781,26 +2781,32 @@ fn dead_branch_elimination_removes_unreachable_arm() {
     );
 }
 
-
 #[test]
 fn llvm_unchecked_arithmetic_omits_overflow_checks() {
     let source = "open flow fib\n    <- n: i64\n    => i64\n{\n    if n <= 1 {\n        => n\n    }\n    => fib(n - 1) + fib(n - 2)\n}\nopen flow main\n    => i32\n{\n    result <- fib(35)\n    => 0\n}\n";
     let tokens = loi::tokenize(source, "<test>").expect("source should lex");
     let program = loi::parse(tokens).expect("source should parse");
     let diagnostics = loi::check(&program);
-    assert!(diagnostics.is_empty(), "expected no diagnostics, got {diagnostics:#?}");
+    assert!(
+        diagnostics.is_empty(),
+        "expected no diagnostics, got {diagnostics:#?}"
+    );
 
-    let checked = loi::generate_llvm_ir_with_source(&program, &HashSet::new(), Some("main.loi"), true)
-        .expect("checked LLVM IR should generate");
-    let unchecked = loi::generate_llvm_ir_with_source(&program, &HashSet::new(), Some("main.loi"), false)
-        .expect("unchecked LLVM IR should generate");
+    let checked =
+        loi::generate_llvm_ir_with_source(&program, &HashSet::new(), Some("main.loi"), true)
+            .expect("checked LLVM IR should generate");
+    let unchecked =
+        loi::generate_llvm_ir_with_source(&program, &HashSet::new(), Some("main.loi"), false)
+            .expect("unchecked LLVM IR should generate");
 
     assert!(checked.contains("llvm.sadd.with.overflow.i64"));
     assert!(checked.contains("llvm.ssub.with.overflow.i64"));
     assert!(!unchecked.contains("call {i64, i1} @llvm.sadd.with.overflow.i64"));
     assert!(!unchecked.contains("call {i64, i1} @llvm.ssub.with.overflow.i64"));
 
-    let start = unchecked.find("define i64 @loi_fn_fib").expect("fib definition");
+    let start = unchecked
+        .find("define i64 @loi_fn_fib")
+        .expect("fib definition");
     let end = unchecked[start..].find("\n}\n").expect("function end") + start;
     let fib = &unchecked[start..end];
     assert!(fib.contains("add i64") || fib.contains("sub i64"));

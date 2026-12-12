@@ -54,7 +54,9 @@ impl LlvmTarget {
         match self {
             Self::Native => None,
             // canonical wasm32 (clang 18+) datalayout
-            Self::Wasm32Wasi => Some("e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20"),
+            Self::Wasm32Wasi => {
+                Some("e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20")
+            }
         }
     }
 }
@@ -80,7 +82,13 @@ pub fn generate_llvm_ir_with_source(
     source_file: Option<&str>,
     checked_arithmetic: bool,
 ) -> Result<String, String> {
-    generate_llvm_ir_with_source_target(program, provided_symbols, source_file, checked_arithmetic, LlvmTarget::Native)
+    generate_llvm_ir_with_source_target(
+        program,
+        provided_symbols,
+        source_file,
+        checked_arithmetic,
+        LlvmTarget::Native,
+    )
 }
 
 pub fn generate_llvm_ir_with_source_target(
@@ -90,7 +98,14 @@ pub fn generate_llvm_ir_with_source_target(
     checked_arithmetic: bool,
     target: LlvmTarget,
 ) -> Result<String, String> {
-    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file, checked_arithmetic, target)
+    generate_llvm_ir_with_subset(
+        program,
+        provided_symbols,
+        None,
+        source_file,
+        checked_arithmetic,
+        target,
+    )
 }
 
 /// Generate LLVM IR while treating helper symbols implemented by linked C
@@ -102,7 +117,14 @@ pub fn generate_llvm_ir_with(
     source_file: Option<&str>,
     checked_arithmetic: bool,
 ) -> Result<String, String> {
-    generate_llvm_ir_with_subset(program, provided_symbols, None, source_file, checked_arithmetic, LlvmTarget::Native)
+    generate_llvm_ir_with_subset(
+        program,
+        provided_symbols,
+        None,
+        source_file,
+        checked_arithmetic,
+        LlvmTarget::Native,
+    )
 }
 
 /// Generate LLVM IR for a subset of functions (multi-file builds).
@@ -326,7 +348,11 @@ struct Emitter<'a> {
 }
 
 impl<'a> Emitter<'a> {
-    fn new(program: &'a Program, provided_symbols: &HashSet<String>, target: LlvmTarget) -> Result<Self, String> {
+    fn new(
+        program: &'a Program,
+        provided_symbols: &HashSet<String>,
+        target: LlvmTarget,
+    ) -> Result<Self, String> {
         let mut emitter = Self {
             program,
             target,
@@ -382,9 +408,15 @@ impl<'a> Emitter<'a> {
         Ok(emitter)
     }
 
-    fn size_llvm(&self) -> &'static str { self.target.size_llvm_ty() }
-    fn size_ty(&self) -> Ty { self.target.size_ty() }
-    fn size_i(&self, value: i64) -> String { format!("{} {value}", self.size_llvm()) }
+    fn size_llvm(&self) -> &'static str {
+        self.target.size_llvm_ty()
+    }
+    fn size_ty(&self) -> Ty {
+        self.target.size_ty()
+    }
+    fn size_i(&self, value: i64) -> String {
+        format!("{} {value}", self.size_llvm())
+    }
 
     // --------------------------------------------------------------
     // Collection and validation
@@ -512,7 +544,9 @@ impl<'a> Emitter<'a> {
             }
             Type::Generic(name, args, _) if name == "ptr" => {
                 if args.len() != 1 {
-                    return Err("LLVM backend: 'ptr' requires exactly one type argument".to_string());
+                    return Err(
+                        "LLVM backend: 'ptr' requires exactly one type argument".to_string()
+                    );
                 }
                 self.validate_type(&args[0])
             }
@@ -1120,20 +1154,36 @@ impl<'a> Emitter<'a> {
             header.push_str(&format!("target datalayout = \"{dl}\"\n"));
         }
         header.push('\n');
-        header.push_str(&format!("%LoiSlice = type {{ ptr, {} }}\n\n", self.size_llvm()));
+        header.push_str(&format!(
+            "%LoiSlice = type {{ ptr, {} }}\n\n",
+            self.size_llvm()
+        ));
         header.push_str(&self.emit_type_definitions()?);
         header.push_str("declare i32 @printf(ptr, ...)\n");
-        header.push_str(&format!("declare i32 @snprintf(ptr, {}, ptr, ...)\n", self.size_llvm()));
+        header.push_str(&format!(
+            "declare i32 @snprintf(ptr, {}, ptr, ...)\n",
+            self.size_llvm()
+        ));
         header.push_str("declare i32 @fputs(ptr, ptr)\n");
         header.push_str("declare i32 @ferror(ptr)\n");
-        header.push_str(&format!("declare {} @fwrite(ptr, {sz}, {sz}, ptr)\n", self.size_llvm(), sz=self.size_llvm()));
+        header.push_str(&format!(
+            "declare {} @fwrite(ptr, {sz}, {sz}, ptr)\n",
+            self.size_llvm(),
+            sz = self.size_llvm()
+        ));
         header.push_str("declare i64 @time(ptr)\n");
         header.push_str("declare void @free(ptr)\n");
-        header.push_str(&format!("declare ptr @memcpy(ptr, ptr, {})\n", self.size_llvm()));
+        header.push_str(&format!(
+            "declare ptr @memcpy(ptr, ptr, {})\n",
+            self.size_llvm()
+        ));
         header.push_str(&format!("declare void @llvm.memcpy.p0.p0.{sz}(ptr noalias nocapture writeonly, ptr noalias nocapture readonly, {sz}, i1 immarg)\n", sz=self.size_llvm()));
         header.push_str("declare ptr @getenv(ptr)\n");
         header.push_str(&format!("declare {} @strlen(ptr)\n", self.size_llvm()));
-        header.push_str(&format!("declare {} @strtol(ptr, ptr, i32)\n", self.target.long_llvm_ty()));
+        header.push_str(&format!(
+            "declare {} @strtol(ptr, ptr, i32)\n",
+            self.target.long_llvm_ty()
+        ));
         header.push_str("declare i32 @close(i32)\n");
         header.push_str("@stdin = external global ptr\n");
         header.push_str("@stdout = external global ptr\n");
@@ -1271,7 +1321,10 @@ impl<'a> Emitter<'a> {
         if self.emit_helpers {
             if self.uses_float_helper {
                 helpers.push_str(&declare_float_helper_decls());
-                helpers.push_str(&loi_print_float_helper(self.size_llvm(), self.target.long_llvm_ty()));
+                helpers.push_str(&loi_print_float_helper(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
             for name in &self.uses_math {
                 let params = if *name == "pow" {
@@ -1282,19 +1335,34 @@ impl<'a> Emitter<'a> {
                 helpers.push_str(&format!("declare double @{name}({params})\n"));
             }
             if self.uses_sleep_ms {
-                helpers.push_str(&loi_sleep_ms_helper(self.size_llvm(), self.target.long_llvm_ty()));
+                helpers.push_str(&loi_sleep_ms_helper(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
             if uses_stdio_helpers {
-                helpers.push_str(&loi_stdio_helpers(self.size_llvm(), self.target.long_llvm_ty()));
+                helpers.push_str(&loi_stdio_helpers(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
             if uses_env_helpers {
-                helpers.push_str(&loi_env_helpers(self.size_llvm(), self.target.long_llvm_ty()));
+                helpers.push_str(&loi_env_helpers(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
             if uses_file_helpers {
-                helpers.push_str(&loi_file_helpers(self.size_llvm(), self.target.long_llvm_ty()));
+                helpers.push_str(&loi_file_helpers(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
             if uses_net_helpers {
-                helpers.push_str(&loi_net_helpers(self.size_llvm(), self.target.long_llvm_ty()));
+                helpers.push_str(&loi_net_helpers(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
             if !helpers.is_empty() {
                 helpers.push('\n');
@@ -1316,14 +1384,23 @@ impl<'a> Emitter<'a> {
             ir_string_escape(&source_file)
         ));
         if self.emit_helpers {
-            result.push_str(&loi_slice_runtime(self.size_llvm(), self.target.long_llvm_ty()));
+            result.push_str(&loi_slice_runtime(
+                self.size_llvm(),
+                self.target.long_llvm_ty(),
+            ));
             result.push_str(&self.clone_definitions);
             result.push_str(&self.cmp_definitions);
             if self.uses_read_line {
-                result.push_str(&loi_read_line_helper(self.size_llvm(), self.target.long_llvm_ty()));
+                result.push_str(&loi_read_line_helper(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
             if self.uses_file_io {
-                result.push_str(&loi_file_io_helpers(self.size_llvm(), self.target.long_llvm_ty()));
+                result.push_str(&loi_file_io_helpers(
+                    self.size_llvm(),
+                    self.target.long_llvm_ty(),
+                ));
             }
         }
         Ok(self.apply_type_alignments(result))
@@ -1676,19 +1753,17 @@ impl<'a> Emitter<'a> {
                 let cap_save = self.fresh("%cap.save");
                 self.current
                     .line(format!("{save} = load ptr, ptr @loi_arena_ptr"));
-                self.current
-                    .line({
-                        let sz = self.size_llvm();
-                        format!("{cap_save} = load {sz}, ptr @loi_cap_count")
-                    });
+                self.current.line({
+                    let sz = self.size_llvm();
+                    format!("{cap_save} = load {sz}, ptr @loi_cap_count")
+                });
                 self.emit_block(block)?;
                 self.current
                     .line(format!("store ptr {save}, ptr @loi_arena_ptr"));
-                self.current
-                    .line({
-                        let sz = self.size_llvm();
-                        format!("call void @loi_cap_restore({sz} {cap_save})")
-                    });
+                self.current.line({
+                    let sz = self.size_llvm();
+                    format!("call void @loi_cap_restore({sz} {cap_save})")
+                });
             }
             StmtKind::Guard {
                 name,
@@ -1790,11 +1865,10 @@ impl<'a> Emitter<'a> {
                 self.scopes.push(HashMap::new());
                 if let Some(name) = &index_binding {
                     if name != "_" {
-                        let local = index_value
-                            .as_ref()
-                            .expect("a named index has an alloca");
+                        let local = index_value.as_ref().expect("a named index has an alloca");
                         let widened = self.coerce(&at, &self.size_ty(), &Ty::U64)?;
-                        self.current.line(format!("store i64 {widened}, ptr {local}"));
+                        self.current
+                            .line(format!("store i64 {widened}, ptr {local}"));
                         self.bind(name, local.clone(), Ty::U64);
                     }
                 }
@@ -2594,7 +2668,7 @@ impl<'a> Emitter<'a> {
             "ptr_offset" => {
                 let [pointer_arg, offset_arg] = args else {
                     return Err(
-                        "LLVM backend: 'ptr_offset' requires a pointer and an offset".to_string()
+                        "LLVM backend: 'ptr_offset' requires a pointer and an offset".to_string(),
                     );
                 };
                 let pointer_ty = self.infer(&pointer_arg.value, None)?;
@@ -2673,9 +2747,7 @@ impl<'a> Emitter<'a> {
                 Ok("void".to_string())
             }
             "assert_eq" => {
-                return Err(
-                    "LLVM backend does not support intrinsic 'assert_eq'".to_string(),
-                );
+                return Err("LLVM backend does not support intrinsic 'assert_eq'".to_string());
             }
             "panic" => {
                 let arg = args
@@ -3034,7 +3106,8 @@ impl<'a> Emitter<'a> {
                             {
                                 let sz = self.size_llvm();
                                 if sz == "i64" {
-                                    self.current.line(format!("{precision} = trunc i64 {len} to i32"));
+                                    self.current
+                                        .line(format!("{precision} = trunc i64 {len} to i32"));
                                 } else {
                                     self.current.line(format!("{precision} = add i32 {len}, 0"));
                                 }
@@ -3061,10 +3134,14 @@ impl<'a> Emitter<'a> {
                 let needed = self.fresh("%format.needed");
                 let sz = self.size_llvm();
                 let measure = if operands.is_empty() {
-                    format!("{needed} = call i32 (ptr, {sz}, ptr, ...) @snprintf(ptr null, {sz} 0, ptr {fmt})")
+                    format!(
+                        "{needed} = call i32 (ptr, {sz}, ptr, ...) @snprintf(ptr null, {sz} 0, ptr {fmt})"
+                    )
                 } else {
                     let ops = operands.join(", ");
-                    format!("{needed} = call i32 (ptr, {sz}, ptr, ...) @snprintf(ptr null, {sz} 0, ptr {fmt}, {ops})")
+                    format!(
+                        "{needed} = call i32 (ptr, {sz}, ptr, ...) @snprintf(ptr null, {sz} 0, ptr {fmt}, {ops})"
+                    )
                 };
                 self.current.line(measure);
                 let size = self.fresh("%format.size");
@@ -3075,8 +3152,7 @@ impl<'a> Emitter<'a> {
                     self.current
                         .line(format!("{size} = zext i32 {needed} to i64"));
                 } else {
-                    self.current
-                        .line(format!("{size} = add i32 {needed}, 0"));
+                    self.current.line(format!("{size} = add i32 {needed}, 0"));
                 }
                 self.current
                     .line(format!("{allocation} = add {sz} {size}, 1"));
@@ -4108,12 +4184,7 @@ impl<'a> Emitter<'a> {
         let (size, align) = self.value_layout(&ty, &mut Vec::new())?;
         let mut fields = Vec::new();
         self.flatten_record_fields(name, 0, &mut fields)?;
-        crate::abi::classify(
-            self.native_abi_arch()?,
-            size as u32,
-            align as u32,
-            &fields,
-        )
+        crate::abi::classify(self.native_abi_arch()?, size as u32, align as u32, &fields)
     }
 
     /// Flatten a scalar-only record into ABI leaf fields at absolute byte
@@ -4251,7 +4322,11 @@ impl<'a> Emitter<'a> {
                         element_size,
                         count,
                     } => {
-                        let element = if *element_size == 4 { "float" } else { "double" };
+                        let element = if *element_size == 4 {
+                            "float"
+                        } else {
+                            "double"
+                        };
                         operands.push(format!("[{count} x {element}] alignstack(8)"));
                     }
                     crate::abi::Param::Indirect { byval: true } => {
@@ -4310,7 +4385,8 @@ impl<'a> Emitter<'a> {
             crate::abi::Param::Int8 { size } => {
                 let width = size * 8;
                 let value = self.fresh("%abi.int");
-                self.current.line(format!("{value} = load i{width}, ptr {address}"));
+                self.current
+                    .line(format!("{value} = load i{width}, ptr {address}"));
                 if width == 64 {
                     operands.push(format!("i64 {value}"));
                 } else {
@@ -4338,7 +4414,11 @@ impl<'a> Emitter<'a> {
                 element_size,
                 count,
             } => {
-                let element = if *element_size == 4 { "float" } else { "double" };
+                let element = if *element_size == 4 {
+                    "float"
+                } else {
+                    "double"
+                };
                 let array = format!("[{count} x {element}]");
                 let value = self.fresh("%abi.hfa");
                 self.current
@@ -4397,9 +4477,8 @@ impl<'a> Emitter<'a> {
             crate::abi::Ret::Int16 { size } => {
                 let temporary = self.fresh("%abi.ret16");
                 self.current.line(format!("{temporary} = alloca [2 x i64]"));
-                self.current.line(format!(
-                    "store [2 x i64] {returned}, ptr {temporary}"
-                ));
+                self.current
+                    .line(format!("store [2 x i64] {returned}, ptr {temporary}"));
                 self.current.line(format!(
                     "call void @llvm.memcpy.p0.p0.{sz}(ptr {slot}, ptr {temporary}, {sz} {size}, i1 false)",
                     sz = self.size_llvm()
@@ -4412,11 +4491,7 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    fn gen_extern_call(
-        &mut self,
-        decl: &FunctionDecl,
-        args: &[CallArg],
-    ) -> Result<String, String> {
+    fn gen_extern_call(&mut self, decl: &FunctionDecl, args: &[CallArg]) -> Result<String, String> {
         let abi = self.extern_abi(decl)?;
         let name = self.function_name(decl);
         let mut operands: Vec<String> = Vec::new();
@@ -4435,11 +4510,7 @@ impl<'a> Emitter<'a> {
 
         let variadic_index = decl.params.iter().position(|param| param.variadic);
         let fixed = variadic_index.unwrap_or(decl.params.len());
-        for (index, (arg, param)) in args
-            .iter()
-            .zip(decl.params.iter().take(fixed))
-            .enumerate()
-        {
+        for (index, (arg, param)) in args.iter().zip(decl.params.iter().take(fixed)).enumerate() {
             if param.direction != Direction::In {
                 let (address, _) = self.gen_place(&arg.value)?;
                 operands.push(format!("ptr {address}"));
@@ -4472,8 +4543,7 @@ impl<'a> Emitter<'a> {
             ExternValueAbi::Plain(ty) => {
                 let ret = self.signature_return(decl);
                 if ret == Ty::Void || ret == Ty::Never {
-                    self.current
-                        .line(format!("call void @{name}({rendered})"));
+                    self.current.line(format!("call void @{name}({rendered})"));
                     Ok("void".to_string())
                 } else {
                     let result = self.fresh("%call");
@@ -4495,8 +4565,7 @@ impl<'a> Emitter<'a> {
                 };
                 let returned = match &abi.ret {
                     crate::abi::Ret::Indirect => {
-                        self.current
-                            .line(format!("call void @{name}({rendered})"));
+                        self.current.line(format!("call void @{name}({rendered})"));
                         None
                     }
                     crate::abi::Ret::Struct => {
@@ -5560,15 +5629,17 @@ impl<'a> Emitter<'a> {
                     return Err("LLVM backend cannot infer an indirect call".to_string());
                 };
                 if name == "addr_of" {
-                    let arg = args.first().ok_or_else(|| {
-                        "LLVM backend: 'addr_of' requires one place".to_string()
-                    })?;
-                    return Ok(Ty::Ptr(Box::new(self.infer(&arg.value, None)?.concretize())));
+                    let arg = args
+                        .first()
+                        .ok_or_else(|| "LLVM backend: 'addr_of' requires one place".to_string())?;
+                    return Ok(Ty::Ptr(Box::new(
+                        self.infer(&arg.value, None)?.concretize(),
+                    )));
                 }
                 if name == "deref" {
-                    let arg = args.first().ok_or_else(|| {
-                        "LLVM backend: 'deref' requires a pointer".to_string()
-                    })?;
+                    let arg = args
+                        .first()
+                        .ok_or_else(|| "LLVM backend: 'deref' requires a pointer".to_string())?;
                     let pointer = self.infer(&arg.value, None)?;
                     return match pointer {
                         Ty::Ptr(inner) => Ok(*inner),
@@ -5784,13 +5855,10 @@ impl<'a> Emitter<'a> {
                 ));
                 Ok((pointer, ty))
             }
-            ExprKind::Call { callee, args, .. }
-                if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
+            ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
             {
                 let [arg] = args.as_slice() else {
-                    return Err(
-                        "LLVM backend: 'deref' requires exactly one argument".to_string()
-                    );
+                    return Err("LLVM backend: 'deref' requires exactly one argument".to_string());
                 };
                 let pointer_ty = self.infer(&arg.value, None)?;
                 let Ty::Ptr(inner) = pointer_ty else {
@@ -6115,7 +6183,9 @@ fn declare_float_helper_decls() -> String {
     "@.loi_float_fmt = internal constant [5 x i8] c\"%.*g\\00\"\n".to_string()
 }
 
-fn loi_print_float_helper(sz: &str, lg: &str) -> String { let mut s = String::from(r#"define void @loi_print_float(double %value) {
+fn loi_print_float_helper(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"define void @loi_print_float(double %value) {
 entry:
   %buf = alloca [32 x i8]
   %precision = alloca i32
@@ -6154,16 +6224,21 @@ done:
 }
 
 declare double @strtod(ptr, ptr)
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// POSIX millisecond sleep. The helper mirrors `nanosleep` retries from the
 /// C11 runtime so LLVM builds do not need a C shim for the clock package.
-fn loi_sleep_ms_helper(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_sleep_ms_helper(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 %LoiTimespec = type { i64, i64 }
 
 declare i32 @nanosleep(ptr, ptr)
@@ -6203,12 +6278,15 @@ resume:
 done:
   ret void
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// Symbols implemented by the LLVM backend itself, matching the C shim's ABI
 /// so `stdlib/stdio.loi` no longer needs `--c-source` on this path.
@@ -6221,7 +6299,9 @@ const LLVM_STDIO_HELPERS: &[&str] = &[
 /// Byte-exact framed I/O on the C `FILE*` streams. The loop and error contract
 /// mirror `stdlib/stdio_shim.c`; LLVM calls libc directly instead of linking a
 /// C translation unit, preserving ordering with `print` and `printf`.
-fn loi_stdio_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_stdio_helpers(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 declare i64 @fread(ptr, i64, i64, ptr)
 declare i32 @fflush(ptr)
 
@@ -6312,12 +6392,15 @@ entry:
   %result = call i32 @fflush(ptr %stream)
   ret void
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// Symbols already declared by the emitted runtime, so the extern-flow
 /// declaration pass must not emit a second `declare`.
@@ -6333,7 +6416,9 @@ const LLVM_ENV_HELPERS: &[&str] = &[
 
 /// Environment access that mirrors `stdlib/os_shim.c`. `loi_os_pid` and
 /// `loi_os_exit` already bind to libc directly and need no local helper.
-fn loi_env_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_env_helpers(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 declare extern_weak ptr @__errno_location()
 declare extern_weak ptr @__errno()
 
@@ -6459,12 +6544,15 @@ bionic_call:
   %bionic_value = load i32, ptr %bionic_location
   ret i32 %bionic_value
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// Symbols implemented by the LLVM backend for `stdlib/os/file.loi`. `close`
 /// binds directly to libc and needs no local helper.
@@ -6477,7 +6565,9 @@ const LLVM_FILE_HELPERS: &[&str] = &[
 
 /// POSIX file helpers mirroring `stdlib/os_shim.c`. Paths arrive as Loi slices
 /// and are copied into NUL-terminated buffers before entering libc.
-fn loi_file_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_file_helpers(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 declare i32 @open(ptr, i32, ...)
 declare i32 @access(ptr, i32)
 declare i64 @read(i32, ptr, i64)
@@ -6617,12 +6707,15 @@ done:
   %result = phi i64 [ %total, %loop ], [ %total, %check_error_write ]
   ret i64 %result
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// Symbols implemented by the LLVM backend for `stdlib/net/socket.loi`.
 const LLVM_NET_HELPERS: &[&str] = &["loi_net_tcp_connect", "loi_net_send", "loi_net_recv"];
@@ -6646,7 +6739,9 @@ const ALL_HELPER_SYMBOLS: &[&str] = &[
 
 /// TCP client helpers matching `stdlib/net_shim.c`. The 16-byte `sockaddr_in`
 /// is assembled with explicit stores so no C header layout leaks into IR.
-fn loi_net_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_net_helpers(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 declare i32 @socket(i32, i32, i32)
 declare i32 @connect(ptr, ptr, i32)
 declare i32 @htons(i32)
@@ -6742,17 +6837,22 @@ recv:
 fail:
   ret i64 -1
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// Reads one line from stdin into the caller's `protect` region. The loop and
 /// CRLF handling mirror `loi_read_line` in the C11 prelude; the temporary buffer
 /// is heap allocated and released before the arena slice is returned.
-fn loi_read_line_helper(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_read_line_helper(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 declare i32 @getchar()
 
 @.loi_read_line_oom = internal constant [28 x i8] c"out of memory reading stdin\00"
@@ -6872,18 +6972,23 @@ fail_error:
   call void @loi_runtime_fail(ptr %error_text, i64 %line, i64 %column)
   unreachable
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// File I/O for the `read_file` / `write_file` intrinsics. This mirrors the
 /// C11 prelude: paths are copied to a NUL-terminated temporary buffer, reads are
 /// allocated in the caller's `protect` arena and write failures are reported as
 /// `false` rather than trapped.
-fn loi_file_io_helpers(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_file_io_helpers(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 declare ptr @fopen(ptr, ptr)
 declare i32 @fclose(ptr)
 declare i32 @fseek(ptr, __SZ__, i32)
@@ -7114,17 +7219,22 @@ fail_error:
   call void @loi_runtime_fail(ptr %error_text, i64 %line, i64 %column)
   unreachable
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}
 
 /// Runtime helpers for the slice ABI. They mirror the C11 contracts: a bump
 /// arena with a restorable top, checked indexing and byte-wise comparison.
 /// `protect` saves and restores `@loi_arena_ptr` from generated code.
-fn loi_slice_runtime(sz: &str, lg: &str) -> String { let mut s = String::from(r#"
+fn loi_slice_runtime(sz: &str, lg: &str) -> String {
+    let mut s = String::from(
+        r#"
 %LoiCapEntry = type { ptr, __SZ__, __SZ__ }
 
 declare i32 @fprintf(ptr, ptr, ...)
@@ -7594,9 +7704,12 @@ ok:
   %result = insertvalue %LoiSlice %with_data, __SZ__ %view_len, 1
   ret %LoiSlice %result
 }
-"#); s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+"#,
+    );
+    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
     }
-    s }
+    s
+}

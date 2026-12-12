@@ -20,9 +20,8 @@ const KIND_KEYWORD: u8 = 14;
 const KEYWORDS: &[&str] = &[
     "alloc", "and", "as", "break", "choice", "clone", "comptime", "continue", "else", "extern",
     "false", "flow", "for", "give", "guard", "if", "import", "in", "is", "mark", "mut", "not",
-    "opaque", "open", "or", "protect", "quote", "region", "sealed", "shape", "splice", "true", "unquote",
-    "unsafe",
-    "while",
+    "opaque", "open", "or", "protect", "quote", "region", "sealed", "shape", "splice", "true",
+    "unquote", "unsafe", "while",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

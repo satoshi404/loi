@@ -140,11 +140,7 @@ pub fn classify(
     }
 }
 
-fn classify_x86_64(
-    size: u32,
-    align: u32,
-    fields: &[Field],
-) -> Result<AggregateAbi, String> {
+fn classify_x86_64(size: u32, align: u32, fields: &[Field]) -> Result<AggregateAbi, String> {
     if size > 16 {
         return Ok(AggregateAbi {
             size,
@@ -184,9 +180,7 @@ fn classify_x86_64(
             }
         } else if f64_count > 0 {
             if f32_count > 0 || f64_count != 1 || bytes != 8 {
-                return Err(
-                    "mixed or padded floating aggregate requires a C shim".to_string()
-                );
+                return Err("mixed or padded floating aggregate requires a C shim".to_string());
             }
             Piece {
                 offset: start,
@@ -230,11 +224,7 @@ fn classify_x86_64(
     })
 }
 
-fn classify_aarch64(
-    size: u32,
-    align: u32,
-    fields: &[Field],
-) -> Result<AggregateAbi, String> {
+fn classify_aarch64(size: u32, align: u32, fields: &[Field]) -> Result<AggregateAbi, String> {
     let hfa = homogeneous(&fields);
     if let Some((element_size, count)) = hfa
         && count <= 4
@@ -390,7 +380,13 @@ mod tests {
 
     #[test]
     fn aarch64_hfa_is_passed_as_an_array_and_returned_as_a_struct() {
-        let abi = classify(Arch::Aarch64, 12, 4, &[float(0, 4), float(4, 4), float(8, 4)]).unwrap();
+        let abi = classify(
+            Arch::Aarch64,
+            12,
+            4,
+            &[float(0, 4), float(4, 4), float(8, 4)],
+        )
+        .unwrap();
         assert_eq!(
             abi.param,
             Param::Hfa {

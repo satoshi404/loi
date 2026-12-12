@@ -138,9 +138,8 @@ $ ./target/debug/loi gen examples/contracts.loi -o contracts.c --emit-h contract
 $ ./target/debug/loi build examples/contracts.loi --backend llvm -o contracts-llvm
 ```
 
-`loi init NAME` scaffolds `src/main.loi` and `build.loi`, and `loi make` builds the
-project described by `build.loi`; that path is broken at HEAD, see
-[status](#status-and-open-work).
+`loi init NAME` scaffolds `src/`, `build.loi`, `loi.zon`, `loi.lock`, `output/`,
+and `loi make` builds the project described by `build.loi`. See [Package Manager](#package-manager).
 
 ## How it compiles
 
@@ -385,6 +384,42 @@ Longer documents: [`SINTAXE.md`](SINTAXE.md) for the surface,
 [`website/docs.html`](website/docs.html) for the public docs and
 [`development/DECISIONS.md`](development/DECISIONS.md) for why the language is shaped
 this way.
+
+## Package Manager
+
+The built-in package manager handles local, Git and URL dependencies. `loi.zon` and
+`loi.lock` are the manifest and lockfile (TOML format). Commands:
+
+```text
+loi init NAME                    # create project with manifest + lockfile
+loi add <name> --path ../lib     # add local dependency
+loi add <name> --git URL --branch main  # add git dependency
+loi fetch                        # resolve all deps, write loi.lock
+loi tree                         # print dependency graph
+loi update [PKG...]              # refresh lockfile (all if no names)
+loi remove <name>                # drop dep from manifest, lockfile, cache
+loi clean --packages             # remove .loi/packages cache
+loi make                         # builds with package roots in import paths
+```
+
+Manifest example:
+```toml
+name = "myapp"
+version = "0.1.0"
+
+[dependencies.mylib]
+path = "../mylib"
+
+[dependencies.glib]
+git = "https://github.com/user/glib"
+branch = "main"
+```
+
+The package manager feeds resolved library roots (`<root>`, `<root>/src`, `<root>/lib`)
+into the existing import resolver. `build::package` provides a native Loi API for
+explicit package linking in `build.loi`. See [`development/PACKAGE_MANAGER.md`](development/PACKAGE_MANAGER.md).
+
+---
 
 Dual-licensed under MIT or Apache-2.0, at your option. See [`LICENSE-MIT`](LICENSE-MIT)
 and [`LICENSE-APACHE`](LICENSE-APACHE).

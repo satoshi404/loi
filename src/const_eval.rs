@@ -308,7 +308,9 @@ impl<'a> ConstEvaluator<'a> {
     }
 
     pub fn global_type(&self, name: &str) -> Option<Ty> {
-        self.globals.get(name).and_then(|binding| binding.ty.clone())
+        self.globals
+            .get(name)
+            .and_then(|binding| binding.ty.clone())
     }
 
     pub fn function(&self, name: &str) -> Option<&'a FunctionDecl> {
@@ -1771,8 +1773,16 @@ fn compare_values<'a>(
         _ => {}
     }
     // Marks: variant declaration order.
-    if let (ConstValue::Mark { name: na, variant: va }, ConstValue::Mark { name: nb, variant: vb }) =
-        (left, right)
+    if let (
+        ConstValue::Mark {
+            name: na,
+            variant: va,
+        },
+        ConstValue::Mark {
+            name: nb,
+            variant: vb,
+        },
+    ) = (left, right)
     {
         if na != nb {
             return Err(ConstError::new(

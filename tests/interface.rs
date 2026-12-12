@@ -468,7 +468,10 @@ fn parallel_module_resolution_is_deterministic() {
 fn public_interface_excludes_private_bodies() {
     let interface = fixture_interface();
     assert!(
-        interface.items.iter().any(|item| item.declared_name() == Some("private_helper")),
+        interface
+            .items
+            .iter()
+            .any(|item| item.declared_name() == Some("private_helper")),
         "the owner snapshot must keep private items"
     );
     assert!(

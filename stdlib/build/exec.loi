@@ -161,6 +161,13 @@ flow exec_build_args
         vec::push<[u8]>(<-> args, "--lib-dir")
         vec::push<[u8]>(<-> args, p.context.toolchain)
     }
+    // Project-level module roots declared with `build::package`.
+    at = 0
+    while at < p.lib_dirs.len {
+        vec::push<[u8]>(<-> args, "--lib-dir")
+        vec::push<[u8]>(<-> args, vec::get<[u8]>(p.lib_dirs, at))
+        at += 1
+    }
     if str::eq(target.config.profile, "release") {
         vec::push<[u8]>(<-> args, "--release")
     } else {
@@ -190,6 +197,12 @@ flow exec_build_args
         item <- vec::get<model::BuildDefine>(target.defines, at)
         vec::push<[u8]>(<-> args, "--cc-flag")
         vec::push<[u8]>(<-> args, str::concat(str::concat(str::concat("-D", item.key), "="), item.value))
+        at += 1
+    }
+    at = 0
+    while at < target.lib_dirs.len {
+        vec::push<[u8]>(<-> args, "--cc-flag")
+        vec::push<[u8]>(<-> args, str::concat("-L", vec::get<[u8]>(target.lib_dirs, at)))
         at += 1
     }
     at = 0

@@ -11,6 +11,9 @@ use std::time::{Duration, Instant};
 use std::collections::{HashMap, HashSet};
 
 use loi::modules::{ItemBinding, ModuleExport, ModuleView, ResolutionContext};
+use loi::package::{
+    Lockfile, Manifest, PackageBuildConfig, PackageGraph, PackageManager, resolver::resolve,
+};
 use loi::{ColorChoice, ErrorFormat};
 
 mod help;
@@ -149,6 +152,26 @@ fn main() {
     }
     if options.mode == "bind" {
         run_bind(&options);
+        return;
+    }
+    if options.mode == "add" {
+        run_add(&options);
+        return;
+    }
+    if options.mode == "remove" {
+        run_remove(&options);
+        return;
+    }
+    if options.mode == "update" {
+        run_update(&options);
+        return;
+    }
+    if options.mode == "fetch" {
+        run_fetch(&options);
+        return;
+    }
+    if options.mode == "tree" {
+        run_tree(&options);
         return;
     }
 
@@ -513,6 +536,15 @@ struct Options {
     graph: bool,
     why: Option<String>,
     bind_check: bool,
+    clean_packages: bool,
+    // Add command flags
+    add_path: Option<String>,
+    add_git: Option<String>,
+    add_branch: Option<String>,
+    add_tag: Option<String>,
+    add_rev: Option<String>,
+    add_subdir: Option<String>,
+    add_build: bool,
 }
 
 impl Options {
@@ -529,10 +561,11 @@ impl Options {
             _ => {}
         }
 
-        if args.len() < 2
-            && args.first().map(String::as_str) != Some("make")
-            && args.first().map(String::as_str) != Some("test")
-        {
+        let takes_no_path = matches!(
+            args.first().map(String::as_str),
+            Some("make" | "test" | "fetch" | "update" | "tree")
+        );
+        if args.len() < 2 && !takes_no_path {
             eprintln!("{USAGE}");
             process::exit(2);
         }
@@ -571,6 +604,14 @@ impl Options {
         let mut graph = false;
         let mut why = None;
         let mut bind_check = false;
+        let mut clean_packages = false;
+        let mut add_path = None;
+        let mut add_git = None;
+        let mut add_branch = None;
+        let mut add_tag = None;
+        let mut add_rev = None;
+        let mut add_subdir = None;
+        let mut add_build = false;
         let mut index = 1;
 
         while index < args.len() {
@@ -852,6 +893,86 @@ impl Options {
                 "--check" => {
                     bind_check = true;
                 }
+                "--path" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--path' requires a value");
+                        process::exit(2);
+                    };
+                    if add_path.replace(value.clone()).is_some() {
+                        eprintln!("loi: '--path' specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--git" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--git' requires a value");
+                        process::exit(2);
+                    };
+                    if add_git.replace(value.clone()).is_some() {
+                        eprintln!("loi: '--git' specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--branch" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--branch' requires a value");
+                        process::exit(2);
+                    };
+                    if add_branch.replace(value.clone()).is_some() {
+                        eprintln!("loi: '--branch' specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--tag" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--tag' requires a value");
+                        process::exit(2);
+                    };
+                    if add_tag.replace(value.clone()).is_some() {
+                        eprintln!("loi: '--tag' specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--rev" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--rev' requires a value");
+                        process::exit(2);
+                    };
+                    if add_rev.replace(value.clone()).is_some() {
+                        eprintln!("loi: '--rev' specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--subdir" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--subdir' requires a value");
+                        process::exit(2);
+                    };
+                    if add_subdir.replace(value.clone()).is_some() {
+                        eprintln!("loi: '--subdir' specified more than once");
+                        process::exit(2);
+                    }
+                }
+                "--build" => {
+                    if add_build {
+                        eprintln!("loi: '--build' specified more than once");
+                        process::exit(2);
+                    }
+                    add_build = true;
+                }
+                "--packages" => {
+                    if clean_packages {
+                        eprintln!("loi: '--packages' specified more than once");
+                        process::exit(2);
+                    }
+                    clean_packages = true;
+                }
                 "--timings" => {
                     timings = true;
                 }
@@ -1035,7 +1156,11 @@ impl Options {
             index += 1;
         }
 
-        if paths.is_empty() && mode != "make" && mode != "test" {
+        let project_command = matches!(
+            mode.as_str(),
+            "make" | "fetch" | "update" | "tree" | "remove" | "add"
+        );
+        if paths.is_empty() && !project_command && !(mode == "clean" && clean_packages) {
             eprintln!("loi: no input file specified");
             process::exit(2);
         }
@@ -1047,15 +1172,31 @@ impl Options {
             eprintln!("loi: 'init' requires exactly one project name");
             process::exit(2);
         }
+        if matches!(mode.as_str(), "remove" | "add") && paths.is_empty() {
+            eprintln!("loi: '{}' requires a package name", mode);
+            process::exit(2);
+        }
+        if mode == "remove" && paths.len() != 1 {
+            eprintln!("loi: 'remove' accepts exactly one package name");
+            process::exit(2);
+        }
 
         // Single-file modes only use the first path. `bind` takes a subcommand
         // plus any number of package names.
-        if !matches!(mode.as_str(), "build" | "test" | "bind") && paths.len() > 1 {
+        if !matches!(
+            mode.as_str(),
+            "build" | "test" | "bind" | "update" | "fetch" | "tree"
+        ) && paths.len() > 1
+        {
             eprintln!("loi: '{}' accepts only one input file", mode);
             process::exit(2);
         }
         if bind_check && mode != "bind" {
             eprintln!("loi: '--check' is only supported by 'bind generate'");
+            process::exit(2);
+        }
+        if clean_packages && mode != "clean" {
+            eprintln!("loi: '--packages' is only supported by 'clean'");
             process::exit(2);
         }
 
@@ -1243,6 +1384,14 @@ impl Options {
             graph,
             why,
             bind_check,
+            clean_packages,
+            add_path,
+            add_git,
+            add_branch,
+            add_tag,
+            add_rev,
+            add_subdir,
+            add_build,
         }
     }
 }
@@ -1340,9 +1489,25 @@ open flow main
 
     write_generated(&project.join("src/main.loi"), main.as_bytes());
     write_generated(&project.join("build.loi"), build_script.as_bytes());
-    write_generated(&project.join(".gitignore"), b"/output/\n");
+    write_generated(&project.join(".gitignore"), b"/output/\n/.loi/\n");
     write_generated(&project.join("output/config.txt"), config.as_bytes());
     write_generated(&project.join("output/objects/.gitkeep"), b"");
+
+    // A fresh project is a normal package-manager project: the manifest and an
+    // empty lockfile exist from the start, so `loi add`/`loi make` never have to
+    // invent them or create a lockfile beside an unrelated source tree.
+    let mut manifest = loi::package::Manifest::default();
+    manifest.name = name.to_string();
+    manifest.version = "0.1.0".to_string();
+    if let Err(error) = manifest.write(&project.join("loi.zon")) {
+        eprintln!("loi: {error}");
+        process::exit(1);
+    }
+    let lockfile = loi::package::Lockfile::new(name, "0.1.0");
+    if let Err(error) = lockfile.write(&project.join("loi.lock")) {
+        eprintln!("loi: {error}");
+        process::exit(1);
+    }
 
     println!("loi: created project '{name}'");
 }
@@ -1803,8 +1968,9 @@ fn format_source(source: &str, path: &Path, diagnostics: DiagnosticOptions) {
 }
 
 fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_dirs: &[PathBuf]) {
+    let (lib_dirs, _package_build_config) = augment_lib_dirs_with_packages(lib_dirs, path);
     let (program, primary, _sources, _fingerprints, _stats) =
-        load_program_with_imports(source, path, diagnostics, lib_dirs, false, None);
+        load_program_with_imports(source, path, diagnostics, &lib_dirs, false, None);
     report_diagnostics(
         path,
         source,
@@ -1820,8 +1986,9 @@ fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_d
 /// `check`, `build` and `semantic-info`; lexical candidates (keywords,
 /// intrinsics and locals) are merged in as a fallback for incomplete code.
 fn complete_source(source: &str, path: &Path, line: usize, column: usize, lib_dirs: &[PathBuf]) {
+    let (lib_dirs, _package_build_config) = augment_lib_dirs_with_packages(lib_dirs, path);
     let lexical = loi::completions(source, &path.display().to_string(), line, column);
-    let semantic = load_semantic_module(source, path, lib_dirs);
+    let semantic = load_semantic_module(source, path, &lib_dirs);
     let prefix_line = prefix_to_column(source_line(source, line), column);
     let module_items = semantic_completions(
         &semantic.registry,
@@ -2262,6 +2429,7 @@ struct SemanticModule {
 
 fn load_semantic_module(source: &str, path: &Path, lib_dirs: &[PathBuf]) -> SemanticModule {
     let roots = semantic_lib_dirs(lib_dirs);
+    let (lib_dirs, _package_build_config) = augment_lib_dirs_with_packages(lib_dirs, path);
     let patched = patch_incomplete_imports(source, path);
     let diagnostics = DiagnosticOptions {
         format: ErrorFormat::Human,
@@ -2272,7 +2440,7 @@ fn load_semantic_module(source: &str, path: &Path, lib_dirs: &[PathBuf]) -> Sema
         &patched,
         path,
         diagnostics,
-        &roots,
+        &lib_dirs,
         &mut registry,
         &mut Vec::new(),
         true,
@@ -3052,6 +3220,148 @@ impl Timings {
     }
 }
 
+/// Augment lib_dirs with package manager library roots and return build config.
+fn augment_lib_dirs_with_packages(
+    lib_dirs: &[PathBuf],
+    primary_path: &Path,
+) -> (Vec<PathBuf>, loi::package::PackageBuildConfig) {
+    let mut dirs = lib_dirs.to_vec();
+    let project_root = find_project_root(primary_path);
+
+    // A project without a manifest has no package dependencies. Treating the
+    // default manifest as real would create a lockfile beside unrelated source.
+    if !project_root.join("loi.zon").is_file() {
+        return (dirs, loi::package::PackageBuildConfig::default());
+    }
+
+    let fail = |error: loi::package::PackageError| -> ! {
+        eprintln!("loi: package resolution failed: {error}");
+        process::exit(1);
+    };
+
+    let mut pkg_manager = match loi::package::PackageManager::new(&project_root) {
+        Ok(pm) => pm,
+        Err(error) => fail(error),
+    };
+    let manifest = match pkg_manager.load_manifest() {
+        Ok(m) => m,
+        Err(error) => fail(error),
+    };
+    let mut lockfile = match pkg_manager.load_lockfile() {
+        Ok(l) => l,
+        Err(error) => {
+            eprintln!(
+                "loi: ignoring unreadable {} and resolving again: {error}",
+                project_root.join("loi.lock").display()
+            );
+            Lockfile::new(&manifest.name, &manifest.version)
+        }
+    };
+
+    let mut graph = match PackageGraph::from_manifest(&manifest) {
+        Ok(g) => g,
+        Err(error) => fail(error),
+    };
+    let resolved = match resolve(
+        &mut graph,
+        &mut pkg_manager.cache,
+        &mut lockfile,
+        &project_root,
+    ) {
+        Ok(r) => r,
+        Err(error) => fail(error),
+    };
+    lockfile.root = manifest.name.clone();
+    lockfile.root_version = manifest.version.clone();
+    if let Err(error) = pkg_manager.save_lockfile(&lockfile) {
+        eprintln!("loi: could not update loi.lock: {error}");
+    }
+
+    let build_config = pkg_manager.build_config(&resolved);
+    refresh_package_mod_links(&project_root, &resolved);
+    for root in pkg_manager.library_roots(&resolved) {
+        if root.is_dir() && !dirs.contains(&root) {
+            dirs.push(root);
+        }
+    }
+    (dirs, build_config)
+}
+
+/// Keep `.loi/packages/mods/<name>` pointing at each resolved package root.
+///
+/// `build::package::git` selects a package by name and needs a stable path.
+/// The resolver's install paths include versions and hashes, so a small
+/// per-project link directory is the stable name the Loi API documents.
+fn refresh_package_mod_links(
+    project_root: &Path,
+    resolved: &std::collections::HashMap<String, loi::package::ResolvedPackage>,
+) {
+    let mods = project_root.join(".loi").join("packages").join("mods");
+    if fs::create_dir_all(&mods).is_err() {
+        return;
+    }
+
+    if let Ok(entries) = fs::read_dir(&mods) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !resolved.contains_key(name.as_ref()) {
+                let path = entry.path();
+                if fs::remove_file(&path).is_err() {
+                    let _ = fs::remove_dir_all(&path);
+                }
+            }
+        }
+    }
+
+    for (name, package) in resolved {
+        let link = mods.join(name);
+        let target = &package.install_path;
+        let same = fs::read_link(&link)
+            .ok()
+            .and_then(|existing| {
+                let existing = fs::canonicalize(existing).ok()?;
+                let target = fs::canonicalize(target).ok()?;
+                Some(existing == target)
+            })
+            .unwrap_or(false);
+        if same {
+            continue;
+        }
+        if fs::symlink_metadata(&link).is_ok() {
+            if fs::remove_file(&link).is_err() {
+                let _ = fs::remove_dir_all(&link);
+            }
+        }
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::fs::symlink(target, &link);
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::os::windows::fs::symlink_dir(target, &link);
+        }
+    }
+}
+
+/// Find the project root by looking for loi.zon or .git directory.
+fn find_project_root(path: &Path) -> PathBuf {
+    let mut dir = path.parent().unwrap_or_else(|| Path::new("."));
+    loop {
+        if dir.join("loi.zon").is_file() || dir.join(".git").is_dir() {
+            return dir.to_path_buf();
+        }
+        let Some(parent) = dir.parent() else {
+            break;
+        };
+        if parent == dir {
+            break;
+        }
+        dir = parent;
+    }
+    Path::new(".").to_path_buf()
+}
+
 /// Unity build: merge all sources into a single translation unit for fast clean builds.
 fn build_unity(
     paths: &[PathBuf],
@@ -3067,6 +3377,10 @@ fn build_unity(
     diagnostics: DiagnosticOptions,
     timings: &mut Timings,
 ) {
+    // Augment lib_dirs with package manager library roots and build config
+    // before loading modules: package imports must resolve during parsing.
+    let (lib_dirs, package_build_config) = augment_lib_dirs_with_packages(lib_dirs, primary_path);
+
     // Load all modules into a single program
     let unity_output = output
         .map(Path::to_path_buf)
@@ -3089,7 +3403,7 @@ fn build_unity(
             &source,
             input_path,
             diagnostics,
-            lib_dirs,
+            &lib_dirs,
             &mut registry,
             &mut Vec::new(),
             false,
@@ -3101,10 +3415,14 @@ fn build_unity(
     let fingerprints = compute_module_fingerprints(&registry.modules);
     write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
     timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
-    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
-    let cc_flags = effective_cc_flags(cc_flags, &bindings);
+
+    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &lib_dirs);
+    let cc_flags = merge_package_cc_flags(
+        effective_cc_flags(cc_flags, &bindings),
+        &package_build_config,
+    );
     let c_sources = effective_c_sources(c_sources, &bindings);
-    let link_inputs = bindings.link_inputs();
+    let link_inputs = merge_package_link_inputs(bindings.link_inputs(), &package_build_config);
     let (merged_items, _) = resolve_and_flatten(&registry, diagnostics);
     let merged = loi::Program {
         items: merged_items,
@@ -3185,12 +3503,12 @@ fn build_unity(
     timings.mark("codegen");
 
     // Collect extern flows and link sources
-    let extern_flows = collect_extern_flows(&all_sources, primary_path, lib_dirs);
+    let extern_flows = collect_extern_flows(&all_sources, primary_path, &lib_dirs);
     let link_sources = with_auto_c_sources(
         &c_sources,
         auto_c_source,
         &extern_flows,
-        lib_dirs,
+        &lib_dirs,
         diagnostics,
     );
 
@@ -3265,7 +3583,29 @@ fn build_unity(
 }
 
 fn clean_source(options: &Options) {
-    let primary_path = options.paths.first().expect("path should exist");
+    if options.clean_packages {
+        let packages = env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join(".loi")
+            .join("packages");
+        match fs::remove_dir_all(&packages) {
+            Ok(()) => println!("loi: removed {}", packages.display()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                println!("loi: no package cache at {}", packages.display())
+            }
+            Err(error) => {
+                eprintln!("loi: {}: {error}", packages.display());
+                process::exit(1);
+            }
+        }
+        if options.paths.is_empty() {
+            return;
+        }
+    }
+    let Some(primary_path) = options.paths.first() else {
+        eprintln!("loi: 'clean' requires a source file or '--packages'");
+        process::exit(2);
+    };
 
     // Single-file: use stamp-based cleaning (only remove default artifacts
     // that have a stamp, plus any explicit -o output).
@@ -3438,6 +3778,289 @@ fn bind_list(targets: &[PathBuf]) {
     }
 }
 
+/// `loi add <package>`: add a dependency to the project's loi.zon and update the lockfile.
+fn run_add(options: &Options) {
+    if options.paths.is_empty() {
+        eprintln!("loi: 'add' requires a package name or URL");
+        eprintln!(
+            "Usage: loi add <name> [--path PATH] [--git URL] [--branch BRANCH] [--tag TAG] [--rev REV] [--subdir SUBDIR] [--build]"
+        );
+        process::exit(2);
+    }
+
+    let name = options.paths[0].to_string_lossy().to_string();
+
+    // Build the dependency spec from parsed options
+    let spec = if options.add_path.is_some() || options.add_git.is_some() {
+        loi::package::manifest::DependencySpec::Detailed(
+            loi::package::manifest::DetailedDependency {
+                path: options.add_path.clone(),
+                git: options.add_git.clone(),
+                branch: options.add_branch.clone(),
+                tag: options.add_tag.clone(),
+                rev: options.add_rev.clone(),
+                subdir: options.add_subdir.clone(),
+                version: None,
+                url: None,
+                integrity: None,
+                package: None,
+                optional: false,
+                features: Vec::new(),
+                default_features: true,
+                build: options.add_build,
+                target: None,
+            },
+        )
+    } else {
+        loi::package::manifest::DependencySpec::Version("*".to_string())
+    };
+
+    let project_root = env::current_dir().expect("cwd should exist");
+    let mut pkg_manager = match loi::package::PackageManager::new(&project_root) {
+        Ok(pm) => pm,
+        Err(e) => {
+            eprintln!("loi: {e}");
+            process::exit(1);
+        }
+    };
+
+    let mut manifest = match pkg_manager.load_manifest() {
+        Ok(m) => m,
+        Err(e) => {
+            eprintln!("loi: {e}");
+            process::exit(1);
+        }
+    };
+
+    if manifest.dependencies.contains_key(&name) {
+        eprintln!("loi: dependency '{name}' already exists");
+        process::exit(1);
+    }
+
+    if let Err(e) = manifest.add_dependency(&name, spec) {
+        eprintln!("loi: {e}");
+        process::exit(1);
+    }
+
+    if let Err(e) = pkg_manager.save_manifest(&manifest) {
+        eprintln!("loi: {e}");
+        process::exit(1);
+    }
+
+    let mut lockfile = match pkg_manager.load_lockfile() {
+        Ok(l) => l,
+        Err(_) => loi::package::Lockfile::new(&manifest.name, &manifest.version),
+    };
+
+    match pkg_manager.fetch(&manifest, &mut lockfile) {
+        Ok(_) => {}
+        Err(error) => {
+            // Do not leave a manifest entry pointing at a source that cannot be
+            // resolved: restore the previous manifest and report the failure.
+            let _ = manifest.remove_dependency(&name);
+            let _ = pkg_manager.save_manifest(&manifest);
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    }
+
+    if let Err(e) = pkg_manager.save_lockfile(&lockfile) {
+        eprintln!("loi: {e}");
+        process::exit(1);
+    }
+
+    println!("loi: added dependency '{name}' to loi.zon");
+    println!("loi: run 'loi make' to build");
+}
+
+/// Open the package manager for the current project, failing with a clear
+/// message when no manifest exists.
+fn current_package_manager() -> (PathBuf, loi::package::PackageManager) {
+    let root = env::current_dir().expect("cwd should exist");
+    if !root.join("loi.zon").is_file() {
+        eprintln!("loi: no loi.zon in the current directory (run 'loi init NAME')");
+        process::exit(2);
+    }
+    let manager = match loi::package::PackageManager::new(&root) {
+        Ok(manager) => manager,
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    };
+    (root, manager)
+}
+
+fn load_project_manifest(manager: &loi::package::PackageManager) -> loi::package::Manifest {
+    match manager.load_manifest() {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    }
+}
+
+fn save_project_manifest(
+    manager: &loi::package::PackageManager,
+    manifest: &loi::package::Manifest,
+) {
+    if let Err(error) = manager.save_manifest(manifest) {
+        eprintln!("loi: {error}");
+        process::exit(1);
+    }
+}
+
+/// `loi fetch`: resolve every dependency and write `loi.lock` without building.
+fn run_fetch(_options: &Options) {
+    let (_root, mut manager) = current_package_manager();
+    let manifest = load_project_manifest(&manager);
+    let mut lockfile = match manager.load_lockfile() {
+        Ok(lockfile) => lockfile,
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    };
+    match manager.fetch(&manifest, &mut lockfile) {
+        Ok(resolved) => {
+            println!("loi: fetched {} package(s)", resolved.len());
+        }
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    }
+}
+
+/// `loi update [PKG...]`: discard locked versions for the selected packages and
+/// resolve them again. With no names, every dependency is refreshed.
+fn run_update(options: &Options) {
+    let (_root, mut manager) = current_package_manager();
+    let manifest = load_project_manifest(&manager);
+    let mut lockfile = match manager.load_lockfile() {
+        Ok(lockfile) => lockfile,
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    };
+
+    if options.paths.is_empty() {
+        lockfile.packages.clear();
+    } else {
+        for path in &options.paths {
+            let name = path.to_string_lossy().to_string();
+            let declared = manifest.dependencies.contains_key(&name)
+                || manifest.dev_dependencies.contains_key(&name)
+                || manifest.build_dependencies.contains_key(&name)
+                || lockfile.packages.contains_key(&name);
+            if !declared {
+                eprintln!("loi: dependency '{name}' is not declared in loi.zon or loi.lock");
+                process::exit(1);
+            }
+            lockfile.remove(&name);
+        }
+    }
+
+    match manager.fetch(&manifest, &mut lockfile) {
+        Ok(resolved) => println!("loi: updated {} package(s)", resolved.len()),
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    }
+}
+
+/// `loi remove <name>`: drop a dependency from the manifest, the lockfile and
+/// the local install cache.
+fn run_remove(options: &Options) {
+    let name = options.paths[0].to_string_lossy().to_string();
+    let (_root, mut manager) = current_package_manager();
+    let mut manifest = load_project_manifest(&manager);
+
+    let removed = manifest.dependencies.remove(&name).is_some()
+        || manifest.dev_dependencies.remove(&name).is_some()
+        || manifest.build_dependencies.remove(&name).is_some();
+    if !removed {
+        eprintln!("loi: dependency '{name}' is not declared in loi.zon");
+        process::exit(1);
+    }
+    save_project_manifest(&manager, &manifest);
+
+    let mut lockfile = manager
+        .load_lockfile()
+        .unwrap_or_else(|_| loi::package::Lockfile::new(&manifest.name, &manifest.version));
+    let removed_entry = lockfile.packages.remove(&name);
+    if let Some(locked) = &removed_entry {
+        manager.cache.remove(&locked.name, &locked.version);
+    }
+    if let Err(error) = manager.save_lockfile(&lockfile) {
+        eprintln!("loi: {error}");
+        process::exit(1);
+    }
+
+    // Re-resolve so dependencies that were only reachable through the removed
+    // package disappear from the lockfile as well.
+    match manager.fetch(&manifest, &mut lockfile) {
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("loi: removed '{name}' from loi.zon but could not refresh loi.lock: {error}");
+            process::exit(1);
+        }
+    }
+    println!("loi: removed dependency '{name}'");
+}
+
+/// `loi tree`: print the locked dependency graph.
+fn run_tree(_options: &Options) {
+    let (_root, manager) = current_package_manager();
+    let manifest = load_project_manifest(&manager);
+    let lockfile = manager
+        .load_lockfile()
+        .unwrap_or_else(|_| loi::package::Lockfile::new(&manifest.name, &manifest.version));
+
+    println!("{} {}", manifest.name, manifest.version);
+    let roots = match loi::package::PackageGraph::from_manifest(&manifest) {
+        Ok(graph) => graph.root_dependencies(),
+        Err(error) => {
+            eprintln!("loi: {error}");
+            process::exit(1);
+        }
+    };
+    let mut visited = std::collections::HashSet::new();
+    for (index, name) in roots.iter().enumerate() {
+        let last = index + 1 == roots.len();
+        print_package_tree(name, &lockfile, "", last, &mut visited);
+    }
+}
+
+fn print_package_tree(
+    name: &str,
+    lockfile: &loi::package::Lockfile,
+    prefix: &str,
+    last: bool,
+    visited: &mut std::collections::HashSet<String>,
+) {
+    let connector = if last { "└── " } else { "├── " };
+    match lockfile.packages.get(name) {
+        Some(package) => {
+            let repeated = !visited.insert(name.to_string());
+            println!("{prefix}{connector}{name} {}", package.version);
+            if repeated {
+                return;
+            }
+            let children = package.dependencies.iter().cloned().collect::<Vec<_>>();
+            let child_prefix = format!("{prefix}{}", if last { "    " } else { "│   " });
+            for (index, child) in children.iter().enumerate() {
+                let child_last = index + 1 == children.len();
+                print_package_tree(child, lockfile, &child_prefix, child_last, visited);
+            }
+        }
+        None => println!("{prefix}{connector}{name} (not fetched)"),
+    }
+}
+
 /// Packages named on the command line, or every package under the cwd.
 fn resolve_bind_targets(targets: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let cwd = env::current_dir().map_err(|error| error.to_string())?;
@@ -3517,9 +4140,7 @@ fn collect_bind_manifests(root: &Path, manifests: &mut Vec<PathBuf>) -> Result<(
                 continue;
             }
             collect_bind_manifests(&path, manifests)?;
-        } else if file_type.is_file()
-            && entry.file_name().to_string_lossy() == "bindings.json"
-        {
+        } else if file_type.is_file() && entry.file_name().to_string_lossy() == "bindings.json" {
             manifests.push(path);
         }
     }
@@ -3587,7 +4208,9 @@ fn generate_one(
     if file.shims.len() > 1 && file.generated.shim.is_none() && file.shim.is_none() {
         return Err("bindings.json declares multiple shims; set generated.shim".to_string());
     }
-    let shim = shim_name.as_deref().map(|name| package_path(directory, name));
+    let shim = shim_name
+        .as_deref()
+        .map(|name| package_path(directory, name));
     let skipped = file
         .generated
         .skipped
@@ -3651,10 +4274,7 @@ fn generate_one(
                 remove_if_exists(skipped);
             }
         }
-        return Err(format!(
-            "bindgen failed\n{}",
-            stderr.trim_end_matches('\n')
-        ));
+        return Err(format!("bindgen failed\n{}", stderr.trim_end_matches('\n')));
     }
 
     if !check {
@@ -3793,6 +4413,8 @@ fn build_llvm_source(
     }
     // The LLVM backend shares the same persistent module interfaces as the C11
     // backend: the frontend stages are backend-independent.
+    let (lib_dirs, package_build_config) =
+        augment_lib_dirs_with_packages(&options.lib_dirs, input_path);
     let output_path = options
         .output
         .clone()
@@ -3802,7 +4424,7 @@ fn build_llvm_source(
         source,
         input_path,
         diagnostics,
-        &options.lib_dirs,
+        &lib_dirs,
         false,
         Some(&cache_dir),
     );
@@ -3812,16 +4434,19 @@ fn build_llvm_source(
         &loi::check_with_warnings_from(&program, &primary),
         diagnostics,
     );
-    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &options.lib_dirs);
-    let cc_flags = effective_cc_flags(&options.cc_flags, &bindings);
+    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &lib_dirs);
+    let cc_flags = merge_package_cc_flags(
+        effective_cc_flags(&options.cc_flags, &bindings),
+        &package_build_config,
+    );
     let c_sources = effective_c_sources(&options.c_sources, &bindings);
-    let link_inputs = bindings.link_inputs();
-    let extern_flows = collect_extern_flows(source, input_path, &options.lib_dirs);
+    let link_inputs = merge_package_link_inputs(bindings.link_inputs(), &package_build_config);
+    let extern_flows = collect_extern_flows(source, input_path, &lib_dirs);
     let link_sources = with_auto_c_sources(
         &c_sources,
         options.auto_c_source,
         &extern_flows,
-        &options.lib_dirs,
+        &lib_dirs,
         diagnostics,
     );
     let provided_symbols = loi::helper_symbols_in_c_sources(&link_sources);
@@ -3947,6 +4572,9 @@ fn build_llvm_multifile(
         reject("does not support '--auto-c-source'");
     }
 
+    let (lib_dirs, package_build_config) =
+        augment_lib_dirs_with_packages(&options.lib_dirs, primary_path);
+
     let obj_dir = options.obj_dir.clone().unwrap_or_else(|| {
         // Create a temporary object directory for this build.
         std::env::temp_dir().join(format!(
@@ -3985,7 +4613,7 @@ fn build_llvm_multifile(
             &source,
             input_path,
             diagnostics,
-            &options.lib_dirs,
+            &lib_dirs,
             &mut registry,
             &mut Vec::new(),
             false,
@@ -4038,16 +4666,19 @@ fn build_llvm_multifile(
         diagnostics,
     );
 
-    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &options.lib_dirs);
-    let cc_flags = effective_cc_flags(&options.cc_flags, &bindings);
+    let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &lib_dirs);
+    let cc_flags = merge_package_cc_flags(
+        effective_cc_flags(&options.cc_flags, &bindings),
+        &package_build_config,
+    );
     let c_sources = effective_c_sources(&options.c_sources, &bindings);
-    let link_inputs = bindings.link_inputs();
-    let extern_flows = collect_extern_flows_from_units(&units, &options.lib_dirs);
+    let link_inputs = merge_package_link_inputs(bindings.link_inputs(), &package_build_config);
+    let extern_flows = collect_extern_flows_from_units(&units, &lib_dirs);
     let link_sources = with_auto_c_sources(
         &c_sources,
         false, // auto_c_source is rejected above
         &extern_flows,
-        &options.lib_dirs,
+        &lib_dirs,
         diagnostics,
     );
 
@@ -4273,6 +4904,9 @@ fn build_source(
         process::exit(2);
     }
 
+    // Augment lib_dirs with package manager library roots
+    let (lib_dirs, package_build_config) = augment_lib_dirs_with_packages(lib_dirs, primary_path);
+
     let compiler = Tool::from_env("CC", "cc");
     let archiver = (kind == BuildKind::Library).then(|| Tool::from_env("AR", "ar"));
     let profile_flag = profile.map(|p| p.cc_flag());
@@ -4291,7 +4925,7 @@ fn build_source(
             c_sources,
             auto_c_source,
             arena_size,
-            lib_dirs,
+            &lib_dirs,
             diagnostics,
             timings,
         );
@@ -4336,8 +4970,11 @@ fn build_source(
         let old_manifest = read_build_manifest(&manifest_path);
         // The fast path reaches binding metadata through the module paths the
         // previous manifest recorded, so it never parses a source file.
-        let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), lib_dirs);
-        let mut cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+        let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), &lib_dirs);
+        let mut cc_flags = merge_package_cc_flags(
+            effective_cc_flags(cli_cc_flags, &bindings),
+            &package_build_config,
+        );
         let mut c_sources = effective_c_sources(cli_c_sources, &bindings);
         let mut binding_digest = bindings.digest();
         let mut config_hash = build_config_hash(
@@ -4350,7 +4987,7 @@ fn build_source(
             profile,
             &cc_flags,
             arena_size,
-            lib_dirs,
+            &lib_dirs,
             auto_c_source,
             &c_sources,
             emit_c,
@@ -4412,7 +5049,7 @@ fn build_source(
             &source,
             input_path,
             diagnostics,
-            lib_dirs,
+            &lib_dirs,
             false,
             Some(&cache_dir),
         );
@@ -4421,10 +5058,13 @@ fn build_source(
         // A real build discovers bindings from the modules that actually
         // loaded, not from the previous manifest. A new or changed package can
         // therefore invalidate every cached artifact.
-        let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
+        let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), &lib_dirs);
         if discovered != bindings {
             bindings = discovered;
-            cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+            cc_flags = merge_package_cc_flags(
+                effective_cc_flags(cli_cc_flags, &bindings),
+                &package_build_config,
+            );
             c_sources = effective_c_sources(cli_c_sources, &bindings);
             binding_digest = bindings.digest();
             config_hash = build_config_hash(
@@ -4437,7 +5077,7 @@ fn build_source(
                 profile,
                 &cc_flags,
                 arena_size,
-                lib_dirs,
+                &lib_dirs,
                 auto_c_source,
                 &c_sources,
                 emit_c,
@@ -4526,19 +5166,19 @@ fn build_source(
             }
         };
         timings.mark("codegen");
-        let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
+        let extern_flows = collect_extern_flows(&source, input_path, &lib_dirs);
         let link_sources = with_auto_c_sources(
             &c_sources,
             auto_c_source,
             &extern_flows,
-            lib_dirs,
+            &lib_dirs,
             diagnostics,
         );
         let manifest_c_sources = link_sources
             .iter()
             .filter_map(|path| hash_file_bytes(path).map(|hash| (path.clone(), hash)))
             .collect::<Vec<_>>();
-        let link_inputs = bindings.link_inputs();
+        let link_inputs = merge_package_link_inputs(bindings.link_inputs(), &package_build_config);
 
         let fingerprint =
             modules_target_fingerprint(&fingerprints, &config_hash, &manifest_c_sources);
@@ -4702,8 +5342,11 @@ fn build_source(
     let cache_dir = module_cache_dir(&output_path);
     let manifest_path = multi_build_manifest_path(primary_path, Some(&output_path), obj_dir);
     let old_manifest = read_build_manifest(&manifest_path);
-    let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), lib_dirs);
-    let mut cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+    let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), &lib_dirs);
+    let mut cc_flags = merge_package_cc_flags(
+        effective_cc_flags(cli_cc_flags, &bindings),
+        &package_build_config,
+    );
     let mut c_sources = effective_c_sources(cli_c_sources, &bindings);
     let mut binding_digest = bindings.digest();
     let mut config_hash = build_config_hash(
@@ -4716,7 +5359,7 @@ fn build_source(
         profile,
         &cc_flags,
         arena_size,
-        lib_dirs,
+        &lib_dirs,
         auto_c_source,
         &c_sources,
         emit_c,
@@ -4811,7 +5454,7 @@ fn build_source(
             &source,
             input_path,
             diagnostics,
-            lib_dirs,
+            &lib_dirs,
             &mut registry,
             &mut Vec::new(),
             false,
@@ -4835,10 +5478,13 @@ fn build_source(
 
     // Bindings are resolved again now that the real module set is known. A
     // changed package changes `config_hash`, which invalidates every object.
-    let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
+    let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), &lib_dirs);
     if discovered != bindings {
         bindings = discovered;
-        cc_flags = effective_cc_flags(cli_cc_flags, &bindings);
+        cc_flags = merge_package_cc_flags(
+            effective_cc_flags(cli_cc_flags, &bindings),
+            &package_build_config,
+        );
         c_sources = effective_c_sources(cli_c_sources, &bindings);
         binding_digest = bindings.digest();
         config_hash = build_config_hash(
@@ -4851,7 +5497,7 @@ fn build_source(
             profile,
             &cc_flags,
             arena_size,
-            lib_dirs,
+            &lib_dirs,
             auto_c_source,
             &c_sources,
             emit_c,
@@ -4962,19 +5608,19 @@ fn build_source(
         }
     };
 
-    let extern_flows = collect_extern_flows_from_units(&units, lib_dirs);
+    let extern_flows = collect_extern_flows_from_units(&units, &lib_dirs);
     let link_sources = with_auto_c_sources(
         &c_sources,
         auto_c_source,
         &extern_flows,
-        lib_dirs,
+        &lib_dirs,
         diagnostics,
     );
     let manifest_c_sources = link_sources
         .iter()
         .filter_map(|path| hash_file_bytes(path).map(|hash| (path.clone(), hash)))
         .collect::<Vec<_>>();
-    let link_inputs = bindings.link_inputs();
+    let link_inputs = merge_package_link_inputs(bindings.link_inputs(), &package_build_config);
 
     timings.mark("codegen");
 
@@ -6644,6 +7290,49 @@ fn effective_cc_flags(cli: &[String], bindings: &loi::bindings::BindingSet) -> V
     flags
 }
 
+/// Merge the compiler contributions of resolved packages into a flag list.
+fn merge_package_cc_flags(
+    mut flags: Vec<String>,
+    package: &loi::package::PackageBuildConfig,
+) -> Vec<String> {
+    flags.extend(package.cc_flags.iter().cloned());
+    flags.extend(
+        package
+            .defines
+            .iter()
+            .map(|(key, value)| format!("-D{key}={value}")),
+    );
+    flags.extend(
+        package
+            .include_dirs
+            .iter()
+            .map(|dir| format!("-I{}", dir.display())),
+    );
+    flags
+}
+
+/// Merge the linker contributions of resolved packages into a link input list.
+fn merge_package_link_inputs(
+    mut inputs: Vec<String>,
+    package: &loi::package::PackageBuildConfig,
+) -> Vec<String> {
+    inputs.extend(
+        package
+            .lib_dirs
+            .iter()
+            .map(|dir| format!("-L{}", dir.display())),
+    );
+    inputs.extend(package.libs.iter().map(|lib| format!("-l{lib}")));
+    inputs.extend(
+        package
+            .archives
+            .iter()
+            .map(|archive| archive.display().to_string()),
+    );
+    inputs.extend(package.link_flags.iter().cloned());
+    inputs
+}
+
 fn effective_c_sources(cli: &[PathBuf], bindings: &loi::bindings::BindingSet) -> Vec<PathBuf> {
     let mut sources = cli.to_vec();
     let mut seen = sources
@@ -7307,6 +7996,9 @@ fn compile_c(
     command.arg("-std=c11");
     if let Some(profile) = profile {
         command.arg(profile.cc_flag());
+        if matches!(profile, BuildProfile::Debug) {
+            command.arg("-g");
+        }
     }
     if let Some(flag) = arena_flag {
         command.arg(flag);

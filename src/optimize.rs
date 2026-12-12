@@ -67,7 +67,10 @@ fn optimize_block(evaluator: &mut ConstEvaluator<'_>, block: &mut Block, return_
 
         // Keep the existing dead-code elimination invariant: nothing runs after
         // a terminating statement.
-        if matches!(stmt.kind, StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue) {
+        if matches!(
+            stmt.kind,
+            StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue
+        ) {
             break;
         }
     }
@@ -76,9 +79,7 @@ fn optimize_block(evaluator: &mut ConstEvaluator<'_>, block: &mut Block, return_
 
 fn optimize_stmt(evaluator: &mut ConstEvaluator<'_>, stmt: &mut Stmt, return_ty: Option<&Ty>) {
     match &mut stmt.kind {
-        StmtKind::Let {
-            ty, value, ..
-        } => {
+        StmtKind::Let { ty, value, .. } => {
             let expected = ty.as_ref().and_then(|ty| evaluator.resolve_type(ty));
             if let Some(value) = value {
                 optimize_expr(evaluator, value, expected.as_ref());
@@ -149,11 +150,7 @@ fn optimize_stmt(evaluator: &mut ConstEvaluator<'_>, stmt: &mut Stmt, return_ty:
     }
 }
 
-fn optimize_expr(
-    evaluator: &mut ConstEvaluator<'_>,
-    expr: &mut Expr,
-    expected: Option<&Ty>,
-) {
+fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: Option<&Ty>) {
     match &mut expr.kind {
         ExprKind::Unary { op, operand } => {
             let operand_expected = match op {
@@ -193,14 +190,12 @@ fn optimize_expr(
         ExprKind::Call { callee, args, .. } => {
             optimize_expr(evaluator, callee, None);
             let param_types = if let ExprKind::Ident(name) = &callee.kind {
-                evaluator
-                    .function(name.as_str())
-                    .map(|decl| {
-                        decl.params
-                            .iter()
-                            .map(|param| evaluator.resolve_type(&param.ty))
-                            .collect::<Vec<_>>()
-                    })
+                evaluator.function(name.as_str()).map(|decl| {
+                    decl.params
+                        .iter()
+                        .map(|param| evaluator.resolve_type(&param.ty))
+                        .collect::<Vec<_>>()
+                })
             } else {
                 None
             };

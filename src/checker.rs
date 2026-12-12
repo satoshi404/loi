@@ -1547,10 +1547,7 @@ impl Checker {
             inner,
             Ty::Void | Ty::Never | Ty::Code | Ty::Callback(_) | Ty::IntLiteral | Ty::FloatLiteral
         ) {
-            self.error(
-                span,
-                format!("cannot form a pointer to type {inner}"),
-            );
+            self.error(span, format!("cannot form a pointer to type {inner}"));
         }
     }
 
@@ -3442,7 +3439,10 @@ impl Checker {
                     if let ExprKind::SliceLiteral { elements, .. } = &base.kind {
                         let len = elements.len() as i128;
                         if idx < 0 || idx >= len {
-                            self.error(index.span, format!("slice index {idx} is out of bounds for length {len}"));
+                            self.error(
+                                index.span,
+                                format!("slice index {idx} is out of bounds for length {len}"),
+                            );
                         }
                     }
                 }
@@ -3917,7 +3917,8 @@ impl Checker {
             return Ty::U64;
         }
 
-        if name == "assert_eq" {            if args.len() != 2 {
+        if name == "assert_eq" {
+            if args.len() != 2 {
                 self.error(
                     span,
                     format!("assert_eq expects 2 arguments, found {}", args.len()),
@@ -4977,14 +4978,9 @@ impl Checker {
             self.error(span, "pure flow cannot allocate");
         }
         if self.unsafe_depth == 0 {
-            self.error(
-                span,
-                "alloc requires an 'unsafe' or 'protect' block",
-            );
+            self.error(span, "alloc requires an 'unsafe' or 'protect' block");
         }
-        if self.current_protect_region().is_none()
-            && self.unsafe_without_protect > 0
-        {
+        if self.current_protect_region().is_none() && self.unsafe_without_protect > 0 {
             self.error(
                 span,
                 "memory operation in 'unsafe' requires an enclosing 'protect' block",
@@ -5189,7 +5185,9 @@ impl Checker {
             } => match &callee.kind {
                 ExprKind::Ident(name) if name == "addr_of" => args
                     .first()
-                    .map(|arg| Ty::Ptr(Box::new(self.scan_expr_ty(&arg.value, locals).concretize())))
+                    .map(|arg| {
+                        Ty::Ptr(Box::new(self.scan_expr_ty(&arg.value, locals).concretize()))
+                    })
                     .unwrap_or(Ty::Error),
                 ExprKind::Ident(name) if name == "deref" => args
                     .first()
@@ -5316,8 +5314,7 @@ impl Checker {
             // `deref(p)` is a place in the memory `p` points at. It has no
             // tracked root variable, so ownership and view rules do not apply;
             // the pointer itself was already checked for the unsafe context.
-            ExprKind::Call { callee, args, .. }
-                if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
+            ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
             {
                 let ty = self.check_expr(expr);
                 let poisoned = matches!(ty, Ty::Error);
@@ -5587,16 +5584,12 @@ impl Checker {
     /// is either rejected by the unguarded-allocator analysis or belongs to the
     /// caller's arena.
     fn current_protect_region(&self) -> Option<usize> {
-        self.region_stack
-            .iter()
-            .rev()
-            .copied()
-            .find(|region| {
-                matches!(
-                    self.region_kinds.get(*region),
-                    Some(RegionKind::Protect) | Some(RegionKind::Region)
-                )
-            })
+        self.region_stack.iter().rev().copied().find(|region| {
+            matches!(
+                self.region_kinds.get(*region),
+                Some(RegionKind::Protect) | Some(RegionKind::Region)
+            )
+        })
     }
 
     fn begin_region(&mut self, kind: RegionKind, origin: Option<Span>) -> usize {
@@ -6653,12 +6646,8 @@ fn scan_statement_effects(
         StmtKind::Protect(block) => {
             scan_block_effects(checker, ctx, block, depth + 1, scan, locals)
         }
-        StmtKind::Region(block) => {
-            scan_block_effects(checker, ctx, block, depth + 1, scan, locals)
-        }
-        StmtKind::Unsafe(block) => {
-            scan_block_effects(checker, ctx, block, depth + 1, scan, locals)
-        }
+        StmtKind::Region(block) => scan_block_effects(checker, ctx, block, depth + 1, scan, locals),
+        StmtKind::Unsafe(block) => scan_block_effects(checker, ctx, block, depth + 1, scan, locals),
         StmtKind::Guard {
             name,
             ty,

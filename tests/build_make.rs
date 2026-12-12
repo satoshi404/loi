@@ -265,7 +265,6 @@ open flow main
     let _ = fs::remove_dir_all(&dir);
 }
 
-
 #[test]
 fn make_builds_with_tcc_backend_when_available() {
     if !has_c_compiler() {

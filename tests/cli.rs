@@ -2528,7 +2528,7 @@ open flow main
 }
 
 fn expected_gitignore() -> &'static str {
-    "/output/\n"
+    "/output/\n/.loi/\n"
 }
 
 fn expected_config(name: &str) -> String {

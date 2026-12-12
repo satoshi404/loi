@@ -837,9 +837,11 @@ impl<'a> Monomorphizer<'a> {
                         .unwrap_or(Ty::Void),
                 ),
             }),
-            Type::Generic(name, args, _) if name == "ptr" => {
-                Ty::Ptr(Box::new(args.first().map(|arg| self.mono_ty(arg)).unwrap_or(Ty::Error)))
-            }
+            Type::Generic(name, args, _) if name == "ptr" => Ty::Ptr(Box::new(
+                args.first()
+                    .map(|arg| self.mono_ty(arg))
+                    .unwrap_or(Ty::Error),
+            )),
             Type::Generic(name, args, _) => Ty::Named(instantiation_name(name, args)),
         }
     }

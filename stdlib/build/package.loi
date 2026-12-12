@@ -1,0 +1,177 @@
+//! Package declarations for the declarative build model.
+//!
+//! `loi.zon` and `loi.lock` remain the source of truth for dependency
+//! resolution: the Rust driver fetches and resolves them, then hands the
+//! resulting module roots to the import resolver. This module is the native Loi
+//! surface used by `build.loi` to:
+//!
+//! * add an extra module root (`local`),
+//! * select the already fetched root of a manifest dependency (`git`),
+//! * copy a declared package's include/library settings onto a target (`link`).
+//!
+//! It never downloads, resolves versions or writes a lockfile. A `git` package
+//! must already be declared in `loi.zon`; run `loi fetch` (or `loi add`) first.
+import "model.loi" as model
+
+import "../std/vec.loi" as vec
+import "../std/str.loi" as str
+import "../os/file.loi" as file
+
+import std
+
+import os
+
+/// The deterministic directory the driver uses for fetched package roots.
+open flow git_root
+    <- name: [u8]
+    => [u8]
+{
+    => str::concat(str::concat(".loi/packages/mods/", name), "")
+}
+
+flow package_new
+    <- name: [u8]
+    <- path: [u8]
+    <- kind: [u8]
+    -> info: model::PackageInfo
+{
+    info.name = clone(name)
+    info.path = clone(path)
+    info.kind = clone(kind)
+    vec::new<[u8]>(-> info.lib_dirs)
+    vec::new<[u8]>(-> info.libs)
+    vec::new<[u8]>(-> info.cc_flags)
+    vec::new<[u8]>(-> info.link_flags)
+}
+
+/// Append one module root to a fresh package descriptor.
+flow package_push_dir
+    <-> info: model::PackageInfo
+    <- path: [u8]
+{
+    if path.len == 0 {
+        =>
+    }
+    vec::push<[u8]>(<-> info.lib_dirs, path)
+}
+
+/// Add a local package root to the project.
+///
+/// The directory is added to the import search path immediately, followed by
+/// `<path>/src` when that directory exists. A `loi.zon` beside the sources is
+/// not required, so vendored trees and in-repository libraries work without a
+/// second resolver.
+open flow local
+    <-> project: model::Project
+    <- name: [u8]
+    <- path: [u8]
+{
+    if name.len == 0 {
+        panic("build::package::local: package name must not be empty\n")
+    }
+    if path.len == 0 {
+        panic("build::package::local: package path must not be empty\n")
+    }
+    if not file::path_exists(path) {
+        panic(fmt::("build::package::local: '{}' does not exist\n", path))
+    }
+    mut info: model::PackageInfo
+    package_new(name, path, "local", -> info)
+    package_push_dir(<-> info, path)
+    src <- str::concat(str::concat(path, ""), "/src")
+    if file::path_exists(src) {
+        package_push_dir(<-> info, src)
+    }
+    model::add_package(<-> project, info)
+    model::add_lib_dir(<-> project, path)
+    if file::path_exists(src) {
+        model::add_lib_dir(<-> project, src)
+    }
+}
+
+/// Select the fetched root of a manifest dependency.
+///
+/// `url` and `reference` are documentation of the dependency that `loi.zon`
+/// already pins; they are validated against the manifest by `loi fetch`, never
+/// downloaded here. The root is `<.loi/packages/mods>/<name>`, created by the
+/// driver for every package in the resolved lockfile.
+open flow git
+    <-> project: model::Project
+    <- name: [u8]
+    <- url: [u8]
+    <- reference: [u8]
+{
+    if name.len == 0 {
+        panic("build::package::git: package name must not be empty\n")
+    }
+    if url.len == 0 {
+        panic("build::package::git: repository url must not be empty\n")
+    }
+    if reference.len == 0 {
+        panic("build::package::git: branch, tag or revision must not be empty\n")
+    }
+    root <- git_root(name)
+    if not file::path_exists(root) {
+        panic(fmt::("build::package::git: '{}' is not fetched; run 'loi fetch' after declaring it in loi.zon\n", name))
+    }
+    mut info: model::PackageInfo
+    package_new(name, root, "git", -> info)
+    package_push_dir(<-> info, root)
+    model::add_package(<-> project, info)
+    model::add_lib_dir(<-> project, root)
+}
+
+/// Copy a declared package's include directories and library settings onto a
+/// target selected by its vector index (the value returned by `model::executable`
+/// and friends).
+open flow link
+    <-> project: model::Project
+    <- target_index: u64
+    <- package_name: [u8]
+{
+    index <- model::find_package(project, package_name)
+    if index >= project.packages.len {
+        panic(fmt::("build::package::link: package '{}' is not declared\n", package_name))
+    }
+    info <- vec::get<model::PackageInfo>(project.packages, index)
+    mut target: model::BuildTarget
+    model::model_get_target(project, target_index, -> target)
+
+    mut lib_dirs: vec::Vec<[u8]>
+    model::get_target_lib_dirs(target, -> lib_dirs)
+    mut at: u64 <- 0
+    while at < info.lib_dirs.len {
+        vec::push<[u8]>(<-> lib_dirs, vec::get<[u8]>(info.lib_dirs, at))
+        at += 1
+    }
+    model::set_target_lib_dirs(<-> target, lib_dirs)
+
+    mut libs: vec::Vec<[u8]>
+    model::get_target_libs(target, -> libs)
+    at = 0
+    while at < info.libs.len {
+        vec::push<[u8]>(<-> libs, vec::get<[u8]>(info.libs, at))
+        at += 1
+    }
+    model::set_target_libs(<-> target, libs)
+
+    mut cc_flags: vec::Vec<[u8]>
+    model::get_target_cc_flags(target, -> cc_flags)
+    at = 0
+    while at < info.cc_flags.len {
+        vec::push<[u8]>(<-> cc_flags, vec::get<[u8]>(info.cc_flags, at))
+        at += 1
+    }
+    model::set_target_cc_flags(<-> target, cc_flags)
+
+    mut link_flags: vec::Vec<[u8]>
+    model::get_target_link_flags(target, -> link_flags)
+    at = 0
+    while at < info.link_flags.len {
+        vec::push<[u8]>(<-> link_flags, vec::get<[u8]>(info.link_flags, at))
+        at += 1
+    }
+    model::set_target_link_flags(<-> target, link_flags)
+
+    model::model_set_target(<-> project, target_index, target)
+}

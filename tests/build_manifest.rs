@@ -566,9 +566,7 @@ fn transitive_private_change_stays_in_the_owning_unit() {
     let top_before = hash(&dir.join("obj/top.o"));
 
     let base = dir.join("src/base.loi");
-    let source = fs::read_to_string(&base)
-        .unwrap()
-        .replace("=> 1", "=> 3");
+    let source = fs::read_to_string(&base).unwrap().replace("=> 1", "=> 3");
     fs::write(&base, source).unwrap();
 
     let output = build_transitive(&dir, &[]);
@@ -615,7 +613,10 @@ fn corrupted_stage_cache_is_discarded_and_rebuilt() {
         fs::write(path, "{ this is not a cache entry").unwrap();
     }
 
-    let rebuild = run_loi(&dir, &["build", "a.loi", "-o", "app", "--rebuild", "--timings"]);
+    let rebuild = run_loi(
+        &dir,
+        &["build", "a.loi", "-o", "app", "--rebuild", "--timings"],
+    );
     assert_success(&rebuild);
     let report = stderr(&rebuild);
     assert!(

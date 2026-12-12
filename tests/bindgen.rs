@@ -305,8 +305,15 @@ fn bindgen_callback_parameters() {
         "bindgen failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let generated = fs::read_to_string(dir.join("callback.loi")).expect("generated file should exist");
-    assert!(generated.contains("callback() => void"), "missing void callback signature");
-    assert!(generated.contains("callback(i32, i32) => i32"), "missing compute callback signature");
+    let generated =
+        fs::read_to_string(dir.join("callback.loi")).expect("generated file should exist");
+    assert!(
+        generated.contains("callback() => void"),
+        "missing void callback signature"
+    );
+    assert!(
+        generated.contains("callback(i32, i32) => i32"),
+        "missing compute callback signature"
+    );
     let _ = fs::remove_dir_all(&dir);
 }

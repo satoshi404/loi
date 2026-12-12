@@ -1753,8 +1753,7 @@ impl<'a> Generator<'a> {
                     && self.is_place(base)
             }
             ExprKind::Call { callee, args, .. } => {
-                matches!(&callee.kind, ExprKind::Ident(name) if name == "deref")
-                    && args.len() == 1
+                matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") && args.len() == 1
             }
             _ => false,
         }
@@ -1811,8 +1810,7 @@ impl<'a> Generator<'a> {
                 ));
                 (steps, format!("*{pointer}"))
             }
-            ExprKind::Call { callee, args, .. }
-                if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
+            ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
             {
                 let arg = args.first().cloned();
                 match arg {
@@ -4183,8 +4181,7 @@ impl<'a> Generator<'a> {
                                 && let Some(suffix) = integer_suffix(&result_ty)
                             {
                                 let checked = matches!(op, BinaryOp::Div | BinaryOp::Mod)
-                                    || (is_signed_integer(&result_ty)
-                                        && self.checked_arithmetic);
+                                    || (is_signed_integer(&result_ty) && self.checked_arithmetic);
                                 if checked {
                                     format!(
                                         "loi_{helper}_{suffix}({left}, {right}, {}, {})",
@@ -4303,11 +4300,7 @@ impl<'a> Generator<'a> {
                     return Self::with_order(steps, code);
                 }
                 if source_ty.is_numeric() && target_ty.is_ptr() {
-                    let code = format!(
-                        "(({})(uintptr_t){})",
-                        self.c_type(&target_ty),
-                        values[0]
-                    );
+                    let code = format!("(({})(uintptr_t){})", self.c_type(&target_ty), values[0]);
                     return Self::with_order(steps, code);
                 }
                 if (source_ty.is_opaque() || source_ty.is_cstr() || source_ty.is_ptr())
@@ -5827,12 +5820,17 @@ fn function_body_pure(decl: &FunctionDecl, pure: &HashSet<String>) -> bool {
 }
 
 fn block_pure(block: &Block, pure: &HashSet<String>) -> bool {
-    block.statements.iter().all(|statement| stmt_pure(statement, pure))
+    block
+        .statements
+        .iter()
+        .all(|statement| stmt_pure(statement, pure))
 }
 
 fn stmt_pure(statement: &Stmt, pure: &HashSet<String>) -> bool {
     match &statement.kind {
-        StmtKind::Let { value: Some(value), .. } => expr_pure(value, pure),
+        StmtKind::Let {
+            value: Some(value), ..
+        } => expr_pure(value, pure),
         StmtKind::Let { value: None, .. } => true,
         StmtKind::Assign { .. } => false,
         StmtKind::Expr(expr) => expr_pure(expr, pure),
@@ -5848,15 +5846,11 @@ fn stmt_pure(statement: &Stmt, pure: &HashSet<String>) -> bool {
                     .map(|branch| else_branch_pure(branch, pure))
                     .unwrap_or(true)
         }
-        StmtKind::While { .. }
-        | StmtKind::ForRange { .. }
-        | StmtKind::ForEach { .. } => false,
+        StmtKind::While { .. } | StmtKind::ForRange { .. } | StmtKind::ForEach { .. } => false,
         StmtKind::Protect(block) => block_pure(block, pure),
         StmtKind::Region(block) => block_pure(block, pure),
         StmtKind::Unsafe(block) => block_pure(block, pure),
-        StmtKind::Guard { value, body, .. } => {
-            expr_pure(value, pure) && block_pure(body, pure)
-        }
+        StmtKind::Guard { value, body, .. } => expr_pure(value, pure) && block_pure(body, pure),
         StmtKind::Return(Some(value)) => expr_pure(value, pure),
         StmtKind::Return(None) | StmtKind::Continue | StmtKind::Break => true,
         StmtKind::Splice(_) => false,
@@ -5881,9 +5875,7 @@ fn expr_pure(expr: &Expr, pure: &HashSet<String>) -> bool {
         | ExprKind::Ident(_) => true,
         ExprKind::Member { base, .. } => expr_pure(base, pure),
         ExprKind::Unary { operand, .. } => expr_pure(operand, pure),
-        ExprKind::Binary { left, right, .. } => {
-            expr_pure(left, pure) && expr_pure(right, pure)
-        }
+        ExprKind::Binary { left, right, .. } => expr_pure(left, pure) && expr_pure(right, pure),
         ExprKind::Cast { expr, .. } | ExprKind::Move(expr) | ExprKind::Copy(expr) => {
             expr_pure(expr, pure)
         }
