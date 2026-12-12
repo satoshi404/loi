@@ -2021,7 +2021,18 @@ fn complete_source(source: &str, path: &Path, line: usize, column: usize, lib_di
         });
     }
     items.sort_by(|left, right| (left.kind, &left.label).cmp(&(right.kind, &right.label)));
-    items.truncate(50);
+    // Truncate to 50, but prioritize keywords (kind 14) within the limit
+    let mut truncated = Vec::new();
+    let mut keyword_count = 0;
+    for item in items {
+        if item.kind == 14 && keyword_count < 35 {
+            truncated.push(item);
+            keyword_count += 1;
+        } else if truncated.len() < 50 {
+            truncated.push(item);
+        }
+    }
+    let mut items = truncated;
     // The document path is not part of the answer, and leaving it in would make
     // identical buffers in different directories produce different JSON.
     let document = path.display().to_string();
@@ -2060,7 +2071,7 @@ fn lsp_info_source(
     let _ = std::io::stdout().flush();
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 struct SemanticCompletion {
     label: String,
     kind: u8,
@@ -6786,6 +6797,22 @@ fn hash_file_bytes(path: &Path) -> Option<String> {
     Some(format!("{hash:016x}"))
 }
 
+/// Convert an expression to a string for hashing/display purposes.
+fn expr_to_string(expr: &loi::ast::Expr) -> String {
+    use loi::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::Int(text) => text.clone(),
+        ExprKind::Float(text) => text.clone(),
+        ExprKind::Binary { op, left, right } => {
+            format!("({} {:?} {})", expr_to_string(left), op, expr_to_string(right))
+        }
+        ExprKind::Unary { op, operand } => {
+            format!("{:?}{}", op, expr_to_string(operand))
+        }
+        _ => format!("<expr:{}>", expr.span.line),
+    }
+}
+
 /// Span-free rendering of a Loi type. Spans are diagnostic metadata, so a
 /// whitespace edit must not look like an interface change.
 fn hash_type_text(ty: &loi::Type, out: &mut String) {
@@ -6801,6 +6828,12 @@ fn hash_type_text(ty: &loi::Type, out: &mut String) {
             out.push(']');
         }
         Type::Never(_) => out.push('!'),
+        Type::Array(array) => {
+            out.push('a');
+            hash_type_text(&array.element, out);
+            out.push(';');
+            out.push_str(&expr_to_string(&array.size));
+        }
         Type::Generic(name, args, _) => {
             out.push('g');
             out.push_str(name);

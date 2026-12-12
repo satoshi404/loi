@@ -7,6 +7,7 @@ pub mod bindings;
 pub mod checker;
 pub mod codegen;
 pub mod complete;
+pub mod completion_context;
 pub mod const_eval;
 pub mod diagnostic;
 pub mod expand;

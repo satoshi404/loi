@@ -453,6 +453,18 @@ impl<'a> ConstEvaluator<'a> {
                 self.instantiate_expr(base, env)?;
                 self.instantiate_expr(index, env)?;
             }
+            ExprKind::ArrayLiteral { kind, .. } => {
+                match kind {
+                    ArrayLiteralKind::Repeated(value, _) => {
+                        self.instantiate_expr(value, env)?;
+                    }
+                    ArrayLiteralKind::Explicit(elements) => {
+                        for element in elements {
+                            self.instantiate_expr(element, env)?;
+                        }
+                    }
+                }
+            }
             ExprKind::Unquote(_) => unreachable!("unquote is handled before this match"),
             ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -493,6 +505,8 @@ impl<'a> ConstEvaluator<'a> {
                 }
             }
             Type::Slice(element, _) => Some(Ty::Slice(Box::new(self.resolve_type(element)?))),
+            Type::Array(array) => Some(Ty::Array(Box::new(self.resolve_type(&array.element)?), 
+                const_int(&*array.size).unwrap_or(0) as u64)),
             Type::Never(_) => Some(Ty::Never),
             Type::Generic(_, _, _) | Type::Callback { .. } => None,
         }
@@ -872,6 +886,33 @@ impl<'a> ConstEvaluator<'a> {
                         expr.span,
                         "only slices and strings support indexing at compile time",
                     )),
+                }
+            }
+            ExprKind::ArrayLiteral { kind, .. } => {
+                match kind {
+                    ArrayLiteralKind::Repeated(value, size) => {
+                        let value = self.eval_expr_env(value, expected, env)?;
+                        let size = const_int(size)
+                            .ok_or_else(|| ConstError::new(size.span, "array size must be a compile-time integer"))?
+                            as usize;
+                        let element_ty = expected
+                            .and_then(|ty| match ty {
+                                Ty::Array(elem, _) => Some(elem.clone()),
+                                _ => None,
+                            })
+                            .unwrap_or_else(|| Box::new(value.ty()));
+                        let values = vec![value; size];
+                        Ok(ConstValue::Slice { element: *element_ty, values })
+                    }
+                    ArrayLiteralKind::Explicit(elements) => {
+                        let mut values = Vec::new();
+                        for element in elements {
+                            let value = self.eval_expr_env(element, expected, env)?;
+                            values.push(value);
+                        }
+                        let element_ty = values.first().map(|v| v.ty()).unwrap_or(Ty::Error);
+                        Ok(ConstValue::Slice { element: element_ty, values })
+                    }
                 }
             }
         }
@@ -2557,6 +2598,30 @@ fn validate_expr(
                 errors,
             );
         }
+        ExprKind::ArrayLiteral { kind, .. } => {
+            match kind {
+                ArrayLiteralKind::Repeated(value, _) => validate_expr(
+                    value,
+                    globals,
+                    choices,
+                    comptime_functions,
+                    all_functions,
+                    errors,
+                ),
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        validate_expr(
+                            element,
+                            globals,
+                            choices,
+                            comptime_functions,
+                            all_functions,
+                            errors,
+                        );
+                    }
+                }
+            }
+        }
         // Quoted statements are code data, not executed by the comptime flow.
         ExprKind::Quote(_) => {}
         ExprKind::Unquote(inner) => validate_expr(
@@ -2702,6 +2767,16 @@ fn check_expr_comptime(
             check_expr_comptime(index, evaluator, errors);
         }
         ExprKind::Comptime(inner) => check_expr_comptime(inner, evaluator, errors),
+        ExprKind::ArrayLiteral { kind, .. } => {
+            match kind {
+                ArrayLiteralKind::Repeated(value, _) => check_expr_comptime(value, evaluator, errors),
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        check_expr_comptime(element, evaluator, errors);
+                    }
+                }
+            }
+        }
         ExprKind::Quote(_) => {}
         ExprKind::Unquote(inner) => check_expr_comptime(inner, evaluator, errors),
         ExprKind::Int(_)
@@ -2711,6 +2786,94 @@ fn check_expr_comptime(
         | ExprKind::String(_)
         | ExprKind::Ident(_) => {}
     }
+}
+
+/// Evaluate a constant integer expression. Returns None if not a constant.
+fn const_int(expr: &Expr) -> Option<i128> {
+    match &expr.kind {
+        ExprKind::Int(text) => parse_integer_literal(text),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => Some(const_int(operand)?.saturating_neg()),
+        ExprKind::Binary { op, left, right } => {
+            let left = const_int(left)?;
+            let right = const_int(right)?;
+            match op {
+                BinaryOp::Add => Some(left.checked_add(right).unwrap_or(if right >= 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                BinaryOp::Sub => Some(left.checked_sub(right).unwrap_or(if right < 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                BinaryOp::Mul => Some(left.checked_mul(right).unwrap_or(
+                    if (left < 0) ^ (right < 0) {
+                        i128::MIN
+                    } else {
+                        i128::MAX
+                    },
+                )),
+                BinaryOp::Div => {
+                    if right == 0 {
+                        None
+                    } else {
+                        Some(
+                            left.checked_div(right)
+                                .unwrap_or(if (left < 0) ^ (right < 0) {
+                                    i128::MIN
+                                } else {
+                                    i128::MAX
+                                }),
+                        )
+                    }
+                }
+                BinaryOp::Mod => {
+                    if right == 0 {
+                        None
+                    } else {
+                        Some(left.checked_rem(right).unwrap_or(0))
+                    }
+                }
+                BinaryOp::BitAnd => Some(left & right),
+                BinaryOp::BitOr => Some(left | right),
+                BinaryOp::BitXor => Some(left ^ right),
+                BinaryOp::Shl => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shl(right as u32))
+                    }
+                }
+                BinaryOp::Shr => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shr(right as u32))
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
+/// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
+fn parse_integer_literal(text: &str) -> Option<i128> {
+    let text = text.replace('_', "");
+    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        (16, rest)
+    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+        (2, rest)
+    } else {
+        (10, text.as_str())
+    };
+    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
 }
 
 fn place_root(expr: &Expr) -> Option<String> {

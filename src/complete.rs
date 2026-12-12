@@ -6,6 +6,7 @@
 //! an LSP `CompletionItemKind` number and a short detail string. The language
 //! server converts these objects into `textDocument/completion` responses.
 
+use crate::completion_context::CompletionContext;
 use crate::token::TokenKind;
 
 /// LSP `CompletionItemKind` values used by the compiler.
@@ -48,8 +49,10 @@ pub fn completions(
 ) -> Vec<CompletionItem> {
     let tokens = crate::tokenize(source, filename).unwrap_or_default();
     let prefix = word_prefix(source, line, column);
+    let context = CompletionContext::identify(&tokens, source, line, column);
     let mut candidates = Vec::new();
 
+    // Always add keywords and intrinsics as fallback
     for keyword in KEYWORDS {
         push(
             &mut candidates,
@@ -71,6 +74,38 @@ pub fn completions(
         );
     }
 
+    // Context-specific completions
+    match context {
+        CompletionContext::NamespaceCompletion => {
+            // Namespace completion is handled by semantic-info, not here
+            // Fall through to scope completions for local declarations
+        }
+        CompletionContext::MemberCompletion => {
+            // Member completion needs type information - handled by semantic-info
+            // Fall through to scope completions
+        }
+        CompletionContext::TypeCompletion => {
+            // Type completion needs type information - handled by semantic-info
+            // Fall through to scope completions
+        }
+        CompletionContext::ImportCompletion => {
+            // Import completion is handled by semantic-info
+            // Fall through to scope completions
+        }
+        CompletionContext::FunctionArgumentCompletion => {
+            // Function argument completion needs signature info - handled by semantic-info
+            // Fall through to scope completions
+        }
+        CompletionContext::GenericCompletion => {
+            // Generic completion needs type info - handled by semantic-info
+            // Fall through to scope completions
+        }
+        CompletionContext::ScopeCompletion | CompletionContext::Unknown => {
+            // Regular scope completion - collect from tokens
+        }
+    }
+
+    // Collect local declarations from tokens (scope completion)
     for (index, token) in tokens.iter().enumerate() {
         let next = tokens.get(index + 1);
         let previous = index.checked_sub(1).and_then(|offset| tokens.get(offset));
@@ -176,6 +211,7 @@ pub fn completions(
         }
     }
 
+    // Filter by prefix and position
     candidates.retain(|candidate| {
         let declared_before = match (candidate.line, candidate.column) {
             (Some(declared_line), Some(declared_column)) => {
@@ -193,11 +229,21 @@ pub fn completions(
     candidates.sort_by(|left, right| {
         (left.item.kind, &left.item.label).cmp(&(right.item.kind, &right.item.label))
     });
-    candidates
-        .into_iter()
-        .take(50)
-        .map(|candidate| candidate.item)
-        .collect()
+
+    // Take top 50, but always include all keywords (they're canonical and few)
+    let mut result = Vec::new();
+    let mut keyword_count = 0;
+    for candidate in candidates {
+        if candidate.item.kind == KIND_KEYWORD {
+            result.push(candidate.item);
+            keyword_count += 1;
+        } else if result.len() < 50 {
+            result.push(candidate.item);
+        }
+    }
+    // If we have fewer than 50 non-keyword items, we can add more
+    // Keywords are always included since there are only ~30 of them
+    result
 }
 
 fn push(

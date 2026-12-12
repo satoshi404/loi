@@ -472,6 +472,16 @@ impl<'a> Monomorphizer<'a> {
                 }
             }
             ExprKind::Unquote(inner) => self.rewrite_expr(inner, mapping),
+            ExprKind::ArrayLiteral { kind, .. } => {
+                match kind {
+                    ArrayLiteralKind::Repeated(value, _) => self.rewrite_expr(value, mapping),
+                    ArrayLiteralKind::Explicit(elements) => {
+                        for element in elements {
+                            self.rewrite_expr(element, mapping);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -484,6 +494,13 @@ impl<'a> Monomorphizer<'a> {
             },
             Type::Slice(element, _) => {
                 Type::Slice(Box::new(self.rewrite_type(element, mapping)), span)
+            }
+            Type::Array(array) => {
+                Type::Array(ArrayType {
+                    element: Box::new(self.rewrite_type(&array.element, mapping)),
+                    size: array.size.clone(),
+                    span: array.span,
+                })
             }
             Type::Never(span) => Type::Never(*span),
             Type::Generic(name, args, _) => {
@@ -716,6 +733,7 @@ impl<'a> Monomorphizer<'a> {
                 .cloned()
                 .unwrap_or_else(|| name.clone()),
             Type::Never(_) => "!".to_string(),
+            Type::Array(array) => format!("[{}; {}]", self.type_display_source(&array.element), Self::expr_to_string(&array.size)),
             Type::Slice(element, _) => format!("[{}]", self.type_display_source(element)),
             Type::Generic(name, args, _) => {
                 let base = self
@@ -743,6 +761,109 @@ impl<'a> Monomorphizer<'a> {
                 format!("callback({rendered}) => {result}")
             }
         }
+    }
+
+    /// Convert an expression to a string for display purposes.
+    fn expr_to_string(expr: &Expr) -> String {
+        match &expr.kind {
+            ExprKind::Int(text) => text.clone(),
+            ExprKind::Float(text) => text.clone(),
+            ExprKind::Binary { op, left, right } => {
+                format!("({} {:?} {})", Self::expr_to_string(left), op, Self::expr_to_string(right))
+            }
+            ExprKind::Unary { op, operand } => {
+                format!("{:?}{}", op, Self::expr_to_string(operand))
+            }
+            _ => format!("<expr:{}>", expr.span.line),
+        }
+    }
+
+    /// Evaluate a constant integer expression. Returns None if not a constant.
+    fn const_int(expr: &Expr) -> Option<i128> {
+        match &expr.kind {
+            ExprKind::Int(text) => Self::parse_integer_literal(text),
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                operand,
+            } => Some(Self::const_int(operand)?.saturating_neg()),
+            ExprKind::Binary { op, left, right } => {
+                let left = Self::const_int(left)?;
+                let right = Self::const_int(right)?;
+                match op {
+                    BinaryOp::Add => Some(left.checked_add(right).unwrap_or(if right >= 0 {
+                        i128::MAX
+                    } else {
+                        i128::MIN
+                    })),
+                    BinaryOp::Sub => Some(left.checked_sub(right).unwrap_or(if right < 0 {
+                        i128::MAX
+                    } else {
+                        i128::MIN
+                    })),
+                    BinaryOp::Mul => Some(left.checked_mul(right).unwrap_or(
+                        if (left < 0) ^ (right < 0) {
+                            i128::MIN
+                        } else {
+                            i128::MAX
+                        },
+                    )),
+                    BinaryOp::Div => {
+                        if right == 0 {
+                            None
+                        } else {
+                            Some(
+                                left.checked_div(right)
+                                    .unwrap_or(if (left < 0) ^ (right < 0) {
+                                        i128::MIN
+                                    } else {
+                                        i128::MAX
+                                    }),
+                            )
+                        }
+                    }
+                    BinaryOp::Mod => {
+                        if right == 0 {
+                            None
+                        } else {
+                            Some(left.checked_rem(right).unwrap_or(0))
+                        }
+                    }
+                    BinaryOp::BitAnd => Some(left & right),
+                    BinaryOp::BitOr => Some(left | right),
+                    BinaryOp::BitXor => Some(left ^ right),
+                    BinaryOp::Shl => {
+                        if !(0..128).contains(&right) {
+                            None
+                        } else {
+                            Some(left.wrapping_shl(right as u32))
+                        }
+                    }
+                    BinaryOp::Shr => {
+                        if !(0..128).contains(&right) {
+                            None
+                        } else {
+                            Some(left.wrapping_shr(right as u32))
+                        }
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
+    /// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
+    fn parse_integer_literal(text: &str) -> Option<i128> {
+        let text = text.replace('_', "");
+        let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+            (16, rest)
+        } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+            (2, rest)
+        } else {
+            (10, text.as_str())
+        };
+        i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
     }
 
     /// Validate declared constraints once the concrete type arguments are
@@ -827,6 +948,9 @@ impl<'a> Monomorphizer<'a> {
                 }
             }
             Type::Never(_) => Ty::Never,
+            Type::Array(array) => Ty::Array(Box::new(self.mono_ty(&array.element)), {
+                Self::const_int(&*array.size).unwrap_or(0) as u64
+            }),
             Type::Slice(element, _) => Ty::Slice(Box::new(self.mono_ty(element))),
             Type::Callback { params, result, .. } => Ty::Callback(CallbackSig {
                 params: params.iter().map(|param| self.mono_ty(param)).collect(),
@@ -870,6 +994,7 @@ impl<'a> Monomorphizer<'a> {
                 true
             }
             Type::Slice(_, _) | Type::Generic(..) => false,
+            Type::Array(_) => false,
         }
     }
 
@@ -877,6 +1002,109 @@ impl<'a> Monomorphizer<'a> {
     fn is_known_type(&self, name: &str) -> bool {
         self.named_interfaces.contains(name) || self.named_functions.contains(name)
     }
+}
+
+/// Convert an expression to a string for display purposes.
+fn expr_to_string(expr: &Expr) -> String {
+    match &expr.kind {
+        ExprKind::Int(text) => text.clone(),
+        ExprKind::Float(text) => text.clone(),
+        ExprKind::Binary { op, left, right } => {
+            format!("({} {:?} {})", expr_to_string(left), op, expr_to_string(right))
+        }
+        ExprKind::Unary { op, operand } => {
+            format!("{:?}{}", op, expr_to_string(operand))
+        }
+        _ => format!("<expr:{}>", expr.span.line),
+    }
+}
+
+/// Evaluate a constant integer expression. Returns None if not a constant.
+fn const_int(expr: &Expr) -> Option<i128> {
+    match &expr.kind {
+        ExprKind::Int(text) => parse_integer_literal(text),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => Some(const_int(operand)?.saturating_neg()),
+        ExprKind::Binary { op, left, right } => {
+            let left = const_int(left)?;
+            let right = const_int(right)?;
+            match op {
+                BinaryOp::Add => Some(left.checked_add(right).unwrap_or(if right >= 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                BinaryOp::Sub => Some(left.checked_sub(right).unwrap_or(if right < 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                BinaryOp::Mul => Some(left.checked_mul(right).unwrap_or(
+                    if (left < 0) ^ (right < 0) {
+                        i128::MIN
+                    } else {
+                        i128::MAX
+                    },
+                )),
+                BinaryOp::Div => {
+                    if right == 0 {
+                        None
+                    } else {
+                        Some(
+                            left.checked_div(right)
+                                .unwrap_or(if (left < 0) ^ (right < 0) {
+                                    i128::MIN
+                                } else {
+                                    i128::MAX
+                                }),
+                        )
+                    }
+                }
+                BinaryOp::Mod => {
+                    if right == 0 {
+                        None
+                    } else {
+                        Some(left.checked_rem(right).unwrap_or(0))
+                    }
+                }
+                BinaryOp::BitAnd => Some(left & right),
+                BinaryOp::BitOr => Some(left | right),
+                BinaryOp::BitXor => Some(left ^ right),
+                BinaryOp::Shl => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shl(right as u32))
+                    }
+                }
+                BinaryOp::Shr => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shr(right as u32))
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
+/// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
+fn parse_integer_literal(text: &str) -> Option<i128> {
+    let text = text.replace('_', "");
+    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        (16, rest)
+    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+        (2, rest)
+    } else {
+        (10, text.as_str())
+    };
+    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
 }
 
 /// The mangled name of `base<args>`.
@@ -895,6 +1123,7 @@ fn type_mangle(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
         Type::Never(_) => "never".to_string(),
+        Type::Array(array) => format!("array_{}_{}", type_mangle(&array.element), expr_to_string(&array.size)),
         Type::Slice(element, _) => format!("slice_{}", type_mangle(element)),
         Type::Generic(name, args, _) => instantiation_name(name, args),
         Type::Callback { params, result, .. } => {
@@ -930,6 +1159,7 @@ fn type_display(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
         Type::Never(_) => "!".to_string(),
+        Type::Array(array) => format!("[{}; {}]", type_display(&array.element), expr_to_string(&array.size)),
         Type::Slice(element, _) => format!("[{}]", type_display(element)),
         Type::Generic(name, args, _) => instantiation_display(name, args),
         Type::Callback { params, result, .. } => {

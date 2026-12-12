@@ -591,6 +591,7 @@ impl Lexer {
             '[' => TokenKind::LBracket,
             ']' => TokenKind::RBracket,
             ',' => TokenKind::Comma,
+            ';' => TokenKind::Semi,
             ':' => TokenKind::Colon,
             '.' => TokenKind::Dot,
             '+' => TokenKind::Plus,

@@ -1516,6 +1516,18 @@ impl Checker {
                 }
             }
             Type::Slice(element, _) => Ty::Slice(Box::new(self.resolve_type(element))),
+            Type::Array(array) => {
+                let element = self.resolve_type(&array.element);
+                let size = const_int(&array.size)
+                    .ok_or_else(|| self.error(array.size.span, "array size must be a compile-time integer"))
+                    .unwrap_or(0);
+                if size <= 0 {
+                    self.error(array.size.span, "array size must be positive");
+                    Ty::Error
+                } else {
+                    Ty::Array(Box::new(element), size as u64)
+                }
+            }
             Type::Callback { params, result, .. } => {
                 Ty::Callback(self.resolve_callback_sig(params, result.as_deref()))
             }
@@ -1578,6 +1590,15 @@ impl Checker {
                 }
             }
             Type::Slice(element, _) => Ty::Slice(Box::new(self.resolve_type_pure(element))),
+            Type::Array(array) => {
+                let element = self.resolve_type_pure(&array.element);
+                let size = const_int(&array.size).unwrap_or(0);
+                if size <= 0 {
+                    Ty::Error
+                } else {
+                    Ty::Array(Box::new(element), size as u64)
+                }
+            }
             Type::Callback { params, result, .. } => {
                 let params = params
                     .iter()
@@ -1619,6 +1640,9 @@ impl Checker {
                 }
                 _ => false,
             };
+        }
+        if matches!(expected, Ty::Array(_, _)) {
+            return types::array_assignable(expected, actual);
         }
         types::assignable(expected, actual)
     }
@@ -3160,6 +3184,10 @@ impl Checker {
                 element_type,
                 elements,
             } => self.check_slice_literal(element_type.as_ref(), elements, expr.span),
+            ExprKind::ArrayLiteral {
+                element_type,
+                kind,
+            } => self.check_array_literal(element_type.as_ref(), kind, expr.span),
             ExprKind::Ident(name) => match self.lookup(name) {
                 Some(var) => {
                     let ty = var.ty.clone();
@@ -3530,6 +3558,79 @@ impl Checker {
         }
 
         Ty::Slice(Box::new(element_ty))
+    }
+
+    /// Type-check `[value; N]` or `[T: a, b, c]` (array literal).
+    fn check_array_literal(
+        &mut self,
+        element_type: Option<&Type>,
+        kind: &ArrayLiteralKind,
+        span: Span,
+    ) -> Ty {
+        match kind {
+            ArrayLiteralKind::Repeated(value, size) => {
+                // `[value; N]` - repeated value
+                let size_val = const_int(size)
+                    .ok_or_else(|| self.error(size.span, "array size must be a compile-time integer"))
+                    .unwrap_or(0);
+                if size_val <= 0 {
+                    self.error(size.span, "array size must be positive");
+                    return Ty::Error;
+                }
+                
+                let expected = element_type
+                    .as_ref()
+                    .map(|ty| self.resolve_type(ty))
+                    .unwrap_or(Ty::Error);
+                
+                let actual = self.check_expr(value);
+                if !self.assignable_expr(&expected, &actual, value) {
+                    self.error(
+                        value.span,
+                        format!("array element has type {actual}, expected {expected}"),
+                    );
+                }
+                self.check_literal_range(value, &expected);
+                self.reject_implicit_copy(value, &actual);
+                
+                Ty::Array(Box::new(expected), size_val as u64)
+            }
+            ArrayLiteralKind::Explicit(elements) => {
+                // `[T: a, b, c]` - explicit elements
+                let expected = element_type
+                    .as_ref()
+                    .map(|ty| self.resolve_type(ty))
+                    .unwrap_or(Ty::Error);
+                
+                let Ty::Array(elem_ty, array_size) = &expected else {
+                    self.error(span, "expected array type");
+                    return Ty::Error;
+                };
+                
+                if elements.len() != *array_size as usize {
+                    self.error(
+                        span,
+                        format!("array literal has {} elements, but array type requires {}", 
+                            elements.len(), array_size),
+                    );
+                    return Ty::Error;
+                }
+                
+                for element in elements {
+                    let actual = self.check_expr(element);
+                    if !self.assignable_expr(elem_ty, &actual, element) {
+                        self.error(
+                            element.span,
+                            format!("array element has type {actual}, expected {elem_ty}"),
+                        );
+                    }
+                    self.check_literal_range(element, elem_ty);
+                    self.reject_implicit_copy(element, &actual);
+                }
+                
+                expected
+            }
+        }
     }
 
     /// Type of the base of a member/index access. Places are read through
@@ -5235,6 +5336,13 @@ impl Checker {
                 Ty::Slice(Box::new(element))
             }
             ExprKind::InterfaceLiteral { name, .. } => Ty::Named(name.clone()),
+            ExprKind::ArrayLiteral { element_type, .. } => {
+                let element = element_type
+                    .as_ref()
+                    .map(|ty| self.resolve_type_pure(ty))
+                    .unwrap_or(Ty::Error);
+                Ty::Array(Box::new(element), 0) // Size not known in type-only scan
+            }
             ExprKind::Cast { ty, .. } => self.resolve_type_pure(ty),
             ExprKind::Unary { operand, .. } => self.scan_expr_ty(operand, locals),
             ExprKind::Binary { op, left, .. } => match op {
@@ -5376,6 +5484,7 @@ impl Checker {
     fn check_index(&mut self, base: &Ty, index: &Expr, index_ty: &Ty, span: Span) -> Ty {
         let element = match base {
             Ty::Slice(element) => (**element).clone(),
+            Ty::Array(element, _) => (**element).clone(),
             Ty::Error => Ty::Error,
             other => {
                 self.error(span, format!("cannot index type {other}"));
@@ -5388,11 +5497,9 @@ impl Checker {
                 format!("index must be an integer, found {index_ty}"),
             );
         }
-        // A negative slice index can never be valid. The runtime helper would
-        // catch it as a huge `size_t` and abort, but a compile-time diagnostic
-        // is clearer and does not depend on the runtime check.
+        // A negative slice/array index can never be valid.
         if const_int(index).is_some_and(|value| value < 0) {
-            self.error(index.span, "slice index cannot be negative");
+            self.error(index.span, "index cannot be negative");
         }
 
         element
@@ -5841,6 +5948,24 @@ impl Checker {
                     self.collect_value_regions(element, regions);
                 }
             }
+            ExprKind::ArrayLiteral { kind, .. } => {
+                match kind {
+                    ArrayLiteralKind::Repeated(value, _) => {
+                        let value_ty = self.scan_expr_ty(value, &HashMap::new());
+                        if self.type_contains_slice(&value_ty)
+                            && let Some(region) = self.current_protect_region()
+                        {
+                            regions.push(region);
+                        }
+                        self.collect_value_regions(value, regions);
+                    }
+                    ArrayLiteralKind::Explicit(elements) => {
+                        for element in elements {
+                            self.collect_value_regions(element, regions);
+                        }
+                    }
+                }
+            }
             ExprKind::Comptime(inner) => self.collect_value_regions(inner, regions),
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {}
         }
@@ -5962,6 +6087,18 @@ impl Checker {
             ExprKind::SliceLiteral { elements, .. } => {
                 for element in elements {
                     self.collect_value_views(element, loans);
+                }
+            }
+            ExprKind::ArrayLiteral { kind, .. } => {
+                match kind {
+                    ArrayLiteralKind::Repeated(value, _) => {
+                        self.collect_value_views(value, loans);
+                    }
+                    ArrayLiteralKind::Explicit(elements) => {
+                        for element in elements {
+                            self.collect_value_views(element, loans);
+                        }
+                    }
                 }
             }
             ExprKind::Move(value) => self.collect_value_views(value, loans),
@@ -6310,6 +6447,7 @@ impl Checker {
     fn type_contains_slice_inner(&self, ty: &Ty, visited: &mut HashSet<String>) -> bool {
         match ty {
             Ty::Slice(_) => true,
+            Ty::Array(element, _) => self.type_contains_slice_inner(element, visited),
             Ty::Named(name) => {
                 if !visited.insert(name.clone()) {
                     return false;
@@ -6727,6 +6865,24 @@ fn scan_expr_effects(
             }
             borrowed
         }
+        ExprKind::ArrayLiteral { kind, .. } => {
+            let mut borrowed = BTreeSet::new();
+            match kind {
+                ArrayLiteralKind::Repeated(value, _) => {
+                    borrowed.extend(scan_expr_effects(
+                        checker, ctx, value, depth, scan, locals,
+                    ));
+                }
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        borrowed.extend(scan_expr_effects(
+                            checker, ctx, element, depth, scan, locals,
+                        ));
+                    }
+                }
+            }
+            borrowed
+        }
         ExprKind::Unary { operand, .. } => {
             scan_expr_effects(checker, ctx, operand, depth, scan, locals)
         }
@@ -7125,6 +7281,18 @@ fn collect_accesses(expr: &Expr, accesses: &mut Vec<(String, String)>) {
                 collect_accesses(element, accesses);
             }
         }
+        ExprKind::ArrayLiteral { kind, .. } => {
+            match kind {
+                ArrayLiteralKind::Repeated(value, _) => {
+                    collect_accesses(value, accesses);
+                }
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        collect_accesses(element, accesses);
+                    }
+                }
+            }
+        }
         ExprKind::Comptime(inner) => collect_accesses(inner, accesses),
         ExprKind::Int(_)
         | ExprKind::Float(_)
@@ -7195,6 +7363,18 @@ fn collect_direct_reads(
         ExprKind::SliceLiteral { elements, .. } => {
             for element in elements {
                 collect_direct_reads(element, read_params, reads);
+            }
+        }
+        ExprKind::ArrayLiteral { kind, .. } => {
+            match kind {
+                ArrayLiteralKind::Repeated(value, _) => {
+                    collect_direct_reads(value, read_params, reads);
+                }
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        collect_direct_reads(element, read_params, reads);
+                    }
+                }
             }
         }
         ExprKind::InterfaceLiteral { fields, .. } => {

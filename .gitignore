@@ -14,6 +14,9 @@ __pycache__/
 *.o
 *.loi-stamp
 *.log
+*.loi-cache
+
+loi.lock
 
 /windows_playground/
 # Transient language-server staging files must never be committed.

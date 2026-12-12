@@ -206,33 +206,66 @@ impl Parser {
             || self.at(TokenKind::Pure)
             || self.at(TokenKind::Io)
             || self.at(TokenKind::Alloc)
+            || self.at(TokenKind::Protect)
+            || self.at(TokenKind::Unsafe)
         {
             let mut comptime = false;
+            let mut comptime_protect = false;
             let mut pure = false;
             let mut io = false;
             let mut allocates = false;
+            let mut protect = false;
+            let mut unsafe_ = false;
             while self.at(TokenKind::Comptime)
                 || self.at(TokenKind::Pure)
                 || self.at(TokenKind::Io)
                 || self.at(TokenKind::Alloc)
+                || self.at(TokenKind::Protect)
+                || self.at(TokenKind::Unsafe)
             {
                 match self.current().kind {
-                    TokenKind::Comptime => comptime = true,
+                    TokenKind::Comptime => {
+                        if self.peek_kind(1) == TokenKind::Protect {
+                            comptime_protect = true;
+                            self.advance(); // consume 'comptime'
+                            self.advance(); // consume 'protect'
+                        } else {
+                            comptime = true;
+                        }
+                    }
                     TokenKind::Pure => pure = true,
                     TokenKind::Io => io = true,
                     TokenKind::Alloc => allocates = true,
+                    TokenKind::Protect => protect = true,
+                    TokenKind::Unsafe => unsafe_ = true,
                     _ => {}
                 }
-                self.advance();
+                if !matches!(
+                    self.current().kind,
+                    TokenKind::Comptime
+                        | TokenKind::Pure
+                        | TokenKind::Io
+                        | TokenKind::Alloc
+                        | TokenKind::Protect
+                        | TokenKind::Unsafe
+                ) {
+                    // If we consumed comptime+protect as a pair, we already advanced twice
+                    if !(comptime_protect && self.at(TokenKind::Flow)) {
+                        self.advance();
+                    }
+                }
             }
             if !self.at(TokenKind::Flow) {
                 return Err(self.error_current("expected 'flow' after effect modifier"));
             }
             let mut decl = self.parse_function(visibility, span, with_attrs)?;
             decl.comptime = comptime;
+            decl.comptime_protect = comptime_protect;
             decl.pure = pure;
             decl.io = io;
             decl.allocates = allocates;
+            decl.protect = protect;
+            decl.unsafe_ = unsafe_;
             Ok(Item::Function(decl))
         } else if self.at(TokenKind::Shape) {
             Ok(Item::Interface(
@@ -622,8 +655,11 @@ impl Parser {
             name,
             type_params,
             comptime: false,
+            comptime_protect: false,
             pure: false,
             io: false,
+            protect: false,
+            unsafe_: false,
             allocates: false,
             params,
             return_type,
@@ -666,8 +702,11 @@ impl Parser {
             name,
             type_params,
             comptime: false,
+            comptime_protect: false,
             pure: false,
             io: false,
+            protect: false,
+            unsafe_: false,
             allocates: false,
             params,
             return_type,
@@ -821,9 +860,22 @@ impl Parser {
     fn parse_type(&mut self) -> ParseResult<Type> {
         let start = self.span_here();
         if self.matches(TokenKind::LBracket) {
+            // Could be a slice `[T]` or a fixed array `[T; N]`
             let element = self.parse_type()?;
-            self.expect(TokenKind::RBracket, "']'")?;
-            Ok(Type::Slice(Box::new(element), self.through_last(start)))
+            if self.matches(TokenKind::Semi) {
+                // Fixed array: `[T; N]`
+                let size = self.parse_expression()?;
+                self.expect(TokenKind::RBracket, "']'")?;
+                Ok(Type::Array(ArrayType {
+                    element: Box::new(element),
+                    size: Box::new(size),
+                    span: self.through_last(start),
+                }))
+            } else {
+                // Slice: `[T]`
+                self.expect(TokenKind::RBracket, "']'")?;
+                Ok(Type::Slice(Box::new(element), self.through_last(start)))
+            }
         } else if self.matches(TokenKind::Bang) {
             Ok(Type::Never(self.through_last(start)))
         } else {
@@ -1902,12 +1954,37 @@ impl Parser {
         false
     }
 
-    /// Parse `[a, b]` or the explicit `[T: a, b]` / `[T:]` form.
+    /// Parse `[a, b]`, `[T: a, b]`, `[T:]`, `[value; N]`, or `[T: a, b, c]` (array).
     fn parse_slice_literal(&mut self, span: Span) -> ParseResult<Expr> {
         self.expect(TokenKind::LBracket, "'['")?;
 
-        // Explicit form `[T: a, b]`. Try a type followed by ':' and backtrack
-        // if the brackets actually hold an inferred element list.
+        // Check if this is an array literal with repeated value: `[value; N]`
+        // We need to peek ahead to see if there's a semicolon after an expression.
+        let saved = self.position;
+        let saved_splits = self.splits.len();
+        
+        // Try to parse an expression first
+        if let Ok(value) = self.parse_expression() {
+            if self.matches(TokenKind::Semi) {
+                // This is `[value; N]` - array literal with repeated value
+                let size = self.parse_expression()?;
+                self.expect(TokenKind::RBracket, "']'")?;
+                return Ok(Expr::new(
+                    ExprKind::ArrayLiteral {
+                        element_type: None,
+                        kind: ArrayLiteralKind::Repeated(Box::new(value), Box::new(size)),
+                    },
+                    self.through_last(span),
+                ));
+            }
+            // Not a repeated array, restore and try other forms
+            self.restore_speculation(saved, saved_splits);
+        } else {
+            self.restore_speculation(saved, saved_splits);
+        }
+
+        // Explicit form `[T: a, b]` or `[T: a, b, c]` (array). 
+        // Try a type followed by ':' and backtrack if the brackets actually hold an inferred element list.
         let saved = self.position;
         let saved_splits = self.splits.len();
         let typed = match self.parse_type() {
@@ -1915,14 +1992,38 @@ impl Parser {
             _ => None,
         };
         if let Some(element_type) = typed {
-            let elements = self.parse_element_list(TokenKind::RBracket, "slice literal")?;
-            return Ok(Expr::new(
-                ExprKind::SliceLiteral {
-                    element_type: Some(element_type),
-                    elements,
-                },
-                self.through_last(span),
-            ));
+            // Check if the type is an array type `[T; N]`
+            if let Type::Array(array_type) = &element_type {
+                // Array type: `[T: a, b, c]` with explicit elements
+                let elements = self.parse_element_list(TokenKind::RBracket, "array literal")?;
+                // Verify count matches array size
+                if let Some(expected_size) = const_int(&*array_type.size) {
+                    let expected = expected_size as usize;
+                    if elements.len() != expected {
+                        return Err(self.error_current(format!(
+                            "array literal has {} elements, but array type requires {}",
+                            elements.len(), expected
+                        )));
+                    }
+                }
+                return Ok(Expr::new(
+                    ExprKind::ArrayLiteral {
+                        element_type: Some(element_type),
+                        kind: ArrayLiteralKind::Explicit(elements),
+                    },
+                    self.through_last(span),
+                ));
+            } else {
+                // Slice type: `[T: a, b]` or `[T:]`
+                let elements = self.parse_element_list(TokenKind::RBracket, "slice literal")?;
+                return Ok(Expr::new(
+                    ExprKind::SliceLiteral {
+                        element_type: Some(element_type),
+                        elements,
+                    },
+                    self.through_last(span),
+                ));
+            }
         }
         self.restore_speculation(saved, saved_splits);
 
@@ -2118,4 +2219,99 @@ fn split_qualified_identifier(token: &Token) -> Vec<ImportName> {
         column += part.chars().count() + 2;
     }
     segments
+}
+
+/// Evaluate an integer expression made only of literals, unary negation and
+/// the arithmetic operators. Results beyond `i128` are saturated, which keeps
+/// them outside the range of every supported integer type. Division or
+/// remainder by a constant zero returns `None`; the checker reports that
+/// separately at the operator. Any non-constant expression returns `None`.
+fn const_int(expr: &Expr) -> Option<i128> {
+    match &expr.kind {
+        ExprKind::Int(text) => parse_integer_literal(text),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            operand,
+        } => Some(const_int(operand)?.saturating_neg()),
+        ExprKind::Binary { op, left, right } => {
+            let left = const_int(left)?;
+            let right = const_int(right)?;
+            match op {
+                BinaryOp::Add => Some(left.checked_add(right).unwrap_or(if right >= 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                BinaryOp::Sub => Some(left.checked_sub(right).unwrap_or(if right < 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                BinaryOp::Mul => Some(left.checked_mul(right).unwrap_or(
+                    if (left < 0) ^ (right < 0) {
+                        i128::MIN
+                    } else {
+                        i128::MAX
+                    },
+                )),
+                BinaryOp::Div => {
+                    if right == 0 {
+                        None
+                    } else {
+                        Some(
+                            left.checked_div(right)
+                                .unwrap_or(if (left < 0) ^ (right < 0) {
+                                    i128::MIN
+                                } else {
+                                    i128::MAX
+                                }),
+                        )
+                    }
+                }
+                BinaryOp::Mod => {
+                    if right == 0 {
+                        None
+                    } else {
+                        // The only overflow is `i128::MIN % -1`, whose value is
+                        // mathematically zero.
+                        Some(left.checked_rem(right).unwrap_or(0))
+                    }
+                }
+                BinaryOp::BitAnd => Some(left & right),
+                BinaryOp::BitOr => Some(left | right),
+                BinaryOp::BitXor => Some(left ^ right),
+                BinaryOp::Shl => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shl(right as u32))
+                    }
+                }
+                BinaryOp::Shr => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shr(right as u32))
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
+/// and binary (`0b`/`0B`) prefixes. Underscores are ignored. Returns `i128::MAX`
+/// on parse failure so the value is out of range of every supported type.
+fn parse_integer_literal(text: &str) -> Option<i128> {
+    let text = text.replace('_', "");
+    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        (16, rest)
+    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+        (2, rest)
+    } else {
+        (10, text.as_str())
+    };
+    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
 }

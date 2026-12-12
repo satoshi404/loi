@@ -47,6 +47,8 @@ pub enum Ty {
     Ptr(Box<Ty>),
     /// A slice type, written `[T]`.
     Slice(Box<Ty>),
+    /// A fixed-size array type, written `[T; N]`.
+    Array(Box<Ty>, u64),
     /// The type of an unsuffixed integer literal before coercion.
     IntLiteral,
     /// The type of an unsuffixed float literal before coercion.
@@ -229,6 +231,10 @@ impl Ty {
         matches!(self, Ty::Ptr(_))
     }
 
+    pub fn is_array(&self) -> bool {
+        matches!(self, Ty::Array(_, _))
+    }
+
     /// Whether the type is represented as an address at the C ABI boundary:
     /// `opaque`, `cstr`, `callback` and `ptr<T>`.
     pub fn is_pointer_like(&self) -> bool {
@@ -242,6 +248,22 @@ impl Ty {
     pub fn pointee(&self) -> Option<&Ty> {
         match self {
             Ty::Ptr(inner) => Some(inner),
+            _ => None,
+        }
+    }
+
+    /// The element type of an array, if this is an array.
+    pub fn array_element(&self) -> Option<&Ty> {
+        match self {
+            Ty::Array(inner, _) => Some(inner),
+            _ => None,
+        }
+    }
+
+    /// The size of an array, if this is an array.
+    pub fn array_size(&self) -> Option<u64> {
+        match self {
+            Ty::Array(_, size) => Some(*size),
             _ => None,
         }
     }
@@ -298,6 +320,7 @@ impl fmt::Display for Ty {
             Ty::CStr => write!(f, "cstr"),
             Ty::Ptr(inner) => write!(f, "ptr<{inner}>"),
             Ty::Slice(element) => write!(f, "[{element}]"),
+            Ty::Array(element, size) => write!(f, "[{element}; {size}]"),
             Ty::Code => write!(f, "Code"),
             Ty::IntLiteral => write!(f, "integer literal"),
             Ty::FloatLiteral => write!(f, "float literal"),
@@ -385,6 +408,7 @@ fn comparison_caps_inner(
         Ty::Ptr(_) => ComparisonCaps::IDENTITY,
         Ty::Callback(_) | Ty::Void | Ty::Never | Ty::Error | Ty::Code => ComparisonCaps::NONE,
         Ty::Slice(element) => comparison_caps_inner(element, env, visited),
+        Ty::Array(element, _) => comparison_caps_inner(element, env, visited),
         Ty::Named(name) => {
             let key = format!("shape:{name}");
             if !visited.insert(key.clone()) {
@@ -476,6 +500,16 @@ pub fn assignable(expected: &Ty, actual: &Ty) -> bool {
     match actual {
         Ty::IntLiteral => expected.is_numeric(),
         Ty::FloatLiteral => expected.is_float(),
+        _ => false,
+    }
+}
+
+/// Check if an array type is assignable to another array type.
+pub fn array_assignable(expected: &Ty, actual: &Ty) -> bool {
+    match (expected, actual) {
+        (Ty::Array(exp_elem, exp_size), Ty::Array(act_elem, act_size)) => {
+            exp_size == act_size && assignable(exp_elem, act_elem)
+        }
         _ => false,
     }
 }

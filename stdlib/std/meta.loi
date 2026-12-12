@@ -1,0 +1,257 @@
+//! Compile-time helpers: static assertions, size and alignment arithmetic, and
+//! reusable code templates built on `comptime`, `quote` and `splice`.
+//!
+//! Re-exported by `stdlib/std.loi`; import this file directly for a narrow build.
+//! Everything here is pure Loi. Nothing allocates and nothing needs `protect`.
+//!
+//! ```loi
+//! import "stdlib/std/meta.loi"
+//!
+//! // Static assertion: the build fails if the condition is false.
+//! BUFFER: u64 <- comptime kib(4)
+//! CHECK_BUFFER_ALIGNED: i32 <- comptime static_assert(is_pow2(BUFFER))
+//!
+//! // Code template: expands into the caller before type checking.
+//! flow set_volume
+//!     <- value: i32
+//! {
+//!     splice ensure_range(0, 100)
+//! }
+//! ```
+//!
+//! Limits of the language today, so the names below do not promise more:
+//! a failed `static_assert` is reported as `division by zero` at the line inside
+//! `static_assert`, naming the global that holds the check, because comptime has no
+//! way to raise a custom message yet. A code template cannot take a variable name
+//! as an argument: it reads a variable called `value` in the flow that splices it.
+// ---------------------------------------------------------------------------
+// Static assertions
+// ---------------------------------------------------------------------------
+/// Compile-time assertion. Use it as the initializer of a global:
+/// `CHECK_NAME: i32 <- comptime static_assert(condition)`.
+/// A true condition yields `1`; a false one stops the build with
+/// `division by zero` pointing at this flow and the name of the global.
+/// Give the global a name that says what was expected.
+open comptime flow static_assert
+    <- condition: bool
+    => i32
+{
+    mut flag: i32 <- 0
+    if condition {
+        flag = 1
+    }
+    => 1 / flag
+}
+
+/// Compile-time assertion that two `u64` values are equal.
+open comptime flow static_assert_eq_u64
+    <- actual: u64
+    <- expected: u64
+    => i32
+{
+    => static_assert(actual == expected)
+}
+
+/// Compile-time assertion that `low <= value <= high`.
+open comptime flow static_assert_in_range_u64
+    <- value: u64
+    <- low: u64
+    <- high: u64
+    => i32
+{
+    => static_assert(value >= low and value <= high)
+}
+
+// ---------------------------------------------------------------------------
+// Sizes
+// ---------------------------------------------------------------------------
+/// `n` kibibytes as a byte count.
+open comptime flow kib
+    <- n: u64
+    => u64
+{
+    => n * 1024
+}
+
+/// `n` mebibytes as a byte count.
+open comptime flow mib
+    <- n: u64
+    => u64
+{
+    => n * 1024 * 1024
+}
+
+/// `n` gibibytes as a byte count.
+open comptime flow gib
+    <- n: u64
+    => u64
+{
+    => n * 1024 * 1024 * 1024
+}
+
+// ---------------------------------------------------------------------------
+// Bits and alignment
+// ---------------------------------------------------------------------------
+/// True when `x` is a power of two. Zero is not a power of two.
+open comptime flow is_pow2
+    <- x: u64
+    => bool
+{
+    => x != 0 and x & x - 1 == 0
+}
+
+/// A value with only bit `n` set. `n` must be below 64.
+open comptime flow bit_at
+    <- n: u64
+    => u64
+{
+    => 1 << n
+}
+
+/// The `n` lowest bits set. `n` may be 0 through 64.
+open comptime flow low_mask
+    <- n: u64
+    => u64
+{
+    if n >= 64 {
+        zero: u64 <- 0
+        => ~zero
+    }
+    => (1 << n) - 1
+}
+
+/// Number of bits set in `x`.
+open comptime flow popcount_u64
+    <- x: u64
+    => u64
+{
+    mut rest: u64 <- x
+    mut count: u64 <- 0
+    while rest != 0 {
+        count += rest & 1
+        rest >>= 1
+    }
+    => count
+}
+
+/// Floor of the base-2 logarithm. `ilog2(1)` and `ilog2(0)` are both `0`.
+open comptime flow ilog2
+    <- x: u64
+    => u64
+{
+    mut rest: u64 <- x
+    mut result: u64 <- 0
+    while rest > 1 {
+        rest >>= 1
+        result += 1
+    }
+    => result
+}
+
+/// Rounds `value` up to a multiple of `align`, which must be a power of two.
+open comptime flow align_up
+    <- value: u64
+    <- align: u64
+    => u64
+{
+    => value + align - 1 & ~(align - 1)
+}
+
+/// Rounds `value` down to a multiple of `align`, which must be a power of two.
+open comptime flow align_down
+    <- value: u64
+    <- align: u64
+    => u64
+{
+    => value & ~(align - 1)
+}
+
+/// True when `value` is a multiple of `align`, which must be a power of two.
+open comptime flow is_aligned
+    <- value: u64
+    <- align: u64
+    => bool
+{
+    => value & align - 1 == 0
+}
+
+/// Packs four byte values into a `u32`, first byte in the lowest bits. Loi has no
+/// character literals, so a file magic such as "RIFF" is written with its numeric
+/// bytes: `fourcc(82, 73, 70, 70)`.
+open comptime flow fourcc
+    <- a: u32
+    <- b: u32
+    <- c: u32
+    <- d: u32
+    => u32
+{
+    => a | b << 8 | c << 16 | d << 24
+}
+
+// ---------------------------------------------------------------------------
+// Code templates
+//
+// Each template expands, at the `splice` site, into a check that reads a variable
+// named `value`. `unquote` turns the template's constant arguments into literals.
+// A failed check stops the program with `panic`.
+// ---------------------------------------------------------------------------
+/// `splice ensure_range(low, high)`: panics unless `low <= value <= high`.
+open comptime flow ensure_range
+    <- low: i32
+    <- high: i32
+    => Code
+{
+    => quote {
+    if value < unquote(low) or value > unquote(high) {
+        panic("value out of range")
+    }
+}
+}
+
+/// `splice ensure_below(limit)`: panics unless `value < limit`.
+open comptime flow ensure_below
+    <- limit: i32
+    => Code
+{
+    => quote {
+    if value >= unquote(limit) {
+        panic("value is not below the limit")
+    }
+}
+}
+
+/// `splice ensure_positive()`: panics unless `value > 0`.
+open comptime flow ensure_positive
+    => Code
+{
+    => quote {
+    if value <= 0 {
+        panic("value must be positive")
+    }
+}
+}
+
+/// `splice ensure_nonzero()`: panics when `value` is zero.
+open comptime flow ensure_nonzero
+    => Code
+{
+    => quote {
+    if value == 0 {
+        panic("value must not be zero")
+    }
+}
+}
+
+/// `splice ensure_multiple_of(n)`: panics unless `value` is a multiple of `n`.
+/// `n` must not be zero.
+open comptime flow ensure_multiple_of
+    <- n: i32
+    => Code
+{
+    => quote {
+    if value % unquote(n) != 0 {
+        panic("value is not a multiple of the required step")
+    }
+}
+}
+

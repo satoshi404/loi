@@ -324,6 +324,9 @@ impl Resolver<'_> {
                 }
             }
             Type::Slice(element, _) => self.ty(element),
+            Type::Array(array) => {
+                self.ty(&mut array.element);
+            }
             Type::Callback { params, result, .. } => {
                 for param in params {
                     self.ty(param);
@@ -404,6 +407,16 @@ impl Resolver<'_> {
             ExprKind::Index { base, index } => {
                 self.expr(base);
                 self.expr(index);
+            }
+            ExprKind::ArrayLiteral { kind, .. } => {
+                match kind {
+                    ArrayLiteralKind::Repeated(value, _) => self.expr(value),
+                    ArrayLiteralKind::Explicit(elements) => {
+                        for element in elements {
+                            self.expr(element);
+                        }
+                    }
+                }
             }
             ExprKind::Int(_)
             | ExprKind::Float(_)

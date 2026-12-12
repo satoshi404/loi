@@ -1,6 +1,94 @@
 use std::collections::HashMap;
 use std::fmt;
 
+/// Evaluate a constant integer expression. Returns None if not a constant.
+fn const_int(expr: &crate::ast::Expr) -> Option<i128> {
+    match &expr.kind {
+        crate::ast::ExprKind::Int(text) => parse_integer_literal(text),
+        crate::ast::ExprKind::Unary {
+            op: crate::ast::UnaryOp::Neg,
+            operand,
+        } => Some(const_int(operand)?.saturating_neg()),
+        crate::ast::ExprKind::Binary { op, left, right } => {
+            let left = const_int(left)?;
+            let right = const_int(right)?;
+            match op {
+                crate::ast::BinaryOp::Add => Some(left.checked_add(right).unwrap_or(if right >= 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                crate::ast::BinaryOp::Sub => Some(left.checked_sub(right).unwrap_or(if right < 0 {
+                    i128::MAX
+                } else {
+                    i128::MIN
+                })),
+                crate::ast::BinaryOp::Mul => Some(left.checked_mul(right).unwrap_or(
+                    if (left < 0) ^ (right < 0) {
+                        i128::MIN
+                    } else {
+                        i128::MAX
+                    },
+                )),
+                crate::ast::BinaryOp::Div => {
+                    if right == 0 {
+                        None
+                    } else {
+                        Some(
+                            left.checked_div(right)
+                                .unwrap_or(if (left < 0) ^ (right < 0) {
+                                    i128::MIN
+                                } else {
+                                    i128::MAX
+                                }),
+                        )
+                    }
+                }
+                crate::ast::BinaryOp::Mod => {
+                    if right == 0 {
+                        None
+                    } else {
+                        Some(left.checked_rem(right).unwrap_or(0))
+                    }
+                }
+                crate::ast::BinaryOp::BitAnd => Some(left & right),
+                crate::ast::BinaryOp::BitOr => Some(left | right),
+                crate::ast::BinaryOp::BitXor => Some(left ^ right),
+                crate::ast::BinaryOp::Shl => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shl(right as u32))
+                    }
+                }
+                crate::ast::BinaryOp::Shr => {
+                    if !(0..128).contains(&right) {
+                        None
+                    } else {
+                        Some(left.wrapping_shr(right as u32))
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
+/// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
+fn parse_integer_literal(text: &str) -> Option<i128> {
+    let text = text.replace('_', "");
+    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        (16, rest)
+    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+        (2, rest)
+    } else {
+        (10, text.as_str())
+    };
+    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Reg(pub u32);
 
@@ -497,6 +585,11 @@ fn ast_type_to_ir(ty: &crate::ast::Type) -> Result<IrType, String> {
             Ok(IrType::Slice(Box::new(elem_ty)))
         }
         crate::ast::Type::Never(_) => Ok(IrType::Void),
+        crate::ast::Type::Array(array) => {
+            let elem_ty = ast_type_to_ir(&array.element)?;
+            let size = const_int(&*array.size).unwrap_or(0) as u64;
+            Ok(IrType::Array(Box::new(elem_ty), size))
+        }
         crate::ast::Type::Generic(name, args, _) if name == "ptr" => {
             let inner = match args.first() {
                 Some(inner) => ast_type_to_ir(inner)?,

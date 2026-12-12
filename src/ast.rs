@@ -83,6 +83,8 @@ pub enum Direction {
 pub enum Type {
     Named(String, Span),
     Slice(Box<Type>, Span),
+    /// Fixed-size array `[T; N]`.
+    Array(ArrayType),
     /// The never type `!`.
     Never(Span),
     /// A generic instantiation such as `Vec<i32>`. It is resolved to a
@@ -110,6 +112,16 @@ impl Type {
         Self::Slice(Box::new(element), span)
     }
 
+    /// A fixed-size array type without an explicit source span.
+    pub fn array(element: Type, size: Expr) -> Self {
+        let span = element.span();
+        Self::Array(ArrayType {
+            element: Box::new(element),
+            size: Box::new(size),
+            span,
+        })
+    }
+
     /// A generic type without a source span, for synthesized types and tests.
     pub fn generic(name: impl Into<String>, args: Vec<Type>) -> Self {
         Self::Generic(name.into(), args, Span::default())
@@ -121,6 +133,7 @@ impl Type {
             Self::Named(_, span) | Self::Slice(_, span) | Self::Generic(_, _, span) => *span,
             Self::Never(span) => *span,
             Self::Callback { span, .. } => *span,
+            Self::Array(array) => array.span,
         }
     }
 }
@@ -133,6 +146,7 @@ impl PartialEq for Type {
         match (self, other) {
             (Self::Named(left, _), Self::Named(right, _)) => left == right,
             (Self::Slice(left, _), Self::Slice(right, _)) => left == right,
+            (Self::Array(left), Self::Array(right)) => left == right,
             (Self::Generic(left_name, left_args, _), Self::Generic(right_name, right_args, _)) => {
                 left_name == right_name && left_args == right_args
             }
@@ -326,6 +340,20 @@ pub struct GlobalDecl {
     pub with_attrs: Option<WithBlock>,
 }
 
+/// A fixed-size array type `[T; N]`.
+#[derive(Debug, Clone, Eq, Serialize, Deserialize)]
+pub struct ArrayType {
+    pub element: Box<Type>,
+    pub size: Box<Expr>,
+    pub span: Span,
+}
+
+impl PartialEq for ArrayType {
+    fn eq(&self, other: &Self) -> bool {
+        self.element == other.element
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InterfaceDecl {
     pub span: Span,
@@ -415,12 +443,18 @@ pub struct FunctionDecl {
     /// True for `comptime flow`: the body must be pure and is evaluated at
     /// compile time when called from a constant context.
     pub comptime: bool,
+    /// True for `comptime protect flow`: runs at compile time with a temporary arena.
+    pub comptime_protect: bool,
     /// True for `pure flow`: the body is side-effect-free (no alloc, io,
     /// or mutable global state) and may be reordered/cached by backends.
     pub pure: bool,
     /// True for `io flow`: performs I/O.
     pub io: bool,
-    /// True for `alloc flow`: allocates memory.
+    /// True for `protect flow`: uses the caller's protect region for allocations.
+    pub protect: bool,
+    /// True for `unsafe flow`: requires explicit unsafe block at call site.
+    pub unsafe_: bool,
+    /// True for `alloc flow`: allocates memory (legacy, implied by protect).
     pub allocates: bool,
     pub params: Vec<Param>,
     pub return_type: Option<Type>,
@@ -612,6 +646,14 @@ pub struct Expr {
     pub span: Span,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ArrayLiteralKind {
+    /// `[value; N]` - repeated value
+    Repeated(Box<Expr>, Box<Expr>),
+    /// `[T: a, b, c]` - explicit elements with count matching type
+    Explicit(Vec<Expr>),
+}
+
 impl Expr {
     pub fn new(kind: ExprKind, span: Span) -> Self {
         Self { kind, span }
@@ -633,6 +675,12 @@ pub enum ExprKind {
     SliceLiteral {
         element_type: Option<Type>,
         elements: Vec<Expr>,
+    },
+    /// `[T; N]` - fixed-size array literal. Either repeated `[value; N]` or
+    /// explicit `[T: a, b, c]` with exact count.
+    ArrayLiteral {
+        element_type: Option<Type>,
+        kind: ArrayLiteralKind,
     },
     InterfaceLiteral {
         name: String,

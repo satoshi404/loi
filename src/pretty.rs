@@ -58,6 +58,7 @@ pub fn format_type(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
         Type::Never(_) => "!".to_string(),
+        Type::Array(array) => format!("[{}; {}]", format_type(&array.element), expr_to_string(&array.size)),
         Type::Slice(element, _) => format!("[{}]", format_type(element)),
         Type::Generic(name, args, _) => format!(
             "{name}<{}>",
@@ -74,6 +75,21 @@ pub fn format_type(ty: &Type) -> String {
                 None => format!("callback({params})"),
             }
         }
+    }
+}
+
+/// Convert an expression to a string for display purposes.
+fn expr_to_string(expr: &Expr) -> String {
+    match &expr.kind {
+        ExprKind::Int(text) => text.clone(),
+        ExprKind::Float(text) => text.clone(),
+        ExprKind::Binary { op, left, right } => {
+            format!("({} {:?} {})", expr_to_string(left), op, expr_to_string(right))
+        }
+        ExprKind::Unary { op, operand } => {
+            format!("{:?}{}", op, expr_to_string(operand))
+        }
+        _ => format!("<expr:{}>", expr.span.line),
     }
 }
 
@@ -955,6 +971,22 @@ fn expr_str(expr: &Expr, parent_precedence: u8) -> String {
         }
         ExprKind::Copy(value) => {
             let text = format!("clone({})", expr_str(value, 0));
+            parenthesize(text, PREC_ATOM, parent_precedence)
+        }
+        ExprKind::ArrayLiteral { kind, .. } => {
+            let text = match kind {
+                ArrayLiteralKind::Repeated(value, size) => {
+                    format!("[{}; {}]", expr_str(value, 0), expr_to_string(size))
+                }
+                ArrayLiteralKind::Explicit(elements) => {
+                    let elements = elements
+                        .iter()
+                        .map(|element| expr_str(element, 0))
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("[{elements}]")
+                }
+            };
             parenthesize(text, PREC_ATOM, parent_precedence)
         }
         ExprKind::Member { base, field } => {
