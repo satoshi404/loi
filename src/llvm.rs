@@ -149,7 +149,7 @@ pub fn generate_llvm_ir_with_subset(
         )
     })?;
     let expanded =
-        crate::attributes::filter_program(&expanded, &crate::attributes::CfgSet::host());
+        crate::attributes::filter_program(&expanded, crate::attributes::active_cfg());
     let mut expanded = expanded;
     expanded.items.retain(|item| {
         !matches!(item, ast::Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))

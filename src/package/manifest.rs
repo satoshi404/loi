@@ -33,6 +33,10 @@ pub struct Manifest {
     /// Minimum Loi version required.
     #[serde(default)]
     pub loi_version: String,
+    /// Default `@cfg(feature = "...")` names for this project. `loi build` and
+    /// `loi make` enable them unless `--no-default-features` is passed.
+    #[serde(default)]
+    pub features: Vec<String>,
     /// Dependencies.
     #[serde(default)]
     pub dependencies: BTreeMap<String, DependencySpec>,
@@ -239,6 +243,16 @@ impl Manifest {
                 "    .loi_version = \"{}\",\n",
                 escape_string(&self.loi_version)
             ));
+        }
+        if !self.features.is_empty() {
+            out.push_str("    .features = .{");
+            for (i, feature) in self.features.iter().enumerate() {
+                if i > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&format!("\"{}\"", escape_string(feature)));
+            }
+            out.push_str("},\n");
         }
 
         if !self.dependencies.is_empty() {

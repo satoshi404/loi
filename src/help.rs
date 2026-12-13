@@ -54,6 +54,8 @@ pub fn help_for_option(topic: &str) -> Option<&'static str> {
         "--obj-dir" => Some(OBJ_DIR),
         "--c-source" => Some(C_SOURCE),
         "--auto-c-source" => Some(AUTO_C_SOURCE),
+        "--feature" => Some(FEATURE),
+        "--no-default-features" => Some(NO_DEFAULT_FEATURES),
         "--timings" => Some(TIMINGS),
         "--explain" => Some(EXPLAIN),
         "--graph" => Some(GRAPH),
@@ -712,6 +714,41 @@ About:
 
 Example:
     loi build main.loi --graph -o main 2> graph.dot
+"#;
+
+const FEATURE: &str = r#"loi --feature — Enable a @cfg feature
+
+USAGE:
+    loi build FILE --feature NAME [--feature NAME]...
+    loi check FILE --feature NAME
+    loi make --feature NAME
+
+About:
+    Enable one name for `@cfg(feature = "NAME")`. Repeatable. A declaration
+    whose feature is not enabled is removed before name resolution, so its
+    body and imports are not checked. The enabled set is part of the build
+    cache fingerprint, so switching features rebuilds the affected objects.
+    `loi make` passes the set to the build script and its child builds in
+    LOI_FEATURES.
+
+Example:
+    loi build main.loi --feature network -o main
+    loi make --feature network
+"#;
+
+const NO_DEFAULT_FEATURES: &str = r#"loi --no-default-features — Disable project default features
+
+USAGE:
+    loi build FILE --no-default-features
+    loi make --no-default-features
+
+About:
+    Skip the default `@cfg` features declared in the project manifest
+    (`loi.zon` or `loi.toml`: `features = ["network"]`). Only the names given
+    with --feature stay enabled.
+
+Example:
+    loi build main.loi --no-default-features
 "#;
 
 const WHY: &str = r#"loi --why — Explain why one module rebuilt or was reused

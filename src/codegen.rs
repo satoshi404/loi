@@ -98,7 +98,7 @@ pub fn generate_c_with_source(
     let program = prepare_codegen_program(program)?;
     // Remove declarations whose `@cfg` does not match the host before
     // monomorphization so no instance of an inactive declaration is emitted.
-    let program = crate::attributes::filter_program(&program, &crate::attributes::CfgSet::host());
+    let program = crate::attributes::filter_program(&program, crate::attributes::active_cfg());
     let program = monomorphize_for_codegen(&program)?;
     generate_c_prepared(&program, source_map_path, source_file, checked_arithmetic)
 }
@@ -138,7 +138,7 @@ pub fn generate_c_prepared(
         .any(|item| matches!(item, Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl)))
         .then(|| without_code_templates(program));
     let program = stripped.as_ref().unwrap_or(program);
-    let filtered = crate::attributes::filter_program(program, &crate::attributes::CfgSet::host());
+    let filtered = crate::attributes::filter_program(program, crate::attributes::active_cfg());
     let program = &filtered;
     Generator::new(program, source_map_path, None)
         .with_source_file(source_file)
@@ -199,7 +199,7 @@ pub fn generate_header_prepared(
 ) -> Result<String, CodegenError> {
     validate_c_symbols(program)?;
     let guard = header_path.map(header_guard);
-    let filtered = crate::attributes::filter_program(program, &crate::attributes::CfgSet::host());
+    let filtered = crate::attributes::filter_program(program, crate::attributes::active_cfg());
     Generator::new(&filtered, source_map_path, None).generate_header(guard.as_deref())
 }
 

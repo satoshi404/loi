@@ -340,10 +340,12 @@ Rules:
 - `@calling_convention("stdcall")` lowers to `__attribute__((stdcall))` in C and
   `x86_stdcallcc` in LLVM. `"C"` and `"system"` are the platform default. A
   target that cannot represent the convention is reported by the backend.
-- `@entry(console)` is the default when the flow is `main`. `@entry(windows_gui)`
-  is validated and reported as a warning on a non-Windows host; the generated
-  Windows subsystem flags and `WinMain` startup wrapper are not emitted yet, so
-  do not depend on a GUI executable from this release.
+- `@entry(kind)` marks the program entry point and is only accepted on a flow
+  named `main`. On any other flow the checker reports an error, so the
+  attribute never sits on a declaration without effect.
+- `@entry(console)` is the only implemented kind. `@entry(windows_gui)` is
+  rejected with an error: the Windows subsystem flag and the `WinMain` startup
+  wrapper are not emitted yet.
 
 #### Conditional compilation with `@cfg`
 
@@ -374,15 +376,28 @@ open flow connect {
   one survives.
 - `@cfg` is not a textual preprocessor. There is no `#define`, no token
   substitution and no textual `#if`.
-- `@cfg(feature = "...")` is inert unless the build enables that feature.
-  Feature wiring for `loi make` is not implemented in this release; all
-  feature conditions are false.
+- `@cfg(feature = "...")` is true only when the build enables that feature.
+  `loi build`, `loi check`, `loi gen`, `loi test` and `loi make` accept
+  `--feature NAME` (repeatable) and `--no-default-features`:
+
+  ```sh
+  loi build main.loi --feature network
+  loi make --feature network --no-default-features
+  ```
+
+- Default features come from the project manifest (`loi.zon` or `loi.toml` in
+  the working directory): `features = ["network"]`. `--no-default-features`
+  drops them. `loi make` passes the resolved set to the build script and its
+  child builds through `LOI_FEATURES` and `LOI_NO_DEFAULT_FEATURES`.
+- The build cache fingerprint includes the enabled feature set, so switching
+  features rebuilds the affected objects instead of reusing stale ones.
 - A `comptime if` expression that selects imports or declarations is not
   implemented. Use `@cfg` for target selection.
 
 The module-interface fingerprint (the build cache) includes the attributes on
 every visible declaration, so changing `@export_name`, `@calling_convention`,
-`@entry`, `@packed` or a codegen hint invalidates dependent modules.
+`@entry`, `@packed` or a codegen hint invalidates dependent modules. The enabled
+feature set is also part of the build fingerprint.
 
 The LSP suggests attribute names after `@` with a short description.
 

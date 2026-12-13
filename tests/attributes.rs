@@ -179,11 +179,25 @@ fn rejects_invalid_entry_kind() {
 }
 
 #[test]
-fn rejects_multiple_entry_points() {
+fn rejects_entry_outside_main() {
     assert_error(
-        "@entry(console)\nopen flow main => i32 {\n    => 0\n}\n\n@entry(console)\nflow other => i32 {\n    => 0\n}\n",
-        "multiple '@entry' flows",
+        "@entry(console)\nflow other => i32 {\n    => 0\n}\n",
+        "'@entry' is only allowed on 'main'",
     );
+}
+
+#[test]
+fn rejects_windows_gui_entry_as_unimplemented() {
+    assert_error(
+        "@entry(windows_gui)\nopen flow main => i32 {\n    => 0\n}\n",
+        "'@entry(windows_gui)' is not implemented yet",
+    );
+}
+
+#[test]
+fn console_entry_on_main_emits_the_c_entry() {
+    let c = generated("@entry(console)\nopen flow main => i32 {\n    => 0\n}\n");
+    assert!(c.contains("int main(void)"), "missing C entry point");
 }
 
 #[test]
@@ -266,6 +280,107 @@ fn inactive_cfg_feature_is_removed() {
     assert!(
         diagnostics.iter().all(|diagnostic| !diagnostic.is_error()),
         "@cfg(feature) must be inactive by default, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn feature_cfg_follows_the_enabled_feature_set() {
+    let source = "@cfg(feature = \"network\")\nflow connect => i32 {\n    => 1\n}\n\nflow main => i32 {\n    => 0\n}\n";
+    let program = parse_source(source);
+    let connect = program
+        .items
+        .iter()
+        .find(|item| matches!(item, loi::Item::Function(decl) if decl.name == "connect"))
+        .expect("connect flow");
+    let attrs = loi::attributes::item_attributes(connect);
+    let config = loi::attributes::CfgSet::host();
+    assert!(!loi::attributes::cfg_allows(attrs, &config));
+    let enabled = config.with_feature("network");
+    assert!(loi::attributes::cfg_allows(attrs, &enabled));
+}
+
+#[test]
+fn cli_feature_flag_controls_cfg_declarations() {
+    let exe = env!("CARGO_BIN_EXE_loi");
+    let dir = std::env::temp_dir().join(format!("loi-cfg-feature-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("main.loi");
+    std::fs::write(
+        &path,
+        "@cfg(feature = \"network\")\nflow connect => i32 {\n    => missing_name\n}\n\nflow main => i32 {\n    => 0\n}\n",
+    )
+    .expect("write source");
+
+    let off = std::process::Command::new(exe)
+        .arg("check")
+        .arg(&path)
+        .output()
+        .expect("run loi check");
+    assert!(
+        off.status.success(),
+        "without --feature the gated flow must stay inactive: {}",
+        String::from_utf8_lossy(&off.stderr)
+    );
+
+    let on = std::process::Command::new(exe)
+        .arg("check")
+        .arg(&path)
+        .arg("--feature")
+        .arg("network")
+        .output()
+        .expect("run loi check");
+    assert!(
+        !on.status.success(),
+        "with --feature the gated flow must be checked"
+    );
+    assert!(
+        String::from_utf8_lossy(&on.stderr).contains("missing_name"),
+        "expected the gated flow body error: {}",
+        String::from_utf8_lossy(&on.stderr)
+    );
+}
+
+#[test]
+fn cli_default_features_come_from_the_manifest() {
+    let exe = env!("CARGO_BIN_EXE_loi");
+    let dir = std::env::temp_dir().join(format!("loi-cfg-defaults-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(
+        dir.join("loi.toml"),
+        "name = \"demo\"\nversion = \"0.1.0\"\nfeatures = [\"network\"]\n",
+    )
+    .expect("write manifest");
+    let path = dir.join("main.loi");
+    std::fs::write(
+        &path,
+        "@cfg(feature = \"network\")\nflow connect => i32 {\n    => missing_name\n}\n\nflow main => i32 {\n    => 0\n}\n",
+    )
+    .expect("write source");
+
+    let with_default = std::process::Command::new(exe)
+        .arg("check")
+        .arg(&path)
+        .current_dir(&dir)
+        .output()
+        .expect("run loi check");
+    assert!(
+        !with_default.status.success(),
+        "the manifest default feature must be enabled"
+    );
+
+    let without_default = std::process::Command::new(exe)
+        .arg("check")
+        .arg(&path)
+        .arg("--no-default-features")
+        .current_dir(&dir)
+        .output()
+        .expect("run loi check");
+    assert!(
+        without_default.status.success(),
+        "--no-default-features must disable the manifest default: {}",
+        String::from_utf8_lossy(&without_default.stderr)
     );
 }
 

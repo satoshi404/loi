@@ -10,6 +10,7 @@
 //! as a declarative alias for the shape layout flag because it changes ABI.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
@@ -127,9 +128,36 @@ impl CfgSet {
         self
     }
 
+    /// Add every feature from an iterator of names.
+    pub fn with_features<I, S>(mut self, features: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.features.extend(features.into_iter().map(Into::into));
+        self
+    }
+
     pub fn has_feature(&self, feature: &str) -> bool {
         self.features.contains(feature)
     }
+}
+
+/// The `@cfg` set for this compiler process.
+///
+/// One process compiles for one target with one feature set, so the driver
+/// installs it once before the checker or a backend runs. Library callers that
+/// never install one see the plain host target with no features.
+static ACTIVE_CFG: OnceLock<CfgSet> = OnceLock::new();
+
+/// Install the `@cfg` set for this process. Later calls are ignored.
+pub fn install_cfg(cfg: CfgSet) {
+    let _ = ACTIVE_CFG.set(cfg);
+}
+
+/// The installed `@cfg` set, or the host default when none was installed.
+pub fn active_cfg() -> &'static CfgSet {
+    ACTIVE_CFG.get_or_init(CfgSet::host)
 }
 
 fn normalize_arch(arch: &str) -> String {
@@ -329,6 +357,13 @@ pub fn validate(attrs: &[Attribute], target: AttrTarget) -> Vec<AttrIssue> {
                     issues.push(AttrIssue::new(
                         attr.span,
                         "'@entry' takes exactly one argument",
+                    ));
+                }
+                if kind == Some(EntryKind::WindowsGui) {
+                    issues.push(AttrIssue::with_help(
+                        attr.span,
+                        "'@entry(windows_gui)' is not implemented yet",
+                        "use '@entry(console)' on 'main'; the Windows GUI subsystem is not emitted yet",
                     ));
                 }
             }

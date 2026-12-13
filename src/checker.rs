@@ -44,7 +44,7 @@ pub fn check_expanded(program: &Program) -> Vec<Diagnostic> {
     // `@cfg` declarations that do not match the host target are removed before
     // name resolution, so their bodies never produce unknown-name or type
     // errors on this target.
-    let filtered = crate::attributes::filter_program(program, &crate::attributes::CfgSet::host());
+    let filtered = crate::attributes::filter_program(program, crate::attributes::active_cfg());
     let program = &filtered;
     let (program, mono_errors, source_names) = crate::monomorphize::monomorphize_for_check(program);
     let has_mono_errors = !mono_errors.is_empty();
@@ -6628,7 +6628,7 @@ impl Checker {
     /// Validate `@attributes` on every declaration and check cross-declaration
     /// rules (one entry point, unique exported symbols).
     fn check_all_attributes(&mut self, program: &Program) {
-        use crate::attributes::{AttrTarget, CfgSet};
+        use crate::attributes::AttrTarget;
 
         let mut entry_span: Option<Span> = None;
         let mut entry_name: Option<String> = None;
@@ -6660,7 +6660,21 @@ impl Checker {
             };
 
             if crate::attributes::entry(&decl.attributes).is_some() {
-                if let Some(previous) = entry_span {
+                // `@entry` selects the program entry point. Only `main` is
+                // lowered as the entry symbol, so the attribute is rejected on
+                // any other flow instead of being accepted without effect.
+                if decl.name != "main" {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            format!(
+                                "'@entry' is only allowed on 'main', but it marks '{}'",
+                                decl.name
+                            ),
+                            decl.span,
+                        )
+                        .with_help("rename the flow to 'main' or remove the attribute"),
+                    );
+                } else if let Some(previous) = entry_span {
                     self.diagnostics.push(
                         Diagnostic::error(
                             format!(
@@ -6693,23 +6707,6 @@ impl Checker {
             }
         }
 
-        // `@entry(windows_gui)` needs a Windows target. Report it once so a
-        // user on another host does not silently get a console binary.
-        if CfgSet::host().os != "windows" {
-            for item in &program.items {
-                if let Item::Function(decl) = item {
-                    if matches!(
-                        crate::attributes::entry(&decl.attributes),
-                        Some(crate::attributes::EntryKind::WindowsGui)
-                    ) {
-                        self.diagnostics.push(Diagnostic::warning(
-                            "@entry(windows_gui) has no effect on this non-Windows host",
-                            decl.span,
-                        ));
-                    }
-                }
-            }
-        }
     }
 
     /// Validate `with { ... }` attributes on every declaration in the program.

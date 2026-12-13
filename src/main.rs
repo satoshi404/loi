@@ -95,6 +95,10 @@ GENERATE AND BUILD
       --cc-flag FLAG                      pass a flag to cc/ar; repeatable
       --obj-dir DIR                       put objects and headers in DIR;
                                           forces the multi-object pipeline
+      --feature NAME                      enable a '@cfg(feature = "NAME")' name;
+                                          repeatable (build, gen, check, make, test)
+      --no-default-features               do not enable the project default
+                                          features declared in loi.zon
 
   FFI (build only):
       --c-source FILE                     link an explicit vendored C shim;
@@ -133,6 +137,24 @@ fn show_help(topic: Option<&str>) -> ! {
 
 fn main() {
     let mut options = Options::parse();
+
+    // One feature set per compiler process. `@cfg`, the checker, both backends
+    // and the build cache read it through `attributes::active_cfg`.
+    let no_default_features =
+        options.no_default_features || env_flag("LOI_NO_DEFAULT_FEATURES");
+    let features = resolve_features(&options, no_default_features);
+    loi::attributes::install_cfg(
+        loi::attributes::CfgSet::host().with_features(features.iter().cloned()),
+    );
+    // Every child build (`loi make`, `loi test`, `loi bind`) must compile with
+    // the same set, so publish it through the environment it inherits.
+    unsafe {
+        env::set_var("LOI_FEATURES", features.join(","));
+        env::set_var(
+            "LOI_NO_DEFAULT_FEATURES",
+            if no_default_features { "1" } else { "0" },
+        );
+    }
 
     if options.mode == "init" {
         init_project(&options.paths[0]);
@@ -537,6 +559,10 @@ struct Options {
     why: Option<String>,
     bind_check: bool,
     clean_packages: bool,
+    /// Enabled `@cfg(feature = "...")` names from `--feature`.
+    features: Vec<String>,
+    /// Disables the project default features declared in the manifest.
+    no_default_features: bool,
     // Add command flags
     add_path: Option<String>,
     add_git: Option<String>,
@@ -605,6 +631,8 @@ impl Options {
         let mut why = None;
         let mut bind_check = false;
         let mut clean_packages = false;
+        let mut features: Vec<String> = Vec::new();
+        let mut no_default_features = false;
         let mut add_path = None;
         let mut add_git = None;
         let mut add_branch = None;
@@ -892,6 +920,25 @@ impl Options {
                 }
                 "--check" => {
                     bind_check = true;
+                }
+                "--feature" => {
+                    index += 1;
+                    let Some(value) = args.get(index) else {
+                        eprintln!("loi: '--feature' requires a name");
+                        process::exit(2);
+                    };
+                    if value.is_empty() {
+                        eprintln!("loi: '--feature' requires a non-empty name");
+                        process::exit(2);
+                    }
+                    features.push(value.clone());
+                }
+                "--no-default-features" => {
+                    if no_default_features {
+                        eprintln!("loi: '--no-default-features' specified more than once");
+                        process::exit(2);
+                    }
+                    no_default_features = true;
                 }
                 "--path" => {
                     index += 1;
@@ -1199,6 +1246,17 @@ impl Options {
             eprintln!("loi: '--packages' is only supported by 'clean'");
             process::exit(2);
         }
+        if (!features.is_empty() || no_default_features)
+            && !matches!(
+                mode.as_str(),
+                "build" | "gen" | "check" | "make" | "test"
+            )
+        {
+            eprintln!(
+                "loi: '--feature' and '--no-default-features' are only supported by 'build', 'gen', 'check', 'make' and 'test'"
+            );
+            process::exit(2);
+        }
 
         if output.is_some() && !matches!(mode.as_str(), "gen" | "build" | "clean") {
             eprintln!("loi: '-o' is only supported by 'gen', 'build' and 'clean'");
@@ -1385,6 +1443,8 @@ impl Options {
             why,
             bind_check,
             clean_packages,
+            features,
+            no_default_features,
             add_path,
             add_git,
             add_branch,
@@ -1580,6 +1640,54 @@ fn toolchain_lib_dir() -> Option<PathBuf> {
 /// Compile `build.loi` with this compiler, then execute it with the variables
 /// the Loi runner needs. Build semantics live in `stdlib/build.loi`; this driver
 /// only locates files, forwards environment variables and relays exit codes.
+/// Feature names for `@cfg(feature = "...")` in this process.
+///
+/// Defaults come from `features = ["..."]` in the project manifest (`loi.zon`
+/// or `loi.toml`). `--no-default-features` drops them. `--feature` names are
+/// added, and so are the names in `LOI_FEATURES`, which `loi make` sets for the
+/// child builds that `build.loi` starts.
+fn resolve_features(options: &Options, no_default: bool) -> Vec<String> {
+    let mut features = Vec::new();
+    if !no_default {
+        features.extend(project_default_features());
+    }
+    features.extend(options.features.iter().cloned());
+    if let Ok(value) = env::var("LOI_FEATURES") {
+        for part in value.split(',') {
+            let part = part.trim();
+            if !part.is_empty() {
+                features.push(part.to_string());
+            }
+        }
+    }
+    features.sort();
+    features.dedup();
+    features
+}
+
+fn env_flag(name: &str) -> bool {
+    match env::var(name) {
+        Ok(value) => !value.is_empty() && value != "0",
+        Err(_) => false,
+    }
+}
+
+/// Read the project default features from the manifest in the working
+/// directory. A missing or invalid manifest contributes nothing.
+fn project_default_features() -> Vec<String> {
+    for name in ["loi.zon", "loi.toml"] {
+        let path = Path::new(name);
+        if !path.is_file() {
+            continue;
+        }
+        match loi::package::Manifest::read(path) {
+            Ok(manifest) => return manifest.features,
+            Err(_) => return Vec::new(),
+        }
+    }
+    Vec::new()
+}
+
 fn make_project() {
     let script = Path::new("build.loi");
     if !script.is_file() {
@@ -7326,6 +7434,19 @@ fn build_config_hash(
 ) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     mix_compiler_identity(&mut hash);
+    // `@cfg(feature = "...")` changes which declarations exist, so a different
+    // feature set must invalidate every cached object.
+    let mut features = loi::attributes::active_cfg()
+        .features
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    features.sort();
+    for feature in features {
+        mix(&mut hash, b"feature:");
+        mix(&mut hash, feature.as_bytes());
+        mix(&mut hash, b"\0");
+    }
     mix_path(&mut hash, primary);
     mix_path(&mut hash, output);
     if let Some(obj_dir) = obj_dir {

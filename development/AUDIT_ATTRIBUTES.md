@@ -90,8 +90,7 @@ a parser/checker path and a test; a field on the AST is not evidence.
   - `CfgSet`/`cfg_allows`/`filter_program` for `@cfg`;
   - `usage_warnings` for `@deprecated` and `@nodiscard`.
 - `Checker::check_all_attributes` validates every declaration, enforces a single
-  `@entry` and unique `@export_name` values, and warns about
-  `@entry(windows_gui)` on a non-Windows host.
+  `@entry` on `main` only, and enforces unique `@export_name` values.
 - `check_expanded` filters `@cfg` before monomorphization and appends usage
   warnings.
 - `@cfg` is also filtered at the C and LLVM entry points so the
@@ -110,10 +109,27 @@ a parser/checker path and a test; a field on the AST is not evidence.
   `declare`.
 - LSP: `@` returns only attribute names, with a one-line detail.
 
-### Cache
+### Entry point
 
-- `module_interface_hash` now hashes every declaration's `@attributes`, so
-  ABI-affecting edits invalidate dependents.
+- `@entry` is not decorative. On a flow whose name is not `main` the checker
+  reports an error, so the attribute never sits on a declaration that the
+  backend ignores. `@entry(console)` on `main` is the supported form.
+- `@entry(windows_gui)` is a validation error until the `WinMain` wrapper and
+  subsystem flag exist; it is never accepted as a silent no-op.
+
+### Features and the cache
+
+- One `CfgSet` per process: `attributes::install_cfg` is called by the `loi`
+  driver and `active_cfg` is read by the checker and both backends, so
+  `check`, `gen` and `build` agree on `@cfg`.
+- `--feature NAME` (repeatable) and `--no-default-features` are accepted by
+  `build`, `gen`, `check`, `make` and `test`. Default features come from
+  `features = ["..."]` in `loi.zon`/`loi.toml`.
+- `loi make` passes the resolved set to the build script and its child builds
+  through `LOI_FEATURES` and `LOI_NO_DEFAULT_FEATURES`.
+- `build_config_hash` mixes the sorted feature set, so switching features
+  invalidates every cached object; `module_interface_hash` still hashes every
+  declaration's `@attributes`, so ABI-affecting edits invalidate dependents.
 
 ## Not implemented (documented, not simulated)
 
@@ -122,14 +138,13 @@ a parser/checker path and a test; a field on the AST is not evidence.
   branch before checking. Implementing it correctly needs a pre-resolution
   branch evaluator plus inactive-branch AST retention; `@cfg` covers the target
   selection use case meanwhile.
-- **Feature wiring in `loi make`** (`--feature`, `--no-default-features`).
-  `@cfg(feature = "...")` is parsed, validated and evaluated against a set that
-  is currently empty, so every feature condition is false. Default/optional
-  feature declarations and dependency resolution are untouched.
+- **Per-dependency feature selection.** Features are a project-level set; the
+  package manifest does not yet turn a dependency's optional features on or
+  off.
 - **Windows GUI startup wrapper and linker subsystem.** `@entry(windows_gui)`
-  is parsed and validated, and warns on a non-Windows host, but the C backend
-  does not yet emit a `WinMain` wrapper or pass `/SUBSYSTEM:WINDOWS` to the
-  linker. Do not claim a GUI executable.
+  is rejected with an error, because the C backend does not yet emit a
+  `WinMain` wrapper or pass `/SUBSYSTEM:WINDOWS` to the linker. Do not claim a
+  GUI executable.
 - **Target-specific calling-convention validation** (e.g. `stdcall` only on
   32-bit x86 Windows). The vocabulary is validated; the backend emits the
   attribute and the C compiler/linker reports incompatibility.
@@ -138,7 +153,7 @@ a parser/checker path and a test; a field on the AST is not evidence.
 
 ## Tests
 
-New `tests/attributes.rs` (31 tests) covers parser shapes, checker validation,
+New `tests/attributes.rs` (36 tests) covers parser shapes, checker validation,
 deprecation/nodiscard warnings, `@cfg` activity/inactivity and branch
 collision, C emission of inline/noinline/cold/packed/export_name/stdcall, a
 strict C11 compile of the generated code, an `-O0` link of an `@inline` flow,
@@ -156,5 +171,5 @@ Regression runs in this session:
 | `tests/codegen.rs` | 120 passed |
 | `tests/completion.rs` | 17 passed |
 | `tests/lsp.rs` | 19 passed |
-| `tests/attributes.rs` | 31 passed |
+| `tests/attributes.rs` | 36 passed |
 | `tests/llvm.rs` | 61 passed, 3 environment failures (no `clang` in the sandbox) |

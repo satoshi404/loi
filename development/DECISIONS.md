@@ -8,6 +8,7 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
+| 2026-12-13 | `@cfg(feature)` is wired to `--feature`/`--no-default-features` (defaults from the manifest `features`), to `LOI_FEATURES` for child builds and to the build cache; `@entry` is only accepted on `main`. | Active | [details](decisions/2026-12.md#2026-12-13-cfg-features-and-entry) |
 | 2026-12-13 | `zeroed<T>()` is a closed intrinsic returning the same zero value an uninitialized typed binding starts with; pointer zeroing needs `unsafe`/`protect`. | Active | [details](decisions/2026-12.md#2026-12-13-zeroed-intrinsic) |
 | 2026-12-13 | The VS Code client resolves `loi-lsp`/`loi` from PATH, ancestor `target` directories and Cargo bin, so no absolute path per machine is needed. | Active | [details](decisions/2026-12.md#2026-12-13-editor-binary-discovery) |
 | 2026-12-10 | Indexed element iteration is sugar: `for i, <- item in items` / `for i, <-> item in items`, with an immutable `u64` index and no iterator object. | Active | [details](decisions/2026-12.md) |

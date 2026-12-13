@@ -312,6 +312,8 @@ fn every_documented_help_topic_has_an_entry() {
         "--obj-dir",
         "--c-source",
         "--auto-c-source",
+        "--feature",
+        "--no-default-features",
     ];
     for topic in topics {
         let help = Command::new(loi())
