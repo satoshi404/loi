@@ -920,17 +920,19 @@ impl<'a> Emitter<'a> {
                 args,
                 ..
             } => {
-                let is_ptr_null =
-                    matches!(&callee.kind, ExprKind::Ident(name) if name == "ptr_null");
-                if !type_args.is_empty() && !is_ptr_null {
+                let type_arg_intrinsic = matches!(
+                    &callee.kind,
+                    ExprKind::Ident(name) if name == "ptr_null" || name == "zeroed"
+                );
+                if !type_args.is_empty() && !type_arg_intrinsic {
                     return Err(
                         "LLVM backend does not support unresolved generic declarations".to_string(),
                     );
                 }
-                if is_ptr_null {
+                if type_arg_intrinsic {
                     if type_args.len() != 1 {
                         return Err(
-                            "LLVM backend: 'ptr_null' requires exactly one type argument"
+                            "LLVM backend: type-argument intrinsic requires exactly one type argument"
                                 .to_string(),
                         );
                     }
@@ -2109,9 +2111,11 @@ impl<'a> Emitter<'a> {
                 args,
                 ..
             } => {
-                let is_ptr_null =
-                    matches!(&callee.kind, ExprKind::Ident(name) if name == "ptr_null");
-                if !type_args.is_empty() && !is_ptr_null {
+                let type_arg_intrinsic = matches!(
+                    &callee.kind,
+                    ExprKind::Ident(name) if name == "ptr_null" || name == "zeroed"
+                );
+                if !type_args.is_empty() && !type_arg_intrinsic {
                     return Err(
                         "LLVM backend does not support unresolved generic declarations".to_string(),
                     );
@@ -2744,6 +2748,13 @@ impl<'a> Emitter<'a> {
                 // Typed nulls all lower to the same opaque pointer value.
                 let _ = inner;
                 Ok("null".to_string())
+            }
+            "zeroed" => {
+                let ty = type_args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'zeroed' requires one type argument".to_string())
+                    .and_then(|ty| self.ast_type(ty))?;
+                self.zero_value(&ty)
             }
             "callback" => {
                 let (decl, _) = self.callback_target(args)?;
@@ -5790,6 +5801,12 @@ impl<'a> Emitter<'a> {
                     })?;
                     return Ok(Ty::Ptr(Box::new(self.ast_type(ty)?)));
                 }
+                if name == "zeroed" {
+                    let ty = type_args.first().ok_or_else(|| {
+                        "LLVM backend: 'zeroed' requires one type argument".to_string()
+                    })?;
+                    return self.ast_type(ty);
+                }
                 if name == "callback" {
                     return Ok(Ty::Callback(self.callback_target(args)?.1));
                 }
@@ -6139,6 +6156,7 @@ const SUPPORTED_INTRINSICS: &[&str] = &[
     "ptr_offset",
     "ptr_is_null",
     "ptr_null",
+    "zeroed",
 ];
 
 fn is_signed(ty: &Ty) -> bool {

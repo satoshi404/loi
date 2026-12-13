@@ -467,7 +467,29 @@ impl PrettyPrinter {
 
     fn function(&mut self, function: &FunctionDecl) {
         let prefix = if function.external { "extern " } else { "" };
-        let comptime = if function.comptime { "comptime " } else { "" };
+        // Keep every effect modifier in the formatted source. Dropping one
+        // changes the meaning of the declaration and breaks parse/format/parse.
+        let mut modifiers = String::new();
+        if function.comptime_protect {
+            modifiers.push_str("comptime protect ");
+        } else if function.comptime {
+            modifiers.push_str("comptime ");
+        }
+        if function.pure {
+            modifiers.push_str("pure ");
+        }
+        if function.io {
+            modifiers.push_str("io ");
+        }
+        if function.allocates {
+            modifiers.push_str("alloc ");
+        }
+        if function.protect {
+            modifiers.push_str("protect ");
+        }
+        if function.unsafe_ {
+            modifiers.push_str("unsafe ");
+        }
         let type_params = format_type_params(&function.type_params);
         let link_name = function
             .link_name
@@ -475,7 +497,7 @@ impl PrettyPrinter {
             .map(|symbol| format!(" as {symbol}"))
             .unwrap_or_default();
         let header = format!(
-            "{}{prefix}{comptime}flow {}{type_params}{link_name}",
+            "{}{prefix}{modifiers}flow {}{type_params}{link_name}",
             visibility_prefix(function.visibility),
             function.name
         );
@@ -973,7 +995,7 @@ fn expr_str(expr: &Expr, parent_precedence: u8) -> String {
             let text = format!("clone({})", expr_str(value, 0));
             parenthesize(text, PREC_ATOM, parent_precedence)
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
+        ExprKind::ArrayLiteral { element_type, kind } => {
             let text = match kind {
                 ArrayLiteralKind::Repeated(value, size) => {
                     format!("[{}; {}]", expr_str(value, 0), expr_to_string(size))
@@ -984,7 +1006,18 @@ fn expr_str(expr: &Expr, parent_precedence: u8) -> String {
                         .map(|element| expr_str(element, 0))
                         .collect::<Vec<_>>()
                         .join(", ");
-                    format!("[{elements}]")
+                    match element_type {
+                        Some(Type::Array(array)) => format!(
+                            "[{}; {}: {}]",
+                            format_type(&array.element),
+                            expr_to_string(&array.size),
+                            elements
+                        ),
+                        Some(element_type) => {
+                            format!("[{}: {}]", format_type(element_type), elements)
+                        }
+                        None => format!("[{elements}]"),
+                    }
                 }
             };
             parenthesize(text, PREC_ATOM, parent_precedence)

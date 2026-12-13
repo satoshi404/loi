@@ -77,7 +77,7 @@
     },
     "modifiers": {
       "name": "keyword.operator.word.loi",
-      "match": "\\b(?:mut|give|clone|protect|guard|alloc|comptime|and|or|not|is|as)\\b"
+      "match": "\\b(?:mut|give|clone|protect|region|unsafe|guard|alloc|comptime|io|pure|quote|unquote|splice|with|and|or|not|is|as)\\b"
     },
     "constants": {
       "name": "constant.language.loi",
@@ -85,7 +85,7 @@
     },
     "types": {
       "name": "support.type.primitive.loi",
-      "match": "\\b(?:i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool|u8|cstr|opaque)\\b"
+      "match": "\\b(?:i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|bool|cstr|callback|void|Code)\\b"
     },
     "calls": {
       "name": "entity.name.function.loi",

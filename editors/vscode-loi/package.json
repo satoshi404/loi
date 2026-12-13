@@ -20,6 +20,7 @@
     "file icon"
   ],
   "activationEvents": [
+    "onLanguage:loi",
     "workspaceContains:**/*.loi"
   ],
   "main": "./extension.js",

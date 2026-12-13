@@ -1,0 +1,4 @@
+{
+  "loi.lsp.command": "${workspaceFolder}/target/debug/loi-lsp",
+  "loi.compiler": "${workspaceFolder}/target/debug/loi"
+}

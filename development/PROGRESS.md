@@ -11,6 +11,87 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Editor PATH robustness and `zeroed<T>()` (`2026-12-13`):**
+  - The VS Code client moved binary discovery into `path-resolution.js`. A bare
+    `loi-lsp`/`loi` now resolves from `PATH` (including `Path` and quoted
+    entries on Windows), `target/debug` and `target/release` of every workspace
+    folder **and its ancestors**, and `$CARGO_HOME/bin`/`~/.cargo/bin`, before
+    falling back to the workspace root. A configured directory also works.
+  - Added the `zeroed<T>()` intrinsic: the explicit zero value of a type (`0`,
+    `false`, null slice, null pointer, zeroed shape/choice), matching the value
+    an uninitialized typed binding already starts with. Arrays, `Code`, `void`
+    and `!` are rejected; `zeroed<ptr<T>>()` requires `unsafe` or `protect`.
+    Both backends lower it (`(T){0}` in C11, `zeroinitializer`/null slice in
+    LLVM), and it is reserved in `intrinsic_names`.
+  - Verification: new `tests/checker.rs`, `tests/codegen.rs` and
+    `tests/llvm.rs` tests pass. Full checker suite is 195/1 (pre-existing
+    `rejects_negative_constant_slice_indexes` message mismatch); full codegen
+    suite is 118/2 with only the pre-existing Windows harness path failures.
+  - Note: the two codegen failures still come from Windows paths embedded in
+    `harness.c`; they are unrelated to this change.
+
+- **LSP and editor improvements (`2026-12-12`):**
+  - `textDocument/formatting` now refuses to answer when `loi fmt` exits
+    non-zero. Previously a document with a syntax error produced an edit that
+    replaced the whole buffer with empty text.
+  - `didSave` honors `params.text` (advertised through
+    `save.includeText`), so a save with unsaved text checks that text.
+  - `loi-lsp` always exports a platform cache directory (explicit
+    `LOI_LSP_CACHE_DIR`, `XDG_CACHE_HOME`, `LOCALAPPDATA`, `HOME`, then
+    `std::env::temp_dir`), fixing unsaved-buffer completion on Windows where
+    the server's `/tmp` fallback does not exist.
+  - The build stage strips `comptime flow ... => Code` templates before codegen.
+    This was blocking every `loi build examples/lsp_server.loi` with
+    `internal error: Code has no C representation`, which in turn blocked the
+    whole `tests/lsp.rs` suite; `generate_c_prepared` also strips templates to
+    tolerate monomorphized stage caches written by older compilers.
+  - Semantic tokens classify `io`, `pure` and `with`; initialize advertises
+    `textDocumentSync` options instead of the non-standard
+    `publishDiagnosticsProvider`.
+  - Editors: VS Code syntax/snippets/language configuration refreshed for the
+    effect modifiers and fixed arrays, `onLanguage:loi` activation added;
+    Neovim gained `syntax/loi.vim` and `loi.zon` root detection; Emacs gained
+    font-lock rules; `editors/README.md` documents all three.
+  - Verification: `cargo test --test lsp` is 17/17 (including new format and
+    didSave tests), `cargo test --test semantic_tokens` is 2/2, `cargo test
+    --test codegen` is 117/2 with only the pre-existing Windows harness path
+    failures. `nvim --headless` loads the new syntax and classifies
+    `protect`/`unsafe`/`flow`/names; Emacs loads `loi-mode` in batch. The VS
+    Code JSON files pass `JSON.parse` and `node --check extension.js` passes.
+    `cargo fmt --check` remains red on pre-existing hunks in `codegen.rs`; the
+    new code is formatted. `clippy -D warnings` still fails on pre-existing
+    items elsewhere; no finding points at the changed files.
+
+- **Loi 28 corrective audit (`2026-12-12`):**
+  - Parser: replaced the effect-modifier loop that spun forever on standalone
+    `protect`, `unsafe`, `pure`, `io` and `alloc`. Every recognized modifier is
+    now consumed exactly once; duplicates and `pure` conflicts are errors and
+    `comptime protect` remains a pair. New parser tests cover each modifier,
+    combinations, duplicates, incomplete declarations and EOF.
+  - Contracts: `FunctionSig` and `FlowSummary` now carry `protect`, `unsafe`
+    and comptime-protect requirements; the checker enforces the call-site
+    matrix with independent `unsafe_block_depth` and `protect_grant_depth`.
+    `protect` no longer satisfies an `unsafe flow` requirement.
+  - Fixed arrays: `ArrayType` equality includes the length (span-free), the
+    speculative `[v; N]` parse backtracks so `[T; N: a, b, c]` is reachable,
+    `[v; N]` infers its element type, C no longer discards the repeated value,
+    C indexing uses an array bound check, and the pretty-printer preserves
+    every effect modifier and explicit array literal.
+  - Not complete: `comptime protect` evaluation, C/LLVM first-class array
+    representation, LLVM array lowering, comptime `ConstValue::Array`, and
+    contextual completion wiring. See `AUDIT.md` for the exact limits.
+  - Verification: `cargo check --all-targets` passes. `cargo test --test
+    parser` is 50/50 and `cargo test --test pretty` is 25/25. The full
+    `cargo test --all-targets --no-fail-fast` still reports 292 pre-existing
+    Windows/environment failures; none mention the changed features.
+    `checker` is 194/1 (the failure is the pre-existing diagnostic-text
+    mismatch for negative indexes), `codegen` is 117/2 (Windows stdin harness
+    paths) and `llvm` is 8/55 (`clang: unable to make temporary file`).
+    `cargo fmt --check` and `clippy -D warnings` still fail on pre-existing
+    hunks/items in other files; the files changed here are format/clippy clean.
+    `comptime protect`, first-class arrays in C/LLVM and contextual completion
+    remain unfinished and are recorded in `AUDIT.md`.
+
 - **Indexed element iteration (`2026-12-10`):**
   - `for i, <- item in items` and `for i, <-> item in items` bind an immutable
     `u64` index next to the element. `_` is allowed for either binding; `for

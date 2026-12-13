@@ -497,6 +497,64 @@ flow next
   `>=`) remains numeric-only and reports `comparison requires numeric
   compile-time values` for other composites.
 
+### 5.5b Effect modifiers on flows
+
+A flow declaration may carry effect modifiers before `flow`:
+
+```loi
+protect flow allocate {}
+unsafe flow raw_operation {}
+pure flow calculate {}
+io flow read_data {}
+alloc flow make_buffer {}
+protect unsafe flow both {}
+unsafe protect flow both_again {}
+comptime protect flow generate {}
+comptime protect unsafe flow generate_with_unsafe {}
+```
+
+- Modifiers may be written in any order. `comptime protect` is a two-word
+  modifier; the parser also accepts `protect unsafe` and `unsafe protect`.
+- A modifier may appear at most once. `protect protect flow f {}`,
+  `unsafe unsafe flow f {}` and `comptime comptime flow f {}` are parse
+  errors with the position of the repeated modifier.
+- `pure` is incompatible with `io`, `alloc`, `protect` and `unsafe` on the
+  same declaration; the parser reports the conflict.
+- The checker enforces the declared contracts at the call site:
+
+| Declaration | Caller requirement |
+| --- | --- |
+| `flow` | none |
+| `protect flow` | an enclosing `protect { }` (or a `protect flow` body) |
+| `unsafe flow` | an explicit `unsafe { }` block (or an `unsafe flow` body) |
+| `protect unsafe flow` | both, independently |
+| `comptime protect flow` | a `protect` context with the comptime temporary arena |
+
+  `protect` does **not** grant `unsafe`: a `protect { raw_operation() }` where
+  `raw_operation` is `unsafe flow` is rejected, and `unsafe { }` alone does not
+  provide a protected region.
+- `comptime protect flow` is accepted by the parser and the contract checker.
+  Compile-time evaluation with a real temporary arena is **not implemented**
+  yet: `const_eval` still rejects `alloc`, `protect` and `unsafe` in comptime
+  bodies. See `AUDIT.md`.
+
+### 5.5c Fixed-size arrays
+
+```loi
+counts: [u8; 10] <- [0; 10]
+values: [u8; 5] <- [u8; 5: 1, 2, 3, 4, 5]
+```
+
+- `[T; N]` is a type whose length is a positive compile-time integer.
+  `[u8; 4]` and `[u8; 8]` are different types.
+- `[value; N]` is the repeated initializer; the value is evaluated once and
+  copied to each element.
+- `[T; N: a, b, c]` is the explicit initializer. The element count must equal
+  `N`; a negative or non-constant length is a checker error.
+- The parser, types and checker understand fixed arrays. The C and LLVM
+  backends do **not** implement arrays as first-class values yet; see
+  `AUDIT.md` for the exact limitation.
+
 ### 5.5a Code as a value: `quote`, `unquote` and `splice`
 
 ```loi
@@ -1084,6 +1142,7 @@ Compiler intrinsics (always available, cannot be redeclared):
 | `clock_time` | `() => i64` | Seconds since the Unix epoch; no C shim required |
 | `sleep_ms` | `(<- i32)` | Sleep for whole milliseconds; negative values are a no-op |
 | `len` | `([T]) => u64` |
+| `zeroed` | `zeroed<T>() => T` | Valor zero explícito do tipo: `0`, `false`, slice nula, ponteiro nulo, shape/choice zerado. `zeroed<ptr<T>>()` exige `unsafe` ou `protect` |
 | `view` | `(<- [T], <- u64, <- u64) => [T]` — zero-copy borrowed subslice |
 | `callback` | `(<- flow) => callback(T, ...) => R` — C function pointer whose signature comes from the flow (section 15.6) |
 | `give` | ownership transfer |

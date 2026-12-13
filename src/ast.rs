@@ -350,7 +350,110 @@ pub struct ArrayType {
 
 impl PartialEq for ArrayType {
     fn eq(&self, other: &Self) -> bool {
+        // The length is part of an array's type: `[u8; 4]` and `[u8; 8]` are
+        // different types. Spans are diagnostic metadata, so the size
+        // expressions are compared without them.
         self.element == other.element
+            && (self.size == other.size || expr_eq_ignoring_spans(&self.size, &other.size))
+    }
+}
+
+/// Compare two expressions without looking at their source spans.
+///
+/// Array lengths are only allowed to be constant expressions, and parsing the
+/// same `[T; N]` in two places must yield equal types even when the two
+/// occurrences sit on different lines. This covers the expression forms the
+/// parser accepts in a length (literals, names, unary/binary arithmetic,
+/// casts, calls and member/index paths); anything else falls back to being
+/// unequal, which is conservative rather than silently wrong.
+fn expr_eq_ignoring_spans(left: &Expr, right: &Expr) -> bool {
+    match (&left.kind, &right.kind) {
+        (ExprKind::Int(a), ExprKind::Int(b)) => a == b,
+        (ExprKind::Float(a), ExprKind::Float(b)) => a == b,
+        (ExprKind::Bool(a), ExprKind::Bool(b)) => a == b,
+        (ExprKind::Ident(a), ExprKind::Ident(b)) => a == b,
+        (
+            ExprKind::Unary {
+                op: left_op,
+                operand: left_operand,
+            },
+            ExprKind::Unary {
+                op: right_op,
+                operand: right_operand,
+            },
+        ) => left_op == right_op && expr_eq_ignoring_spans(left_operand, right_operand),
+        (
+            ExprKind::Binary {
+                op: left_op,
+                left: left_left,
+                right: left_right,
+            },
+            ExprKind::Binary {
+                op: right_op,
+                left: right_left,
+                right: right_right,
+            },
+        ) => {
+            left_op == right_op
+                && expr_eq_ignoring_spans(left_left, right_left)
+                && expr_eq_ignoring_spans(left_right, right_right)
+        }
+        (
+            ExprKind::Cast {
+                expr: left_expr,
+                ty: left_ty,
+            },
+            ExprKind::Cast {
+                expr: right_expr,
+                ty: right_ty,
+            },
+        ) => expr_eq_ignoring_spans(left_expr, right_expr) && left_ty == right_ty,
+        (
+            ExprKind::Call {
+                callee: left_callee,
+                type_args: left_types,
+                args: left_args,
+            },
+            ExprKind::Call {
+                callee: right_callee,
+                type_args: right_types,
+                args: right_args,
+            },
+        ) => {
+            left_types == right_types
+                && left_args.len() == right_args.len()
+                && expr_eq_ignoring_spans(left_callee, right_callee)
+                && left_args.iter().zip(right_args.iter()).all(|(a, b)| {
+                    a.direction == b.direction && expr_eq_ignoring_spans(&a.value, &b.value)
+                })
+        }
+        (
+            ExprKind::Member {
+                base: left_base,
+                field: left_field,
+            },
+            ExprKind::Member {
+                base: right_base,
+                field: right_field,
+            },
+        ) => left_field == right_field && expr_eq_ignoring_spans(left_base, right_base),
+        (
+            ExprKind::Index {
+                base: left_base,
+                index: left_index,
+            },
+            ExprKind::Index {
+                base: right_base,
+                index: right_index,
+            },
+        ) => {
+            expr_eq_ignoring_spans(left_base, right_base)
+                && expr_eq_ignoring_spans(left_index, right_index)
+        }
+        (ExprKind::Comptime(left_inner), ExprKind::Comptime(right_inner)) => {
+            expr_eq_ignoring_spans(left_inner, right_inner)
+        }
+        _ => false,
     }
 }
 

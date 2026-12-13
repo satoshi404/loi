@@ -1498,6 +1498,167 @@ fn parses_with_blocks_on_mark_choice_and_opaque_declarations() {
 }
 
 #[test]
+fn parses_each_effect_modifier_and_terminates() {
+    let program = parse_source(
+        "protect flow allocate {}\n\
+         unsafe flow raw_operation {}\n\
+         pure flow calculate {}\n\
+         io flow read_data {}\n\
+         alloc flow make_buffer {}\n\
+         comptime flow calculate_size {}\n",
+    );
+
+    assert!(function(&program, "allocate").protect);
+    assert!(function(&program, "raw_operation").unsafe_);
+    assert!(function(&program, "calculate").pure);
+    assert!(function(&program, "read_data").io);
+    assert!(function(&program, "make_buffer").allocates);
+    assert!(function(&program, "calculate_size").comptime);
+}
+
+#[test]
+fn parses_modifier_combinations_in_any_order() {
+    let program = parse_source(
+        "protect unsafe flow both {}\n\
+         unsafe protect flow both_reversed {}\n\
+         comptime protect flow generate {}\n\
+         comptime protect unsafe flow generate_unsafe {}\n",
+    );
+
+    let both = function(&program, "both");
+    assert!(both.protect && both.unsafe_);
+    let both_reversed = function(&program, "both_reversed");
+    assert!(both_reversed.protect && both_reversed.unsafe_);
+    let generate = function(&program, "generate");
+    assert!(generate.comptime_protect && !generate.comptime);
+    let generate_unsafe = function(&program, "generate_unsafe");
+    assert!(generate_unsafe.comptime_protect && generate_unsafe.unsafe_);
+}
+
+#[test]
+fn rejects_duplicate_and_incompatible_modifiers() {
+    for (source, expected) in [
+        ("protect protect flow invalid {}\n", "duplicate 'protect'"),
+        ("unsafe unsafe flow invalid {}\n", "duplicate 'unsafe'"),
+        (
+            "comptime comptime flow invalid {}\n",
+            "duplicate 'comptime'",
+        ),
+        ("pure pure flow invalid {}\n", "duplicate 'pure'"),
+        (
+            "pure io flow invalid {}\n",
+            "'pure' cannot be combined with 'io'",
+        ),
+        (
+            "pure protect flow invalid {}\n",
+            "'pure' cannot be combined with 'protect'",
+        ),
+        (
+            "pure unsafe flow invalid {}\n",
+            "'pure' cannot be combined with 'unsafe'",
+        ),
+    ] {
+        let tokens = tokenize(source, "<test>").expect("source should lex");
+        let error = parse(tokens).expect_err("invalid modifiers must be rejected");
+        assert!(
+            error.message.contains(expected),
+            "expected {expected:?} in {error:?}"
+        );
+    }
+}
+
+#[test]
+fn incomplete_modifier_declarations_report_an_error_instead_of_looping() {
+    for source in [
+        "protect\n",
+        "protect flow\n",
+        "unsafe flow broken\n",
+        "comptime protect\n",
+        "comptime protect flow\n",
+    ] {
+        let tokens = tokenize(source, "<test>").expect("source should lex");
+        assert!(parse(tokens).is_err(), "expected an error for {source:?}");
+    }
+}
+
+#[test]
+fn parses_repeated_and_explicit_fixed_arrays() {
+    let program = parse_source(
+        "flow main\n{\n\
+            inferred <- [0; 10]\n\
+            seven <- [7; 4]\n\
+            items: [u8; 5] <- [u8; 5: 1, 2, 3, 4, 5]\n\
+        }\n",
+    );
+    let main = function(&program, "main");
+
+    let StmtKind::Let {
+        value: Some(inferred),
+        ..
+    } = &main.body.statements[0].kind
+    else {
+        panic!("expected the inferred array binding");
+    };
+    match kind(inferred) {
+        ExprKind::ArrayLiteral {
+            element_type: None,
+            kind: ArrayLiteralKind::Repeated(_, size),
+        } => assert!(matches!(kind(size), ExprKind::Int(text) if text == "10")),
+        other => panic!("expected a repeated array literal, got {other:?}"),
+    }
+
+    let StmtKind::Let {
+        ty: Some(declared),
+        value: Some(items),
+        ..
+    } = &main.body.statements[2].kind
+    else {
+        panic!("expected the typed array binding");
+    };
+    assert!(matches!(declared, Type::Array(array) if array.size.kind == ExprKind::Int("5".into())));
+    match kind(items) {
+        ExprKind::ArrayLiteral {
+            element_type: Some(Type::Array(array)),
+            kind: ArrayLiteralKind::Explicit(elements),
+        } => {
+            assert_eq!(array.size.kind, ExprKind::Int("5".into()));
+            assert_eq!(elements.len(), 5);
+        }
+        other => panic!("expected an explicit fixed array literal, got {other:?}"),
+    }
+}
+
+#[test]
+fn rejects_invalid_fixed_array_literals() {
+    for source in [
+        "flow main { a <- [u8; 3: 1, 2] }\n",
+        "flow main { a <- [u8; 3: 1, 2, 3, 4] }\n",
+        "flow main { a <- [u8; -1: 1] }\n",
+        "flow main { a <- [u8; 3: 1, 2\n",
+    ] {
+        let tokens = tokenize(source, "<test>").expect("source should lex");
+        assert!(parse(tokens).is_err(), "expected an error for {source:?}");
+    }
+}
+
+#[test]
+fn fixed_array_type_equality_uses_the_length_not_the_source_span() {
+    let size = |value: &str, line: usize| {
+        Type::Array(ArrayType {
+            element: Box::new(Type::named("u8")),
+            size: Box::new(Expr::new(
+                ExprKind::Int(value.to_string()),
+                Span::new(line, 1),
+            )),
+            span: Span::new(line, 1),
+        })
+    };
+
+    assert_eq!(size("4", 1), size("4", 9));
+    assert_ne!(size("4", 1), size("8", 1));
+}
+
+#[test]
 fn fmt_call_and_variadic_param_round_trip() {
     let source = "flow count(... xs: i32) => u64 {\n    => len(xs)\n}\n\nflow show {\n    print(fmt::(\"n={}\", count(1, 2)))\n}\n";
     let formatted = format_program(&parse_source(source));

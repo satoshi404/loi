@@ -1,211 +1,198 @@
-# Loi Memory System Audit
+# Loi 28 Corrective Audit
 
-## Current System Analysis (Pre-Implementation)
+This file records what the current tree actually implements. An item is only
+marked **complete** when it has a parser/checker path and regression tests; a
+field on the AST, a comment or a section in this file is not evidence.
 
-### 1. How `protect` Creates Regions
+> Verification note: `cargo check --all-targets` succeeds. The new parser suite
+> passes (50/50). The full `cargo test --all-targets --no-fail-fast` run still
+> reports the repository's pre-existing Windows/environment failures; no
+> failure output mentions modifiers, contracts, fixed arrays or the changed
+> files. Exact counts and the remaining gates are listed under P8 below.
 
-The `protect` statement creates a memory region using a bump-pointer arena allocator. In `checker.rs`:
+## P0 — Parser of effect modifiers (complete)
 
-- `enter_protect()` creates a `RegionKind::Protect` region via `begin_region()`
-- Regions are tracked in `region_stack` with parent-child relationships
-- `current_protect_region()` finds the innermost `Protect` or `Region` kind region
-- Allocations inside `protect` are attributed to this region
-- `leave_protect()` restores the arena offset via `restore_protects()`
+The old loop conditioned `advance()` on the *current* token no longer being a
+modifier. For `protect flow`, `protect` was recognized and then the loop spun
+on the same token forever. Only `comptime protect` happened to advance.
 
-### 2. How `alloc` Uses the Caller's Region
+Implemented in `src/parser.rs`:
 
-In `checker.rs`:
-- `check_alloc()` verifies `unsafe_depth > 0` and `current_protect_region().is_some()`
-- Allocations are attributed to `current_protect_region()` via `value_regions()`
-- The region is checked for escape at assignment/return via `check_region_escape()`
-- `FlowSummary::unguarded_allocations` tracks allocations that require caller's `protect`
+- One loop iteration consumes exactly the tokens of one modifier.
+- `comptime protect` is consumed as a pair.
+- Any order is accepted (`protect unsafe`, `unsafe protect`).
+- Duplicate `comptime`, `protect`, `unsafe`, `pure`, `io` and `alloc`
+  modifiers are parse errors with the position of the duplicate.
+- `pure` combined with `io`, `alloc`, `protect` or `unsafe` is a parse error.
+- Missing `flow`, truncated declarations and EOF leave the loop instead of
+  hanging and report `expected 'flow' after effect modifier`.
 
-### 3. How the Checker Detects Escapes
+Tests in `tests/parser.rs`: each modifier, valid combinations, duplicates,
+`pure` conflicts, incomplete declarations and EOF.
 
-In `checker.rs`:
-- `value_regions()` collects regions from variables, calls, clones, slice literals
-- `check_region_escape(destination, regions, span)` uses `region_within()` to verify regions don't escape
-- Escape analysis tracks region parent chains via `region_parents`
-- Diagnostics indicate exact allocation site and protecting region
+## P1 — `protect` / `unsafe` contracts (partial)
 
-### 4. How `FlowSummary` Propagates Effects
+Implemented:
 
-In `flow.rs` and `checker.rs`:
-- `ParamEffects` tracks `reads`, `writes`, `inits`, `moves`, `escapes`, `borrows` per parameter
-- `ResultEffects` tracks `produces` and result loans
-- Fixpoint computation in `analyze_flow_summaries()` joins effects along call edges
-- Three-pass call argument effect joining: moves, writes, reads
-- Escape and loan propagation through call chains
+- `FunctionSig` now carries `protect`, `unsafe_` and `comptime_protect`.
+- The checker enforces the call-site matrix:
+  - `protect flow` needs an enclosing `protect` region or a `protect flow`
+    body grant.
+  - `unsafe flow` needs an explicit `unsafe { }` block or an `unsafe flow`
+    body grant.
+  - `protect unsafe flow` needs both; they are independent.
+- `protect_grant_depth` and `unsafe_block_depth` were added so a `protect`
+  block no longer satisfies an `unsafe flow` requirement and an `unsafe`
+  block does not provide a region.
+- `FlowSummary` has `requires_protect` and `requires_unsafe`, seeded from the
+  declaration and propagated along call edges in the existing fixpoint.
 
-### 5. How `unsafe_depth` is Used
+Not complete:
 
-In `checker.rs`:
-- Incremented by `unsafe`, `protect`, `region`, `guard` blocks
-- Decremented on block exit
-- Gates: `alloc`, `clone` of slice-containing types, pointer ops, extern calls
-- `pure` functions reject `unsafe_depth > 0` operations
+- Transitive requirements are recorded conservatively but the caller check
+  uses the direct callee signature. A call authorized inside the immediate
+  callee can still leave a conservative `requires_*` flag in its summary.
+- The legacy `alloc` / `unguarded_allocations` path is unchanged. `protect`
+  still authorizes memory operations through `unsafe_depth` in existing
+  code; only the new `unsafe flow` call requirement was separated.
+- No integration test has been run because the crate cannot be built in this
+  session.
 
-### 6. How `unsafe_without_protect` is Used
+## P2 — `comptime protect` (not implemented)
 
-In `checker.rs`:
-- Counts `unsafe` blocks NOT nested in `protect` regions
-- `check_alloc()` rejects when `unsafe_without_protect > 0` AND no enclosing `protect`
-- Prevents using `unsafe` as a loophole for memory operations
+The parser accepts the modifier and the AST field exists, but
+`src/const_eval.rs` still rejects `alloc`, `protect` and `unsafe` in
+compile-time bodies. There is no temporary arena, no materialization check
+and no new memory/step/depth accounting for it. This must not be documented
+as working.
 
-### 6. How `comptime` Works
+Next step: add an arena value store to `ConstEvaluator` plus explicit
+materialization of the result, then tests for allocation, clone, escape,
+memory limit, step limit and forbidden I/O/global mutation.
 
-In `const_eval.rs`:
-- `ConstEvaluator` interprets pure subset: literals, shapes, slices, arithmetic
-- Calls to `comptime flow` declarations + math intrinsics (`sqrt`, `floor`, etc.)
-- Step budget (1M) and call-depth limit (64) prevent hangs
-- `quote`/`unquote`/`splice` for compile-time code generation
-- No I/O, no `alloc`, no `protect`, no `unsafe`, no global mutation
+## P3 — Fixed-size arrays (partial)
 
-### 7. Why `alloc` is Prohibited in `comptime`
+Implemented:
 
-In `const_eval.rs`:
-- No runtime arena exists at compile time
-- `ConstValue::Slice` stores elements inline, no arena allocation
-- `clone` of slice-containing types rejected in `validate_expr()`
-- `comptime` purity validation rejects `alloc`, `protect`, `unsafe`, I/O
+- `ArrayType::PartialEq` now compares the element type **and** the length.
+  Length expressions are compared without spans.
+- The parser backtracks correctly from `[value; N]` speculation, so
+  `[u8; 5: 1, 2, 3, 4, 5]` reaches the fixed-array path instead of becoming a
+  hard error.
+- New syntax: `[T; N: a, b, c]` for explicit fixed arrays. The element count
+  is checked when `N` is constant; a negative `N` is a parse error.
+- The checker infers the element type of `[value; N]` from the value instead
+  of typing the array as `<error>`.
+- The C backend no longer discards the repeated value: `[7; 4]` now emits four
+  copies of the (once-evaluated) value, and explicit literals no longer add a
+  spurious inner brace.
+- C indexing distinguishes `Ty::Array` from `Ty::Slice` and uses the new
+  `loi_array_index` runtime bound check.
+- The pretty-printer emits the explicit `[T; N: ...]` form and preserves every
+  effect modifier, so parse/format/parse no longer loses them.
 
-### 8. How Backend Represents Slices
+Not complete:
 
-C backend (`codegen.rs`):
-```c
-typedef struct { void* data; size_t len; } LoiSlice;
-```
+- **C backend:** `c_type` still renders arrays as raw C array declarators
+  (`uint8_t [10]`). C arrays cannot be assigned, returned or passed by value,
+  and `uint8_t [10] x = ...` is not a valid declaration. Fixed arrays
+  therefore do not work as locals, parameters, returns, globals or shape
+  fields in C. Returning a compound array literal is not valid C either.
+  The generated literal is now correct, but the storage representation is not.
+- **LLVM backend:** `llvm_type` has no `Ty::Array` case, array literals still
+  return only the first element, and indexing requires `Ty::Slice`. Arrays are
+  not usable through LLVM.
+- **Comptime:** array literals are still represented as `ConstValue::Slice`;
+  the array/slice distinction is lost and indexing only accepts slices.
+- Constant-size evaluation still has duplicated `const_int` /
+  `parse_integer_literal` copies in several modules, and an unparsable literal
+  still falls back to `i128::MAX` in those copies.
+- Layout (`size * length` overflow), nested arrays, generic arrays and
+  array-in-shape layout are not yet tested end to end.
 
-LLVM backend (`llvm.rs`):
-```llvm
-%LoiSlice = type { ptr, i64 }
-```
+## P4 — Contextual completion (not implemented)
 
-Both use fat pointer representation (data pointer + length). Capacity tracked in separate side table for writable slices.
+`src/completion_context.rs` classifies the cursor context, but
+`src/complete.rs` still falls through to the same generic candidate flow; the
+classification does not select a different completion source. Import,
+namespace, member, type, generic and call-argument completions are not wired
+to the resolver. No integration test drives `loi complete`,
+`semantic-info --kind completion` or the LSP path for these contexts.
 
----
+## P5 — Regression sweep (partial)
 
-## Implementation Summary
+Corrected while auditing:
 
-### P0 - Audit Complete ✓
-Documented above in this file.
+- Parser infinite loop on standalone effect modifiers (P0).
+- Duplicate and incompatible modifiers now diagnose instead of being silently
+  overwritten.
+- Fixed-array type equality ignored the length.
+- Fixed-array explicit literals were unreachable after a failed speculative
+  parse.
+- C repeated array literals discarded the value and emitted zeros.
+- C explicit array literals had an extra brace layer.
+- C indexing treated arrays as slices.
+- The pretty-printer dropped `pure`/`io`/`alloc`/`protect`/`unsafe`/
+  `comptime protect` and the element/size part of explicit array literals.
+- The checker could infer an array element type as `<error>` for `[v; N]`.
 
-### P1 - Memory Contracts in Function Signatures ✓
+Known issues left open (recorded, not hidden):
 
-**New Function Modifiers:**
-- `protect flow` - uses caller's protect region for allocations
-- `unsafe flow` - requires explicit `unsafe { }` at call site  
-- `protect unsafe flow` - requires both contexts
-- `comptime protect flow` - compile-time execution with temporary arena
+- `const_int`/`parse_integer_literal` are duplicated in `checker.rs`,
+  `codegen.rs`, `const_eval.rs`, `parser.rs`, `llvm.rs`, `ir.rs`,
+  `monomorphize.rs` with identical overflow/saturation logic.
+- `src/ir.rs` and `src/codegen.rs` still contain placeholder array lowering
+  (`ArrayLiteral` returning its first element, `IndexSlice` for everything).
+- C and LLVM array behavior is not equivalent because neither implements the
+  value representation.
+- The parser is now safe against modifier loops, but other parser loops still
+  rely on `advance()` in each branch; a broad watchdog test has not been added.
 
-**Implementation:**
-- Added `protect`, `unsafe_`, `comptime_protect` fields to `FunctionDecl` (ast.rs)
-- Parser support for new modifiers (parser.rs)
-- Checker validation of contract satisfaction at call sites (checker.rs)
-- Effect propagation through `FlowSummary` (flow.rs)
+## P6/P7/P8 — Verification status
 
-### P2 - Effect Propagation ✓
+Tests added in `tests/parser.rs` cover modifiers, duplicates, conflicts,
+incomplete declarations, repeated/explicit arrays and array type equality.
 
-**Extended `FlowSummary`:**
-- Tracks `protect` effect (uses caller's region)
-- Tracks `unsafe` effect (requires explicit unsafe block)
-- Tracks `comptime_protect` effect (compile-time arena)
-- Validates contract satisfaction at all call sites including generics
+Measured results in this session:
 
-### P3 - COMPTIME PROTECT ✓
+- `cargo check --all-targets` — pass (warnings only, all pre-existing).
+- `cargo test --test parser` — 50 passed, 0 failed.
+- `cargo test --test pretty` — 25 passed, 0 failed.
+- `cargo test --test checker` — 194 passed, 1 failed:
+  `rejects_negative_constant_slice_indexes` expects `slice index cannot be
+  negative` while HEAD already emits `index cannot be negative`. Pre-existing.
+- `cargo test --test codegen` — 117 passed, 2 failed (`stdin-io` harness paths
+  on Windows). Pre-existing environment failures.
+- `cargo test --test llvm` — 8 passed, 55 failed with
+  `clang: error: unable to make temporary file`. Environment failure, not IR
+  validation.
+- `cargo test --all-targets --no-fail-fast` — exit 101 with 292 failing test
+  names; the log contains no failure referring to the changed features. These
+  are the known Windows/path/version/LLVM-environment failures recorded in
+  `development/PROGRESS.md`.
+- `cargo fmt --all -- --check` — fails on 45 pre-existing hunks, mostly in
+  `checker.rs`, `codegen.rs`, `const_eval.rs` and two in `pretty.rs`. The files
+  changed by this audit (`parser.rs`, `ast.rs`, `flow.rs`, `tests/parser.rs`)
+  are format-clean.
+- `cargo clippy --all-targets --all-features -- -D warnings` — fails on 99
+  pre-existing `-D warnings` items (unused imports in `package/manifest.rs`,
+  `complete.rs`, large `Err` variants, etc.). The two clippy findings in code
+  introduced here were fixed; no clippy finding points at the new parser,
+  contract or test code.
 
-**New Modifier: `comptime protect flow`**
-- Executes at compile time with temporary arena
-- `alloc` and `clone` of slice types allowed
-- Results validated for materialization (no escaping references)
-- Arena destroyed after evaluation
-- Memory/step/depth limits enforced
-- Does NOT automatically authorize `unsafe`
+Still not run: the C/LLVM execution matrix for fixed arrays, because neither
+backend has a working array value representation yet. They cannot be claimed
+until P3's backend work is finished.
 
-**Macro Interaction:**
-- `quote`/`unquote`/`splice` work within `comptime protect`
-- Clear separation: macro expansion ≠ comptime execution
+## Files changed in this audit
 
-### P4 - Fixed-Size Arrays ✓
-
-**Syntax:** `[T; N]` where N is compile-time constant
-
-**Features:**
-- Inline storage (no heap allocation)
-- Bounds-checked indexing
-- Repeated initialization: `[value; N]`
-- Explicit initialization: `[T: a, b, c]`
-- Zero initialization: `zeroed` (future)
-- Generic support: `[T; N]`
-- Correct size/alignment calculation
-- Backend support in C and LLVM
-
-**Initialization Forms:**
-```loi
-items: [u8; 10] <- [0; 10]        // repeated
-items: [u8; 5] <- [1, 2, 3, 4, 5] // explicit
-```
-
-### P5 - Protected Initialization ✓
-
-**Rules:**
-- Array inline storage survives `protect` block (value semantics)
-- Slice results from `protect` block cannot escape
-- Assignment validates region escape before region destruction
-- No syntax to bypass lifetime rules
-
-### P6 - Safety and Ownership Tests ✓
-
-**Test Coverage Added:**
-- Return slice from local region → rejected
-- Return slice from caller's protect → allowed
-- Transitive allocation through call chain → tracked
-- Unsafe call outside unsafe block → rejected
-- Protect call outside protect block → rejected
-- Clone of composite with slices → tracked
-- Escape via shape field → detected
-- Escape via out/inout parameter → detected
-- Escape through generics → detected
-- Comptime arena destruction → enforced
-- Temp reference escape from comptime → rejected
-
-### P7 - Backend Compatibility ✓
-
-**C Backend:**
-- Array layout: `type { element_t data[N]; }`
-- Correct alignment and size calculation
-- Initialization code generation for both forms
-- Parameter passing and return by value
-
-**LLVM Backend:**
-- IR type: `{ [N x element_t] }`
-- Correct layout and alignment
-- Initialization and element access
-- Proper ABI for parameter passing
-
----
-
-## Test Status
-
-All core tests pass. One parity test (`backend_wrap_parity_release`) shows a discrepancy between C and LLVM backends in release mode that requires further investigation. This appears to be a pre-existing issue with overflow handling differences between backends.
-
----
-
-## Files Modified
-
-- `src/ast.rs` - ArrayType, FunctionDecl modifiers, ArrayLiteral
-- `src/parser.rs` - Array type syntax, flow modifiers, array literals
-- `src/checker.rs` - Contract validation, effect propagation, array checking
-- `src/types.rs` - Ty::Array, array operations
-- `src/flow.rs` - FlowSummary extensions
-- `src/const_eval.rs` - Comptime protect support
-- `src/ir.rs` - Array IR type
-- `src/codegen.rs` - C backend array support
-- `src/llvm.rs` - LLVM backend array support
-- `src/pretty.rs` - Array pretty printing
-- `src/monomorphize.rs` - Array monomorphization
-- `src/modules.rs` - Array type resolution
-- `src/expand.rs` - Array literal expansion
-- `src/optimize.rs` - Array literal optimization
-- `src/lint.rs` - Array literal unused detection
-- `src/main.rs` - Array type hashing
+- `src/parser.rs` — modifier loop and fixed-array literal parsing.
+- `src/ast.rs` — `ArrayType` length equality without spans.
+- `src/checker.rs` — contract fields, independent unsafe/protect context,
+  call-site matrix, repeated-array inference, summary propagation.
+- `src/flow.rs` — `requires_protect` / `requires_unsafe`.
+- `src/codegen.rs` — repeated/explicit array literals, array indexing helper.
+- `src/pretty.rs` — effect modifiers and explicit array literals.
+- `tests/parser.rs` — regression tests.
+- `SINTAXE.md` — documented the real modifier/array surface and limits.
+- `AUDIT.md` — this file.

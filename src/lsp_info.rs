@@ -651,6 +651,9 @@ fn semantic_token_type(kind: TokenKind, tokens: &[Token], index: usize) -> Optio
         | TokenKind::Clone
         | TokenKind::Alloc
         | TokenKind::Comptime
+        | TokenKind::Io
+        | TokenKind::Pure
+        | TokenKind::With
         | TokenKind::True
         | TokenKind::False
         | TokenKind::And

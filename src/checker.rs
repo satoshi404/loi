@@ -229,6 +229,13 @@ struct FunctionSig {
     pure: bool,
     io: bool,
     allocates: bool,
+    /// `protect flow`: the body uses the caller's protected region.
+    protect: bool,
+    /// `unsafe flow`: the body performs operations that need explicit
+    /// authorization. Independent from `protect`.
+    unsafe_: bool,
+    /// `comptime protect flow`: compile-time evaluation with a temporary arena.
+    comptime_protect: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -437,8 +444,18 @@ struct Checker {
     current_function: String,
     pure_function: bool,
     /// Nesting depth of `unsafe` blocks (and `protect` blocks, which imply an
-    /// unsafe context). Memory-affecting operations require this to be > 0.
+    /// unsafe context for memory operations). Memory-affecting operations
+    /// require this to be > 0.
     unsafe_depth: usize,
+    /// Nesting depth of explicit `unsafe { }` blocks only. Unlike
+    /// `unsafe_depth`, this is not raised by `protect` or by an allocating
+    /// body, so calling an `unsafe flow` really requires an explicit `unsafe`
+    /// authorization.
+    unsafe_block_depth: usize,
+    /// Non-zero inside a `protect flow` / `comptime protect flow` body, which
+    /// has the caller's protected region available without a lexical
+    /// `protect { }` block.
+    protect_grant_depth: usize,
     /// Number of active `unsafe` blocks that were opened outside any `protect`
     /// region. Memory-affecting operations are rejected while this is > 0 and
     /// there is no enclosing `protect`.
@@ -509,6 +526,8 @@ impl Checker {
             current_function: String::new(),
             pure_function: false,
             unsafe_depth: 0,
+            unsafe_block_depth: 0,
+            protect_grant_depth: 0,
             unsafe_without_protect: 0,
             reachable: true,
             loop_depth: 0,
@@ -877,6 +896,9 @@ impl Checker {
                                 pure: decl.pure,
                                 io: decl.io,
                                 allocates: decl.allocates,
+                                protect: decl.protect,
+                                unsafe_: decl.unsafe_,
+                                comptime_protect: decl.comptime_protect,
                             },
                         );
                     }
@@ -949,6 +971,9 @@ impl Checker {
                 pure: false,
                 io: false,
                 allocates: false,
+                protect: false,
+                unsafe_: false,
+                comptime_protect: false,
             },
         );
     }
@@ -1274,6 +1299,9 @@ impl Checker {
                     pure: decl.pure,
                     io: decl.io,
                     allocates: decl.allocates,
+                    protect: decl.protect,
+                    unsafe_: decl.unsafe_,
+                    comptime_protect: decl.comptime_protect,
                 },
             );
         }
@@ -1786,6 +1814,10 @@ impl Checker {
                     .get(name)
                     .cloned()
                     .unwrap_or_else(|| FlowSummary::with_params(param_list.len()));
+                if let Some(signature) = signature {
+                    next.requires_protect |= signature.protect || signature.comptime_protect;
+                    next.requires_unsafe |= signature.unsafe_;
+                }
 
                 for (root, path) in &scan.moved_places {
                     let Some((index, (_, direction, ty))) = param_list
@@ -1894,12 +1926,15 @@ impl Checker {
                     }
                 }
                 for callee in &scan.calls {
-                    if summaries
-                        .get(callee)
-                        .is_some_and(|summary| summary.clone_allocations)
-                    {
-                        next.allocations = true;
-                        next.clone_allocations = true;
+                    if let Some(callee_summary) = summaries.get(callee) {
+                        if callee_summary.clone_allocations {
+                            next.allocations = true;
+                            next.clone_allocations = true;
+                        }
+                        // Contracts are transitive: a helper cannot hide the
+                        // `protect`/`unsafe` requirements of what it calls.
+                        next.requires_protect |= callee_summary.requires_protect;
+                        next.requires_unsafe |= callee_summary.requires_unsafe;
                     }
                 }
 
@@ -2306,6 +2341,19 @@ impl Checker {
             self.error(decl.span, "pure flow cannot be declared io or alloc");
         }
         let prev_unsafe_depth = self.unsafe_depth;
+        let prev_unsafe_block_depth = self.unsafe_block_depth;
+        let prev_protect_grant_depth = self.protect_grant_depth;
+        // A `protect flow` body can use the caller's protected region without
+        // opening a lexical `protect { }` block. `comptime protect flow` has
+        // the same authorization during compile-time evaluation.
+        if decl.protect || decl.comptime_protect {
+            self.protect_grant_depth += 1;
+        }
+        // An `unsafe flow` body is authorized for the unsafe operations it
+        // declares; that grant is independent from `protect`.
+        if decl.unsafe_ {
+            self.unsafe_block_depth += 1;
+        }
         // An allocating flow runs in its caller's arena, so its body is an
         // implicit unsafe (memory-affecting) context. This includes both flows
         // declared with `alloc flow` and flows that allocate directly.
@@ -2357,6 +2405,8 @@ impl Checker {
         self.scopes.pop();
         self.reachable = true;
         self.unsafe_depth = prev_unsafe_depth;
+        self.unsafe_block_depth = prev_unsafe_block_depth;
+        self.protect_grant_depth = prev_protect_grant_depth;
         self.current_return = Ty::Void;
         self.current_function.clear();
         self.pure_function = false;
@@ -2734,7 +2784,9 @@ impl Checker {
             StmtKind::Unsafe(block) => {
                 let entry_reachable = self.reachable;
                 let prev_unsafe = self.unsafe_depth;
+                let prev_unsafe_block = self.unsafe_block_depth;
                 self.unsafe_depth += 1;
+                self.unsafe_block_depth += 1;
                 let without_protect = self.current_protect_region().is_none();
                 if without_protect {
                     self.unsafe_without_protect += 1;
@@ -2744,6 +2796,7 @@ impl Checker {
                     self.unsafe_without_protect -= 1;
                 }
                 self.unsafe_depth = prev_unsafe;
+                self.unsafe_block_depth = prev_unsafe_block;
                 self.reachable = entry_reachable && block_reachable;
             }
             StmtKind::Guard {
@@ -3571,19 +3624,23 @@ impl Checker {
             ArrayLiteralKind::Repeated(value, size) => {
                 // `[value; N]` - repeated value
                 let size_val = const_int(size)
-                    .ok_or_else(|| self.error(size.span, "array size must be a compile-time integer"))
+                    .ok_or_else(|| {
+                        self.error(size.span, "array size must be a compile-time integer")
+                    })
                     .unwrap_or(0);
                 if size_val <= 0 {
                     self.error(size.span, "array size must be positive");
                     return Ty::Error;
                 }
-                
+
+                let actual = self.check_expr(value);
+                // `[value; N]` has no element type in its surface form; infer
+                // it from the value instead of typing the array as `<error>`.
                 let expected = element_type
                     .as_ref()
                     .map(|ty| self.resolve_type(ty))
-                    .unwrap_or(Ty::Error);
-                
-                let actual = self.check_expr(value);
+                    .unwrap_or_else(|| actual.clone().concretize());
+
                 if !self.assignable_expr(&expected, &actual, value) {
                     self.error(
                         value.span,
@@ -3592,30 +3649,33 @@ impl Checker {
                 }
                 self.check_literal_range(value, &expected);
                 self.reject_implicit_copy(value, &actual);
-                
+
                 Ty::Array(Box::new(expected), size_val as u64)
             }
             ArrayLiteralKind::Explicit(elements) => {
-                // `[T: a, b, c]` - explicit elements
+                // `[T; N: a, b, c]` - explicit elements
                 let expected = element_type
                     .as_ref()
                     .map(|ty| self.resolve_type(ty))
                     .unwrap_or(Ty::Error);
-                
+
                 let Ty::Array(elem_ty, array_size) = &expected else {
                     self.error(span, "expected array type");
                     return Ty::Error;
                 };
-                
+
                 if elements.len() != *array_size as usize {
                     self.error(
                         span,
-                        format!("array literal has {} elements, but array type requires {}", 
-                            elements.len(), array_size),
+                        format!(
+                            "array literal has {} elements, but array type requires {}",
+                            elements.len(),
+                            array_size
+                        ),
                     );
                     return Ty::Error;
                 }
-                
+
                 for element in elements {
                     let actual = self.check_expr(element);
                     if !self.assignable_expr(elem_ty, &actual, element) {
@@ -3627,7 +3687,7 @@ impl Checker {
                     self.check_literal_range(element, elem_ty);
                     self.reject_implicit_copy(element, &actual);
                 }
-                
+
                 expected
             }
         }
@@ -3997,6 +4057,12 @@ impl Checker {
             return self.check_pointer_call(name, type_args, args, span);
         }
 
+        // `zeroed<T>()` is the explicit zero value of a type: the same value an
+        // uninitialized typed binding starts with in the LLVM backend.
+        if name == "zeroed" {
+            return self.check_zeroed_call(type_args, args, span);
+        }
+
         // `len(xs)` is a compiler intrinsic: slices carry their length, so no
         // library function is needed. The name is reserved (`LOI_SPEC.md` 5.9).
         if name == "len" {
@@ -4118,6 +4184,27 @@ impl Checker {
             }
             return Ty::Error;
         };
+
+        // Declared memory contracts are checked at the call site. The two
+        // authorizations are independent: a `protect` block does not grant
+        // `unsafe`, and an `unsafe` block does not provide a protected region.
+        if (signature.protect || signature.comptime_protect)
+            && self.current_protect_region().is_none()
+            && self.protect_grant_depth == 0
+        {
+            let requirement = if signature.comptime_protect {
+                "a 'protect' context with a temporary comptime arena"
+            } else {
+                "a 'protect' context"
+            };
+            self.error(span, format!("flow '{name}' requires {requirement}"));
+        }
+        if signature.unsafe_ && self.unsafe_block_depth == 0 {
+            self.error(
+                span,
+                format!("flow '{name}' requires an explicit 'unsafe' block"),
+            );
+        }
 
         // Calling a foreign function is a memory-affecting operation: it may
         // read/write arbitrary memory and is only legal in an `unsafe` or
@@ -4400,6 +4487,69 @@ impl Checker {
             _ => unreachable!("checked by the caller"),
         }
     }
+    /// Check `zeroed<T>()`. The intrinsic takes exactly one type argument and
+    /// no values; its result is the zero value of that type. The supported set
+    /// matches the backend's uninitialized-binding value, so `zeroed` never
+    /// invents a representation one backend cannot emit.
+    fn check_zeroed_call(&mut self, type_args: &[Type], args: &[CallArg], span: Span) -> Ty {
+        if !args.is_empty() {
+            self.error(
+                span,
+                format!("zeroed expects no arguments, found {}", args.len()),
+            );
+            for arg in args {
+                self.check_unmatched_arg(arg);
+            }
+            return Ty::Error;
+        }
+        if type_args.len() != 1 {
+            self.error(
+                span,
+                format!("zeroed expects 1 type argument, found {}", type_args.len()),
+            );
+            return Ty::Error;
+        }
+        let ty = self.resolve_type(&type_args[0]);
+        if !self.is_zeroable(&ty) {
+            self.error(
+                type_args[0].span(),
+                format!("zeroed does not support type {ty}"),
+            );
+            return Ty::Error;
+        }
+        // A zeroed raw pointer is a null pointer, so it needs the same
+        // authorization as `ptr_null` even though no memory is touched.
+        if matches!(ty, Ty::Ptr(_)) {
+            if self.pure_function {
+                self.error(span, "pure flow cannot use raw pointers ('zeroed')");
+            }
+            if self.unsafe_depth == 0 {
+                self.error(
+                    span,
+                    "zeroed of a pointer requires an 'unsafe' or 'protect' block",
+                );
+            }
+        }
+        ty
+    }
+
+    /// Types whose zero value both backends can represent. Arrays, `Code`,
+    /// `void` and `!` are deliberately excluded.
+    fn is_zeroable(&self, ty: &Ty) -> bool {
+        match ty {
+            Ty::Named(name) => self.interfaces.contains_key(name),
+            Ty::Bool
+            | Ty::CStr
+            | Ty::Opaque(_)
+            | Ty::Ptr(_)
+            | Ty::Slice(_)
+            | Ty::Callback(_)
+            | Ty::Mark(_)
+            | Ty::Choice(_) => true,
+            _ => ty.is_integer() || ty.is_float(),
+        }
+    }
+
     /// Check `callback(flow)`. The value is a C function pointer whose signature
     /// comes from the target flow. Only non-`extern` Loi flows with all `<-`
     /// parameters can be used; the flow symbol itself is passed to C, so no
@@ -5305,6 +5455,10 @@ impl Checker {
                 ExprKind::Ident(name) if name == "ptr_null" => type_args
                     .first()
                     .map(|ty| Ty::Ptr(Box::new(self.resolve_type_pure(ty))))
+                    .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "zeroed" => type_args
+                    .first()
+                    .map(|ty| self.resolve_type_pure(ty))
                     .unwrap_or(Ty::Error),
                 ExprKind::Ident(name) => {
                     if matches!(name.as_str(), "format" | "fmt::") {
@@ -6631,6 +6785,7 @@ pub fn intrinsic_names() -> &'static [&'static str] {
         "ptr_offset",
         "ptr_is_null",
         "ptr_null",
+        "zeroed",
     ]
 }
 

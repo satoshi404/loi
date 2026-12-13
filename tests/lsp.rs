@@ -193,7 +193,7 @@ fn canonical_document_uri(path: &Path) -> String {
 }
 
 fn capabilities() -> &'static str {
-    r#"{"textDocumentSync":1,"publishDiagnosticsProvider":true,"completionProvider":{"resolveProvider":false,"triggerCharacters":[".",":"]},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"documentSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","string","function","type","variable","comment"],"tokenModifiers":[]},"full":true},"codeActionProvider":true,"codeLensProvider":{"resolveProvider":false},"callHierarchyProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]}}"#
+    r#"{"textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},"completionProvider":{"resolveProvider":false,"triggerCharacters":[".",":"]},"hoverProvider":true,"definitionProvider":true,"referencesProvider":true,"renameProvider":{"prepareProvider":true},"documentSymbolProvider":true,"foldingRangeProvider":true,"inlayHintProvider":true,"semanticTokensProvider":{"legend":{"tokenTypes":["keyword","number","string","function","type","variable","comment"],"tokenModifiers":[]},"full":true},"codeActionProvider":true,"documentFormattingProvider":true,"codeLensProvider":{"resolveProvider":false},"callHierarchyProvider":true,"signatureHelpProvider":{"triggerCharacters":["(",","]}}"#
 }
 
 fn initialize(id: u64) -> String {
@@ -216,6 +216,21 @@ fn did_change(uri: &str, text: &str) -> String {
         r#"{{"jsonrpc":"2.0","method":"textDocument/didChange","params":{{"textDocument":{{"uri":"{}","version":2}},"contentChanges":[{{"text":"{}"}}]}}}}"#,
         json_string(uri),
         json_string(text)
+    )
+}
+
+fn did_save(uri: &str, text: &str) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","method":"textDocument/didSave","params":{{"textDocument":{{"uri":"{}"}},"text":"{}"}}}}"#,
+        json_string(uri),
+        json_string(text)
+    )
+}
+
+fn formatting(uri: &str, id: u64) -> String {
+    format!(
+        r#"{{"jsonrpc":"2.0","id":{id},"method":"textDocument/formatting","params":{{"textDocument":{{"uri":"{}"}},"options":{{"tabSize":4,"insertSpaces":true}}}}}}"#,
+        json_string(uri)
     )
 }
 
@@ -704,6 +719,99 @@ fn loi_lsp_is_a_separate_stdio_executable() {
         "launcher wrote stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
+}
+
+#[test]
+fn lsp_server_formats_valid_documents_and_never_erases_invalid_ones() {
+    if !has_c_compiler() {
+        eprintln!(
+            "skipping lsp_server_formats_valid_documents_and_never_erases_invalid_ones: cc not found"
+        );
+        return;
+    }
+    let dir = test_dir("formatting");
+    let valid_path = dir.join("valid.loi");
+    let valid_disk = "flow main => i32 {\n    => 0\n}\n";
+    fs::write(&valid_path, valid_disk).expect("source should be writable");
+    let valid_uri = document_uri(&valid_path);
+
+    let invalid_path = dir.join("invalid.loi");
+    let invalid_disk = "flow main => i32 {\n    => 0\n}\n";
+    fs::write(&invalid_path, invalid_disk).expect("source should be writable");
+    let invalid_uri = document_uri(&invalid_path);
+
+    let mut input = frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+    input.extend(frame(&did_open(
+        &valid_uri,
+        "flow main => i32 {    \n  => 0\n}\n",
+    )));
+    input.extend(frame(&formatting(&valid_uri, 2)));
+    // The final `}` is missing: `loi fmt` exits non-zero and prints nothing.
+    // The server must answer with no edits instead of replacing the buffer.
+    input.extend(frame(&did_open(
+        &invalid_uri,
+        "flow main => i32 {\n    => 0\n",
+    )));
+    input.extend(frame(&formatting(&invalid_uri, 3)));
+
+    let executable = build_with_shim(&dir, &repo_root().join("examples").join("lsp_server.loi"));
+    let run = run_with_input(&executable, &input, loi());
+    assert_eq!(run.status.and_then(|status| status.code()), Some(0));
+    assert!(
+        run.stderr.is_empty(),
+        "server wrote stderr: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        out.contains(r#""id":2,"result":[{"range"#),
+        "valid document should be formatted: {out}"
+    );
+    assert!(
+        out.contains("flow main\\n    => i32\\n{\\n    => 0\\n}"),
+        "formatted text should be the canonical layout: {out}"
+    );
+    assert!(
+        out.contains(r#""id":3,"result":[]"#),
+        "a failed format must return no edits: {out}"
+    );
+    assert_eq!(
+        fs::read_to_string(&valid_path).expect("original source should still be readable"),
+        valid_disk,
+        "formatting must not write the client's file"
+    );
+    assert_eq!(
+        fs::read_to_string(&invalid_path).expect("original source should still be readable"),
+        invalid_disk,
+        "a failed format must leave the client's file untouched"
+    );
+}
+
+#[test]
+fn lsp_server_uses_text_from_did_save() {
+    if !has_c_compiler() {
+        eprintln!("skipping lsp_server_uses_text_from_did_save: cc not found");
+        return;
+    }
+    let dir = test_dir("did-save-text");
+    let source_path = dir.join("document.loi");
+    let clean = "flow main => i32 {\n    => 0\n}\n";
+    fs::write(&source_path, clean).expect("source should be writable");
+    let uri = document_uri(&source_path);
+
+    let mut input = frame(&did_open(&uri, clean));
+    input.extend(frame(&did_save(
+        &uri,
+        "flow main => i32 {\n    => missing\n}\n",
+    )));
+
+    let mut expected = frame(&published(&uri, ""));
+    expected.extend(frame(&published(
+        &uri,
+        r#"{"range":{"start":{"line":1,"character":7},"end":{"line":1,"character":14}},"severity":1,"message":"unknown variable 'missing'"}"#,
+    )));
+
+    assert_server(&dir, &input, &expected);
 }
 
 #[test]

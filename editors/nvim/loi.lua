@@ -2,6 +2,7 @@
 --
 -- Usage (from init.lua):
 --   vim.g.loi_lsp_cmd = "/absolute/path/to/loi-lsp"  -- string or list
+--   vim.opt.runtimepath:append("/absolute/path/to/loi/editors/nvim")
 --   dofile("/absolute/path/to/loi/editors/nvim/loi.lua")
 --
 -- `cargo build` produces the separate `loi-lsp` executable next to `loi`.
@@ -25,7 +26,7 @@ vim.api.nvim_create_autocmd("FileType", {
 
 local configured = vim.g.loi_lsp_cmd or "loi-lsp"
 local cmd = type(configured) == "table" and configured or { configured }
-local root_markers = vim.g.loi_lsp_root_markers or { "build.loi", ".git" }
+local root_markers = vim.g.loi_lsp_root_markers or { "build.loi", "loi.zon", ".git" }
 
 local function on_attach(client, bufnr)
   if vim.g.loi_lsp_keymaps ~= false then

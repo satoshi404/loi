@@ -2,108 +2,23 @@
 // `loi-lsp` is a separate stdio executable, like clangd. Install dependencies
 // with `npm install`, then press F5 in VS Code to run an Extension Development
 // Host. Plain CommonJS keeps the extension build-free.
-const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const vscode = require("vscode");
 const { LanguageClient, TransportKind } = require("vscode-languageclient/node");
+const {
+  expandVariables,
+  fileCandidates,
+  firstExisting,
+  isDirectory,
+  isFile,
+  resolveCommand,
+  resolveCompiler,
+  workspaceDirectories,
+} = require("./path-resolution");
 
 let client;
 let statusBar;
-
-function expandVariables(value, workspace) {
-  if (typeof value !== "string") {
-    return value;
-  }
-  return value
-    .replaceAll("${workspaceFolder}", workspace)
-    .replaceAll("${workspaceFolderBasename}", path.basename(workspace))
-    .replaceAll("${userHome}", os.homedir());
-}
-
-function isFile(candidate) {
-  try {
-    return fs.statSync(candidate).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function fileCandidates(base) {
-  if (process.platform !== "win32" || path.extname(base)) {
-    return [base];
-  }
-  const extensions = (process.env.PATHEXT || ".COM;.EXE;.BAT;.CMD")
-    .split(";")
-    .map((extension) => extension.trim())
-    .filter(Boolean);
-  return extensions.map((extension) => base + extension);
-}
-
-function firstExisting(candidates) {
-  for (const candidate of candidates) {
-    if (isFile(candidate)) {
-      return candidate;
-    }
-  }
-  return null;
-}
-
-function findOnPath(command) {
-  for (const directory of (process.env.PATH || "").split(path.delimiter)) {
-    if (!directory) {
-      continue;
-    }
-    const found = firstExisting(fileCandidates(path.join(directory, command)));
-    if (found) {
-      return found;
-    }
-  }
-  return null;
-}
-
-function workspaceDirectories(workspace) {
-  return [
-    path.join(workspace, "target", "debug"),
-    path.join(workspace, "target", "release"),
-    workspace,
-  ];
-}
-
-function resolveCommand(command, workspace, extraDirectories = []) {
-  const expanded = expandVariables(command, workspace);
-  if (path.isAbsolute(expanded) || expanded.includes("/") || expanded.includes("\\")) {
-    const base = path.resolve(workspace, expanded);
-    return firstExisting(fileCandidates(base)) || base;
-  }
-  const onPath = findOnPath(expanded);
-  if (onPath) {
-    return onPath;
-  }
-  for (const directory of extraDirectories) {
-    const found = firstExisting(fileCandidates(path.join(directory, expanded)));
-    if (found) {
-      return found;
-    }
-  }
-  return expanded;
-}
-
-/// A bare compiler name should come from the directory of the server we just
-/// found; otherwise a different `loi` earlier on PATH could be paired with it.
-function resolveCompiler(command, workspace, serverCommand) {
-  const expanded = expandVariables(command, workspace);
-  if (path.isAbsolute(expanded) || expanded.includes("/") || expanded.includes("\\")) {
-    return resolveCommand(expanded, workspace);
-  }
-  const sibling = firstExisting(
-    fileCandidates(path.join(path.dirname(serverCommand), expanded))
-  );
-  if (sibling) {
-    return sibling;
-  }
-  return findOnPath(expanded) || expanded;
-}
 
 function cacheDirectory(config, workspace) {
   const configured = expandVariables(config.get("lsp.cacheDir", ""), workspace);
@@ -205,9 +120,21 @@ function activate(context) {
   );
 
   const config = vscode.workspace.getConfiguration("loi");
-  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd();
-  const directories = workspaceDirectories(workspace);
-  const command = resolveCommand(config.get("lsp.command", "loi-lsp"), workspace, directories);
+  const workspaces = (vscode.workspace.workspaceFolders || []).map(
+    (folder) => folder.uri.fsPath
+  );
+  const workspace = workspaces[0] || process.cwd();
+  const directories = workspaceDirectories(workspaces.length > 0 ? workspaces : [workspace]);
+  let command = resolveCommand(
+    config.get("lsp.command", "loi-lsp"),
+    workspaces.length > 0 ? workspaces : [workspace],
+    directories
+  );
+
+  // `loi.lsp.command` may point at a directory; let the launcher live there.
+  if (!isFile(command) && isDirectory(command)) {
+    command = firstExisting(fileCandidates(path.join(command, "loi-lsp"))) || command;
+  }
 
   if (!isFile(command)) {
     reportMissingServer(command);
@@ -215,7 +142,11 @@ function activate(context) {
   }
 
   const compilerSetting = config.get("compiler", "loi");
-  const compiler = resolveCompiler(compilerSetting, workspace, command);
+  const compiler = resolveCompiler(
+    compilerSetting,
+    workspaces.length > 0 ? workspaces : [workspace],
+    command
+  );
   const env = {
     ...process.env,
     LOI_LSP_CACHE_DIR: cacheDirectory(config, workspace),

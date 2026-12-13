@@ -13,6 +13,11 @@
     { "open": "(", "close": ")" },
     { "open": "\"", "close": "\"" }
   ],
+  "indentationRules": {
+    "increaseIndentPattern": "\\{[^}\"']*$",
+    "decreaseIndentPattern": "^\\s*\\}"
+  },
+  "wordPattern": "[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*",
   "surroundingPairs": [
     ["{", "}"],
     ["[", "]"],

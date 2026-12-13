@@ -1012,6 +1012,25 @@ fn generated_generic_instantiations_are_mangled() {
 }
 
 #[test]
+fn compiled_zeroed_lowers_to_zero_values() {
+    let source = "shape Pair [\n    left: i32\n    right: i32\n]\n\nflow zero_pair\n    => Pair\n{\n    => zeroed<Pair>()\n}\n\nflow zero_len\n    => u64\n{\n    bytes <- zeroed<[u8]>()\n    => len(bytes)\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("(loi_t_Pair){0}"),
+        "zeroed should use a C compound literal:\n{c}"
+    );
+    let harness = r#"
+int main(void) {
+    loi_t_Pair pair = loi_fn_zero_pair();
+    if (pair.loi_f_left != 0 || pair.loi_f_right != 0) return 60;
+    if (loi_fn_zero_len() != 0) return 61;
+    return 0;
+}
+"#;
+    compile_and_run("zeroed", &c, harness);
+}
+
+#[test]
 fn compiled_generic_shapes_and_flows_run() {
     let source = "shape Vec<T> [\n    data: [T]\n    len: u64\n]\n\nflow sum<T>\n    <- xs: Vec<T>\n    => i32\n{\n    mut total: i32 <- 0\n    for i in 0..xs.len {\n        total += xs.data[i] as i32\n    }\n    => total\n}\n\nflow set_at<T>\n    <-> xs: Vec<T>\n    <- index: u64\n    <- value: T\n{\n    xs.data[index] = value\n}\n\nflow use\n    => i32\n{\n    mut v <- Vec<i32>[ data: [i32: 1], len: 1 ]\n    set_at<i32>(<-> v, 0, 2)\n    => sum<i32>(v)\n}\n";
     let harness = r#"

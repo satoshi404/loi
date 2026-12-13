@@ -127,5 +127,45 @@
     "body": [
       "alloc(-> ${1:items}, ${2:i32}, ${3:count})"
     ]
+  },
+  "Protect flow": {
+    "prefix": "pflow",
+    "description": "A flow that requires a protect region at every call site",
+    "body": [
+      "protect flow ${1:name}",
+      "    <- ${2:value}: ${3:i32}",
+      "    => ${4:i32}",
+      "{",
+      "    $0",
+      "}"
+    ]
+  },
+  "Unsafe flow": {
+    "prefix": "uflow",
+    "description": "A flow that requires an explicit unsafe block",
+    "body": [
+      "unsafe flow ${1:name}",
+      "    <- ${2:value}: ${3:i32}",
+      "    => ${4:i32}",
+      "{",
+      "    $0",
+      "}"
+    ]
+  },
+  "Unsafe block": {
+    "prefix": "unsafe",
+    "description": "An unsafe block for FFI and raw memory",
+    "body": [
+      "unsafe {",
+      "    $0",
+      "}"
+    ]
+  },
+  "Fixed array": {
+    "prefix": "farray",
+    "description": "A fixed-size array binding",
+    "body": [
+      "${1:values}: [${2:u8}; ${3:4}] <- [${4:0}; ${3:4}]"
+    ]
   }
 }

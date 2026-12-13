@@ -120,6 +120,53 @@ fn emit_llvm_ir_writes_valid_llvm_text() {
 }
 
 #[test]
+fn zeroed_emits_zeroinitializer_and_a_null_slice() {
+    let dir = test_dir("zeroed");
+    let input = write_program(
+        &dir,
+        r#"shape Pair [
+    left: i32
+    right: i32
+]
+
+flow main => i32 {
+    pair <- zeroed<Pair>()
+    bytes <- zeroed<[u8]>()
+    if pair.left != 0 { => 1 }
+    if bytes.len != 0 { => 2 }
+    => 0
+}
+"#,
+    );
+    let c_path = dir.join("program.c");
+    let ir_path = dir.join("program.ll");
+    let output = Command::new(loi())
+        .arg("gen")
+        .arg(&input)
+        .arg("-o")
+        .arg(&c_path)
+        .arg("--emit-llvm-ir")
+        .arg(&ir_path)
+        .output()
+        .expect("loi should run");
+    assert!(
+        output.status.success(),
+        "loi gen --emit-llvm-ir failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let ir = fs::read_to_string(&ir_path).expect("LLVM IR should be written");
+    assert!(
+        ir.contains("zeroinitializer"),
+        "zeroed<Pair>() should lower to zeroinitializer:\n{ir}"
+    );
+    assert!(
+        ir.contains("{ ptr null, i64 0 }"),
+        "zeroed<[u8]>() should lower to a null slice:\n{ir}"
+    );
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn llvm_backend_emits_packed_and_aligned_layouts() {
     if !has_tool("cc") || !has_tool("clang") {
         eprintln!("skipping llvm_backend_emits_packed_and_aligned_layouts");

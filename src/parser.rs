@@ -209,6 +209,12 @@ impl Parser {
             || self.at(TokenKind::Protect)
             || self.at(TokenKind::Unsafe)
         {
+            // Read the effect modifiers. Every iteration consumes exactly the
+            // tokens belonging to one modifier and then re-examines the stream,
+            // so an unknown or repeated modifier can never leave the parser on
+            // the same token. Order is free: `protect unsafe flow` and
+            // `unsafe protect flow` mean the same thing, while duplicate
+            // modifiers and `pure` combined with an effect are diagnostics.
             let mut comptime = false;
             let mut comptime_protect = false;
             let mut pure = false;
@@ -216,43 +222,109 @@ impl Parser {
             let mut allocates = false;
             let mut protect = false;
             let mut unsafe_ = false;
-            while self.at(TokenKind::Comptime)
-                || self.at(TokenKind::Pure)
-                || self.at(TokenKind::Io)
-                || self.at(TokenKind::Alloc)
-                || self.at(TokenKind::Protect)
-                || self.at(TokenKind::Unsafe)
-            {
-                match self.current().kind {
+            loop {
+                let token = self.current().clone();
+                match token.kind {
                     TokenKind::Comptime => {
-                        if self.peek_kind(1) == TokenKind::Protect {
+                        self.advance();
+                        if self.at(TokenKind::Protect) {
+                            if protect || comptime_protect {
+                                return Err(ParseError::new(
+                                    "duplicate 'protect' modifier",
+                                    token.line,
+                                    token.column,
+                                ));
+                            }
+                            self.advance();
                             comptime_protect = true;
-                            self.advance(); // consume 'comptime'
-                            self.advance(); // consume 'protect'
+                        } else if comptime || comptime_protect {
+                            return Err(ParseError::new(
+                                "duplicate 'comptime' modifier",
+                                token.line,
+                                token.column,
+                            ));
                         } else {
                             comptime = true;
                         }
                     }
-                    TokenKind::Pure => pure = true,
-                    TokenKind::Io => io = true,
-                    TokenKind::Alloc => allocates = true,
-                    TokenKind::Protect => protect = true,
-                    TokenKind::Unsafe => unsafe_ = true,
-                    _ => {}
-                }
-                if !matches!(
-                    self.current().kind,
-                    TokenKind::Comptime
-                        | TokenKind::Pure
-                        | TokenKind::Io
-                        | TokenKind::Alloc
-                        | TokenKind::Protect
-                        | TokenKind::Unsafe
-                ) {
-                    // If we consumed comptime+protect as a pair, we already advanced twice
-                    if !(comptime_protect && self.at(TokenKind::Flow)) {
+                    TokenKind::Pure => {
+                        if pure {
+                            return Err(ParseError::new(
+                                "duplicate 'pure' modifier",
+                                token.line,
+                                token.column,
+                            ));
+                        }
                         self.advance();
+                        pure = true;
                     }
+                    TokenKind::Io => {
+                        if io {
+                            return Err(ParseError::new(
+                                "duplicate 'io' modifier",
+                                token.line,
+                                token.column,
+                            ));
+                        }
+                        self.advance();
+                        io = true;
+                    }
+                    TokenKind::Alloc => {
+                        if allocates {
+                            return Err(ParseError::new(
+                                "duplicate 'alloc' modifier",
+                                token.line,
+                                token.column,
+                            ));
+                        }
+                        self.advance();
+                        allocates = true;
+                    }
+                    TokenKind::Protect => {
+                        if protect || comptime_protect {
+                            return Err(ParseError::new(
+                                "duplicate 'protect' modifier",
+                                token.line,
+                                token.column,
+                            ));
+                        }
+                        self.advance();
+                        protect = true;
+                    }
+                    TokenKind::Unsafe => {
+                        if unsafe_ {
+                            return Err(ParseError::new(
+                                "duplicate 'unsafe' modifier",
+                                token.line,
+                                token.column,
+                            ));
+                        }
+                        self.advance();
+                        unsafe_ = true;
+                    }
+                    _ => break,
+                }
+            }
+            // `pure` promises no observable effects, so it cannot be combined
+            // with an effect that performs or requires one.
+            if pure {
+                let conflict = if io {
+                    Some("io")
+                } else if allocates {
+                    Some("alloc")
+                } else if protect || comptime_protect {
+                    Some("protect")
+                } else if unsafe_ {
+                    Some("unsafe")
+                } else {
+                    None
+                };
+                if let Some(effect) = conflict {
+                    return Err(ParseError::new(
+                        format!("'pure' cannot be combined with '{effect}' on the same flow"),
+                        span.line,
+                        span.column,
+                    ));
                 }
             }
             if !self.at(TokenKind::Flow) {
@@ -1958,33 +2030,81 @@ impl Parser {
     fn parse_slice_literal(&mut self, span: Span) -> ParseResult<Expr> {
         self.expect(TokenKind::LBracket, "'['")?;
 
-        // Check if this is an array literal with repeated value: `[value; N]`
-        // We need to peek ahead to see if there's a semicolon after an expression.
-        let saved = self.position;
-        let saved_splits = self.splits.len();
-        
-        // Try to parse an expression first
+        // `[value; N]` (repeated) is tried speculatively. A failed attempt
+        // must restore the token stream and fall through to the other literal
+        // forms: `[u8; 5: 1, 2, 3, 4, 5]` starts like a repeated literal but
+        // continues with `:` instead of `]`, and must not become a hard error.
+        let after_bracket = self.position;
+        let after_bracket_splits = self.splits.len();
         if let Ok(value) = self.parse_expression() {
             if self.matches(TokenKind::Semi) {
-                // This is `[value; N]` - array literal with repeated value
-                let size = self.parse_expression()?;
-                self.expect(TokenKind::RBracket, "']'")?;
-                return Ok(Expr::new(
-                    ExprKind::ArrayLiteral {
-                        element_type: None,
-                        kind: ArrayLiteralKind::Repeated(Box::new(value), Box::new(size)),
-                    },
-                    self.through_last(span),
-                ));
+                let size_attempt = self.parse_expression().and_then(|size| {
+                    self.expect(TokenKind::RBracket, "']'")?;
+                    Ok(size)
+                });
+                if let Ok(size) = size_attempt {
+                    return Ok(Expr::new(
+                        ExprKind::ArrayLiteral {
+                            element_type: None,
+                            kind: ArrayLiteralKind::Repeated(Box::new(value), Box::new(size)),
+                        },
+                        self.through_last(span),
+                    ));
+                }
             }
-            // Not a repeated array, restore and try other forms
-            self.restore_speculation(saved, saved_splits);
+            self.restore_speculation(after_bracket, after_bracket_splits);
         } else {
-            self.restore_speculation(saved, saved_splits);
+            self.restore_speculation(after_bracket, after_bracket_splits);
         }
 
-        // Explicit form `[T: a, b]` or `[T: a, b, c]` (array). 
-        // Try a type followed by ':' and backtrack if the brackets actually hold an inferred element list.
+        // Explicit fixed array `[T; N: a, b, c]`: the element type and the
+        // constant length are part of the literal, and the number of elements
+        // must match the length exactly.
+        let saved = self.position;
+        let saved_splits = self.splits.len();
+        let explicit_array = match self.parse_type() {
+            Ok(element_type) if self.matches(TokenKind::Semi) => match self.parse_expression() {
+                Ok(size) if self.matches(TokenKind::Colon) => Some((element_type, size)),
+                _ => None,
+            },
+            _ => None,
+        };
+        if let Some((element, size)) = explicit_array {
+            let size_span = size.span;
+            let elements = self.parse_element_list(TokenKind::RBracket, "array literal")?;
+            if let Some(expected_size) = const_int(&size) {
+                if expected_size < 0 {
+                    return Err(ParseError::new(
+                        "array length cannot be negative",
+                        size_span.line,
+                        size_span.column,
+                    ));
+                }
+                let expected = expected_size as usize;
+                if elements.len() != expected {
+                    return Err(self.error_current(format!(
+                        "array literal has {} elements, but array type requires {}",
+                        elements.len(),
+                        expected
+                    )));
+                }
+            }
+            let array_type = Type::Array(ArrayType {
+                element: Box::new(element),
+                size: Box::new(size),
+                span: size_span,
+            });
+            return Ok(Expr::new(
+                ExprKind::ArrayLiteral {
+                    element_type: Some(array_type),
+                    kind: ArrayLiteralKind::Explicit(elements),
+                },
+                self.through_last(span),
+            ));
+        }
+        self.restore_speculation(saved, saved_splits);
+
+        // Explicit form `[T: a, b]` or `[T:]`.
         let saved = self.position;
         let saved_splits = self.splits.len();
         let typed = match self.parse_type() {
@@ -1992,38 +2112,14 @@ impl Parser {
             _ => None,
         };
         if let Some(element_type) = typed {
-            // Check if the type is an array type `[T; N]`
-            if let Type::Array(array_type) = &element_type {
-                // Array type: `[T: a, b, c]` with explicit elements
-                let elements = self.parse_element_list(TokenKind::RBracket, "array literal")?;
-                // Verify count matches array size
-                if let Some(expected_size) = const_int(&*array_type.size) {
-                    let expected = expected_size as usize;
-                    if elements.len() != expected {
-                        return Err(self.error_current(format!(
-                            "array literal has {} elements, but array type requires {}",
-                            elements.len(), expected
-                        )));
-                    }
-                }
-                return Ok(Expr::new(
-                    ExprKind::ArrayLiteral {
-                        element_type: Some(element_type),
-                        kind: ArrayLiteralKind::Explicit(elements),
-                    },
-                    self.through_last(span),
-                ));
-            } else {
-                // Slice type: `[T: a, b]` or `[T:]`
-                let elements = self.parse_element_list(TokenKind::RBracket, "slice literal")?;
-                return Ok(Expr::new(
-                    ExprKind::SliceLiteral {
-                        element_type: Some(element_type),
-                        elements,
-                    },
-                    self.through_last(span),
-                ));
-            }
+            let elements = self.parse_element_list(TokenKind::RBracket, "slice literal")?;
+            return Ok(Expr::new(
+                ExprKind::SliceLiteral {
+                    element_type: Some(element_type),
+                    elements,
+                },
+                self.through_last(span),
+            ));
         }
         self.restore_speculation(saved, saved_splits);
 

@@ -35,6 +35,10 @@ fn run() -> Result<(), String> {
 
     let mut command = Command::new(&server);
     command.env("LOI_COMPILER", &compiler);
+    // The server defaults to `/tmp`, which does not exist on a bare Windows
+    // process. Always hand it the same platform cache directory used to build
+    // the server so completion and hover work on unsaved buffers everywhere.
+    command.env("LOI_LSP_CACHE_DIR", &cache);
     command.args(env::args_os().skip(1));
     command
         .stdin(Stdio::inherit())
@@ -79,13 +83,20 @@ fn compiler() -> Result<PathBuf, String> {
 }
 
 fn cache_dir() -> Result<PathBuf, String> {
-    if let Some(explicit) = env::var_os("LOI_LSP_CACHE_DIR") {
+    if let Some(explicit) = env::var_os("LOI_LSP_CACHE_DIR").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(explicit));
     }
-    if let Some(home) = env::var_os("HOME") {
+    if let Some(xdg) = env::var_os("XDG_CACHE_HOME").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(xdg).join("loi").join("lsp"));
+    }
+    #[cfg(windows)]
+    if let Some(local) = env::var_os("LOCALAPPDATA").filter(|value| !value.is_empty()) {
+        return Ok(PathBuf::from(local).join("loi").join("lsp"));
+    }
+    if let Some(home) = env::var_os("HOME").filter(|value| !value.is_empty()) {
         return Ok(PathBuf::from(home).join(".cache").join("loi").join("lsp"));
     }
-    Ok(PathBuf::from("/tmp/loi-lsp-cache"))
+    Ok(env::temp_dir().join("loi-lsp"))
 }
 
 fn hash_bytes(hash: &mut u64, bytes: &[u8]) {

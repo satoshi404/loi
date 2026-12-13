@@ -412,14 +412,14 @@ impl<'a> Monomorphizer<'a> {
                         .iter()
                         .map(|ty| self.rewrite_type(ty, mapping))
                         .collect::<Vec<_>>();
-                    // `ptr_null<T>()` is a builtin intrinsic: keep its type
-                    // argument for the checker and backends instead of
-                    // resolving it as a user generic flow.
-                    let is_ptr_null = matches!(
+                    // `ptr_null<T>()` and `zeroed<T>()` are builtin intrinsics:
+                    // keep their type arguments for the checker and backends
+                    // instead of resolving them as user generic flows.
+                    let keeps_type_args = matches!(
                         &callee.kind,
-                        ExprKind::Ident(name) if name == "ptr_null"
+                        ExprKind::Ident(name) if name == "ptr_null" || name == "zeroed"
                     );
-                    if is_ptr_null {
+                    if keeps_type_args {
                         *type_args = args_ty;
                     } else {
                         match &callee.kind {

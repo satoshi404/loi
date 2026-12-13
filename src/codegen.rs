@@ -49,20 +49,26 @@ impl fmt::Display for CodegenError {
 impl std::error::Error for CodegenError {}
 
 fn expand_for_codegen(program: &Program) -> Result<Program, CodegenError> {
-    let mut program = crate::expand::expand_program(program).map_err(|errors| {
+    let program = crate::expand::expand_program(program).map_err(|errors| {
         let error = &errors[0];
         CodegenError::new(format!(
             "{}:{}: {}",
             error.span.line, error.span.column, error.message
         ))
     })?;
-    // Code templates exist only to feed `splice`; after expansion they have
-    // no runtime representation and must not reach the backend. Other comptime
-    // flows may still be called at runtime or from a constant expression.
+    Ok(without_code_templates(&program))
+}
+
+/// Code templates exist only to feed `splice`; after expansion they have no
+/// runtime representation and must not reach the backend. Other comptime flows
+/// may still be called at runtime or from a constant expression, so only the
+/// declared `=> Code` templates are removed.
+fn without_code_templates(program: &Program) -> Program {
+    let mut program = program.clone();
     program.items.retain(|item| {
         !matches!(item, Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))
     });
-    Ok(program)
+    program
 }
 
 /// Lower a checked program to a C translation unit.
@@ -121,6 +127,14 @@ pub fn generate_c_prepared(
     source_file: Option<&str>,
     checked_arithmetic: bool,
 ) -> Result<String, CodegenError> {
+    // A monomorphized program restored from the stage cache predates this
+    // filter, so remove Code templates here as well: they cannot be lowered.
+    let stripped = program
+        .items
+        .iter()
+        .any(|item| matches!(item, Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl)))
+        .then(|| without_code_templates(program));
+    let program = stripped.as_ref().unwrap_or(program);
     Generator::new(program, source_map_path, None)
         .with_source_file(source_file)
         .with_checked_arithmetic(checked_arithmetic)
@@ -1100,6 +1114,13 @@ static inline void* loi_index(LoiSlice slice, size_t index, size_t element_size,
     return (unsigned char*)slice.data + index * element_size;
 }
 
+static inline void* loi_array_index(const void* data, size_t index, size_t length, size_t element_size, size_t line, size_t column) {
+    if (index >= length) {
+        loi_runtime_fail("array index out of bounds", line, column);
+    }
+    return (unsigned char*)data + index * element_size;
+}
+
 static inline LoiSlice loi_view(LoiSlice source, uint64_t start, uint64_t end, size_t element_size, size_t line, size_t column) {
     if (start > end || end > source.len) {
         loi_runtime_fail("view range out of bounds", line, column);
@@ -1803,19 +1824,28 @@ impl<'a> Generator<'a> {
                 (steps, format!("({base_place}).{c_field}"))
             }
             ExprKind::Index { base, index } => {
-                let element_ty = match self.ty_of(base) {
-                    Ty::Slice(element) => *element,
-                    _ => Ty::Error,
+                let base_ty = self.ty_of(base);
+                let (element_ty, array_length) = match &base_ty {
+                    Ty::Slice(element) => ((**element).clone(), None),
+                    Ty::Array(element, size) => ((**element).clone(), Some(*size)),
+                    _ => (Ty::Error, None),
                 };
                 let element_c = self.c_type(&element_ty);
                 let (mut steps, values) = self.order_values(vec![(base, None), (index, None)]);
                 let base_value = &values[0];
                 let index_value = &values[1];
                 let pointer = self.declare_temp_typed(&format!("{element_c}*"), "place");
-                steps.push(format!(
-                    "{pointer} = ({element_c}*)loi_index(({base_value}), (size_t)({index_value}), sizeof({element_c}), {}, {})",
-                    expr.span.line, expr.span.column
-                ));
+                let access = match array_length {
+                    Some(length) => format!(
+                        "{pointer} = ({element_c}*)loi_array_index((const void*)({base_value}), (size_t)({index_value}), {length}, sizeof({element_c}), {}, {})",
+                        expr.span.line, expr.span.column
+                    ),
+                    None => format!(
+                        "{pointer} = ({element_c}*)loi_index(({base_value}), (size_t)({index_value}), sizeof({element_c}), {}, {})",
+                        expr.span.line, expr.span.column
+                    ),
+                };
+                steps.push(access);
                 (steps, format!("*{pointer}"))
             }
             ExprKind::Call { callee, args, .. } if matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") =>
@@ -4033,6 +4063,10 @@ impl<'a> Generator<'a> {
                     .first()
                     .map(|ty| Ty::Ptr(Box::new(self.resolve_type(ty))))
                     .unwrap_or(Ty::Error),
+                ExprKind::Ident(name) if name == "zeroed" => type_args
+                    .first()
+                    .map(|ty| self.resolve_type(ty))
+                    .unwrap_or(Ty::Error),
                 // The view intrinsic has no fixed signature: its element type
                 // comes from the source slice.
                 ExprKind::Ident(name) if name == "view" => args
@@ -4142,7 +4176,7 @@ impl<'a> Generator<'a> {
                 }
             }
             ExprKind::ArrayLiteral {
-                element_type,
+                element_type: _,
                 kind,
             } => {
                 let ty = self.ty_of(expr);
@@ -4150,38 +4184,31 @@ impl<'a> Generator<'a> {
                     return "/* array literal */".to_string();
                 };
                 let element_c = self.c_type(&element_ty);
-                
+
                 match kind {
                     ArrayLiteralKind::Repeated(value, _) => {
+                        // `order_values` evaluates a side-effecting initializer
+                        // once into a temporary, so repeating the resulting
+                        // expression initializes every element with the same
+                        // value without running the expression N times.
                         let (steps, values) = self.order_values(vec![(value, Some(&element_ty))]);
                         let value = &values[0];
-                        let code = format!(
-                            "({element_c}[{}]){{ [{element_c}]{{ {} }} }}",
-                            size,
-                            values.iter().take(size as usize).map(|v| v.clone()).collect::<Vec<_>>().join(", ")
-                        );
-                        // For repeated value, we need to fill all elements with the same value
-                        // This is a simplification - in practice we'd need a loop or memset
-                        let code = format!(
-                            "({element_c}[{}]){{ 0 }}", // Zero-initialize, then fill
-                            size
-                        );
+                        let repeated = std::iter::repeat_n(value.as_str(), size as usize)
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        let code = format!("({element_c}[{size}]){{ {repeated} }}");
                         Self::with_order(steps, code)
                     }
                     ArrayLiteralKind::Explicit(elements) => {
                         if elements.is_empty() {
-                            return format!("({element_c}[{}]){{ 0 }}", size);
+                            format!("({element_c}[{size}]){{ 0 }}")
                         } else {
                             let items = elements
                                 .iter()
                                 .map(|element| (element, Some(&*element_ty)))
                                 .collect();
                             let (steps, values) = self.order_values(items);
-                            let code = format!(
-                                "({element_c}[{}]){{ {{ {} }} }}",
-                                size,
-                                values.join(", ")
-                            );
+                            let code = format!("({element_c}[{size}]){{ {} }}", values.join(", "));
                             Self::with_order(steps, code)
                         }
                     }
@@ -4563,16 +4590,24 @@ impl<'a> Generator<'a> {
                 Self::with_order(steps, code)
             }
             ExprKind::Index { base, index } => {
-                let element_ty = match self.ty_of(base) {
-                    Ty::Slice(element) => *element,
-                    _ => Ty::Error,
+                let base_ty = self.ty_of(base);
+                let (element_ty, array_length) = match &base_ty {
+                    Ty::Slice(element) => ((**element).clone(), None),
+                    Ty::Array(element, size) => ((**element).clone(), Some(*size)),
+                    _ => (Ty::Error, None),
                 };
                 let element_c = self.c_type(&element_ty);
                 let (steps, values) = self.order_values(vec![(base, None), (index, None)]);
-                let code = format!(
-                    "(*({element_c}*)loi_index(({}), (size_t)({}), sizeof({element_c}), {}, {}))",
-                    values[0], values[1], expr.span.line, expr.span.column
-                );
+                let code = match array_length {
+                    Some(length) => format!(
+                        "(*({element_c}*)loi_array_index((const void*)({}), (size_t)({}), {length}, sizeof({element_c}), {}, {}))",
+                        values[0], values[1], expr.span.line, expr.span.column
+                    ),
+                    None => format!(
+                        "(*({element_c}*)loi_index(({}), (size_t)({}), sizeof({element_c}), {}, {}))",
+                        values[0], values[1], expr.span.line, expr.span.column
+                    ),
+                };
                 Self::with_order(steps, code)
             }
             ExprKind::Comptime(inner) => match self.const_expr_value(inner) {
@@ -4744,6 +4779,14 @@ impl<'a> Generator<'a> {
                 let inner = type_args.first().map(|ty| self.resolve_type(ty))?;
                 let pointer = self.c_type(&inner);
                 Some(format!("(({pointer}*)0)"))
+            }
+            "zeroed" => {
+                let ty = type_args.first().map(|ty| self.resolve_type(ty))?;
+                let c_ty = self.c_type(&ty);
+                // A C compound literal zeroes scalars, pointers and aggregates
+                // alike, matching the LLVM `zeroinitializer` used for
+                // uninitialized typed bindings.
+                Some(format!("({c_ty}){{0}}"))
             }
             "assert_eq" => {
                 if args.len() != 2 {

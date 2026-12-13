@@ -1013,9 +1013,13 @@ slices, so their helpers stay bit-wise.
    - I/O: `print`, `eprint`, `panic`, `print_int`, `print_float`, `printf`, `read_file`, `write_file`, `read_stdin`, `read_line`
    - math: `sqrt`, `floor`, `ceil`, `fabs`, `pow`, `fmod`
    - clock: `clock_time`, `sleep_ms`
-   - `len`, `format`, `view`, `callback`
+   - `len`, `format`, `view`, `callback`, `zeroed`
 
    They cannot be redeclared by user code and are always available (no import).
+   `zeroed<T>()` returns the zero value of a type (the same value an
+   uninitialized typed binding starts with): `0`, `false`, a null slice, a null
+   pointer, or a zeroed shape/choice. Zeroing a raw pointer requires `unsafe`
+   or `protect`, like `ptr_null`. Arrays, `Code`, `void` and `!` are rejected.
    `view` is type-directed: its element type comes from the source slice, so it
    is checked specially rather than registered with one concrete signature.
    `callback` takes a flow name, checks its signature in the checker and emits

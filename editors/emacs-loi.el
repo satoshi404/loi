@@ -18,10 +18,37 @@ Use an absolute path, or add the binary to `exec-path'."
   :type '(repeat string)
   :group 'loi)
 
+(defconst loi-keywords
+  '("alloc" "and" "as" "break" "choice" "clone" "comptime" "continue"
+    "else" "extern" "false" "flow" "for" "give" "guard" "if" "import"
+    "in" "io" "is" "mark" "mut" "not" "opaque" "open" "or" "protect"
+    "pure" "quote" "region" "sealed" "shape" "splice" "true" "unquote"
+    "unsafe" "while" "with")
+  "Loi keywords, including effect and comptime modifiers.")
+
+(defconst loi-types
+  '("i8" "i16" "i32" "i64" "u8" "u16" "u32" "u64" "f32" "f64"
+    "bool" "cstr" "callback" "void" "Code")
+  "Loi primitive and builtin type names.")
+
+(defconst loi-font-lock-keywords
+  `((,(regexp-opt loi-keywords 'symbols) . font-lock-keyword-face)
+    (,(regexp-opt loi-types 'symbols) . font-lock-type-face)
+    ("//.*$" . font-lock-comment-face)
+    ("\"\\(?:\\\\.\\|[^\"\\\\]\\)*\"" . font-lock-string-face)
+    ("\\_<0[xX][0-9a-fA-F_]+\\_>\\|\\_<[0-9][0-9_]*\\(?:\\.[0-9_]+\\)?\\_>"
+     . font-lock-constant-face)
+    ("<->\\|<-\\|->\\|=>" . font-lock-builtin-face)
+    ("\\_<flow\\s-+\\([A-Za-z_][A-Za-z0-9_]*\\)" 1 font-lock-function-name-face)
+    ("\\_<\\(?:shape\\|mark\\|choice\\|opaque\\)\\s-+\\([A-Za-z_][A-Za-z0-9_]*\\)"
+     1 font-lock-type-face))
+  "Font-lock rules for `loi-mode'.")
+
 (define-derived-mode loi-mode prog-mode "Loi"
   "Major mode for Loi Flow Syntax."
   (setq-local comment-start "// ")
-  (setq-local comment-end ""))
+  (setq-local comment-end "")
+  (setq-local font-lock-defaults '(loi-font-lock-keywords)))
 
 (add-to-list 'auto-mode-alist '("\\.loi\\'" . loi-mode))
 

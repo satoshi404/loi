@@ -181,6 +181,13 @@ open flow document_text
             => json_string(doc, text)
         }
     }
+    // `textDocument/didSave` carries the optional buffer text at
+    // `params.text`, not inside `textDocument`.
+    text <- object_get(doc, params, "text")
+    if text >= 0 and kind(doc, text) == JsonKind.String {
+        found = true
+        => json_string(doc, text)
+    }
     changes <- object_get(doc, params, "contentChanges")
     if changes >= 0 and kind(doc, changes) == JsonKind.Array {
         count <- array_len(doc, changes)
@@ -616,7 +623,7 @@ open flow dispatch
     => bool
 {
     if eq(request.method, "initialize") {
-        send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":1,\"publishDiagnosticsProvider\":true,\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
+        send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":{\"includeText\":true}},\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
         => true
     }
     if eq(request.method, "shutdown") {
@@ -783,6 +790,13 @@ open flow format_for
     push<[u8]>(<-> args, "fmt")
     push<[u8]>(<-> args, cache)
     guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        // `loi fmt` prints nothing and exits non-zero on a parse error. Sending
+        // an edit in that case would replace the whole buffer with empty text,
+        // so a failed format must leave the document untouched.
+        if exit_code(child) != 0 {
+            send_result(request.id, "[]")
+            =>
+        }
         formatted <- stdout(child)
         mut lines: u64 <- 1
         mut last_len: u64 <- 0

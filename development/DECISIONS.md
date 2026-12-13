@@ -8,6 +8,8 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
+| 2026-12-13 | `zeroed<T>()` is a closed intrinsic returning the same zero value an uninitialized typed binding starts with; pointer zeroing needs `unsafe`/`protect`. | Active | [details](decisions/2026-12.md#2026-12-13-zeroed-intrinsic) |
+| 2026-12-13 | The VS Code client resolves `loi-lsp`/`loi` from PATH, ancestor `target` directories and Cargo bin, so no absolute path per machine is needed. | Active | [details](decisions/2026-12.md#2026-12-13-editor-binary-discovery) |
 | 2026-12-10 | Indexed element iteration is sugar: `for i, <- item in items` / `for i, <-> item in items`, with an immutable `u64` index and no iterator object. | Active | [details](decisions/2026-12.md) |
 | 2026-12-09 | Add persistent `.lmi` public interfaces (v2 envelope) and content-addressed checker/monomorphizer stage caches; report parse/check/mono hits and object/link work via `--timings`. | Active | [details](decisions/2026-12.md) |
 | 2026-12-09 | Key multi-object fingerprints by each unit's real import closure so an unrelated module change never recompiles other units. | Active | [details](decisions/2026-12.md) |
@@ -355,3 +357,5 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 | 2026-11-25 | A bare logical import binds the package root; the FASE 2/3 "unsupported" notes are superseded | Active | [details](decisions/2026-11.md#2026-11-25-a-bare-logical-import-binds-the-package-root) |
 | 2026-11-25 | `--auto-c-source` uses a C-aware definition scan and rejects ambiguous symbols instead of relaxing the opt-in contract | Active | [details](decisions/2026-11.md#2026-11-25-auto-c-source-uses-a-c-aware-definition) |
 | 2026-11-25 | A clean `--error-format json` check emits `[]` | Active | [details](decisions/2026-11.md#2026-11-25-a-clean-error-format-json-check-emits) |
+| 2026-12-12 | A failed `loi fmt` produces no LSP edit; `loi-lsp` resolves the cache directory for every platform | Active | [details](decisions/2026-12.md#2026-12-12-lsp-formatting-failure) |
+| 2026-12-12 | Code templates are stripped at the C entry point so stage-separated builds and cached programs can compile | Active | [details](decisions/2026-12.md#2026-12-12-code-templates-at-c-entry) |

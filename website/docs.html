@@ -1122,6 +1122,7 @@ flow exchange
               <tr><td><code>pow</code></td><td><code>&lt;- f64, &lt;- f64 =&gt; f64</code></td><td>Exponentiation.</td></tr>
               <tr><td><code>fmod</code></td><td><code>&lt;- f64, &lt;- f64 =&gt; f64</code></td><td>Floating remainder.</td></tr>
               <tr><td><code>len</code></td><td><code>[T] =&gt; u64</code></td><td>Slice length; also <code>xs.len</code>.</td></tr>
+              <tr><td><code>zeroed</code></td><td><code>zeroed&lt;T&gt;() =&gt; T</code></td><td>The zero value of a type: <code>0</code>, <code>false</code>, a null slice, a null pointer, or a zeroed shape/choice. Zeroing a pointer requires <code>unsafe</code> or <code>protect</code>.</td></tr>
               <tr><td><code>view</code></td><td><code>&lt;- [T], &lt;- u64, &lt;- u64 =&gt; [T]</code></td><td>Zero-copy borrowed subslice; traps unless <code>start &lt;= end &lt;= xs.len</code>.</td></tr>
               <tr><td><code>callback</code></td><td><code>&lt;- flow =&gt; callback(T, ...) =&gt; R</code></td><td>C function pointer whose signature comes from a Loi flow.</td></tr>
             </tbody>

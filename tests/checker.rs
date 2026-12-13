@@ -2749,3 +2749,87 @@ fn unsafe_block_outside_protect_with_memory_is_rejected() {
         "memory operation in 'unsafe' requires an enclosing 'protect' block",
     );
 }
+
+#[test]
+fn protect_flow_requires_a_protect_context() {
+    assert_message(
+        "protect flow allocate {}\n\nflow main {\n    allocate()\n}\n",
+        "flow 'allocate' requires a 'protect' context",
+    );
+    assert_clean(
+        "protect flow allocate {}\n\nflow main {\n    protect {\n        allocate()\n    }\n}\n",
+    );
+    // An unsafe block is not a protected region.
+    assert_message(
+        "protect flow allocate {}\n\nflow main {\n    unsafe {\n        allocate()\n    }\n}\n",
+        "flow 'allocate' requires a 'protect' context",
+    );
+}
+
+#[test]
+fn unsafe_flow_requires_an_explicit_unsafe_block() {
+    assert_message(
+        "unsafe flow raw {}\n\nflow main {\n    raw()\n}\n",
+        "flow 'raw' requires an explicit 'unsafe' block",
+    );
+    assert_clean("unsafe flow raw {}\n\nflow main {\n    unsafe {\n        raw()\n    }\n}\n");
+    // A protect block is not an unsafe authorization.
+    assert_message(
+        "unsafe flow raw {}\n\nflow main {\n    protect {\n        raw()\n    }\n}\n",
+        "flow 'raw' requires an explicit 'unsafe' block",
+    );
+}
+
+#[test]
+fn protect_unsafe_flow_requires_both_contexts() {
+    let declaration = "protect unsafe flow both {}\n\n";
+    assert_message(
+        &format!("{declaration}flow main {{\n    protect {{\n        both()\n    }}\n}}\n"),
+        "flow 'both' requires an explicit 'unsafe' block",
+    );
+    assert_message(
+        &format!("{declaration}flow main {{\n    unsafe {{\n        both()\n    }}\n}}\n"),
+        "flow 'both' requires a 'protect' context",
+    );
+    assert_clean(&format!(
+        "{declaration}flow main {{\n    protect {{\n        unsafe {{\n            both()\n        }}\n    }}\n}}\n"
+    ));
+}
+
+#[test]
+fn a_plain_flow_requires_no_extra_authorization() {
+    assert_clean(
+        "flow plain {}\n\nflow main {\n    plain()\n    protect {\n        plain()\n    }\n    unsafe {\n        plain()\n    }\n}\n",
+    );
+}
+
+#[test]
+fn zeroed_is_a_typed_zero_value_intrinsic() {
+    assert_clean("flow main => i32 {\n    x <- zeroed<i32>()\n    => x\n}\n");
+    assert_clean(
+        "shape Pair [\n    left: i32\n    right: i32\n]\n\nflow main => Pair {\n    => zeroed<Pair>()\n}\n",
+    );
+    assert_message(
+        "flow main => i32 {\n    => zeroed()\n}\n",
+        "zeroed expects 1 type argument",
+    );
+    assert_message(
+        "flow main => i32 {\n    => zeroed<i32>(1)\n}\n",
+        "zeroed expects no arguments",
+    );
+    assert_message(
+        "flow main => i32 {\n    xs <- zeroed<[i32; 2]>()\n    => 0\n}\n",
+        "zeroed does not support type",
+    );
+    assert_message(
+        "flow main => i32 {\n    p <- zeroed<ptr<i32>>()\n    => 0\n}\n",
+        "zeroed of a pointer requires an 'unsafe' or 'protect' block",
+    );
+}
+
+#[test]
+fn repeated_fixed_array_infers_its_element_type_and_indexes_cleanly() {
+    assert_clean(
+        "flow main\n    => i32\n{\n    mut xs <- [7; 4]\n    xs[0] = 1\n    => xs[3]\n}\n",
+    );
+}
