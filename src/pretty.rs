@@ -53,6 +53,21 @@ fn format_with_value(value: &WithValue) -> String {
     }
 }
 
+fn format_attribute_args(args: &[AttributeArg]) -> String {
+    if args.is_empty() {
+        return String::new();
+    }
+    let parts = args
+        .iter()
+        .map(|arg| match &arg.key {
+            Some(key) => format!("{key} = {}", arg.value),
+            None => arg.value.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("({parts})")
+}
+
 /// Format a type using Flow Syntax (`[T]`).
 pub fn format_type(ty: &Type) -> String {
     match ty {
@@ -248,6 +263,19 @@ impl PrettyPrinter {
     }
 
     fn item(&mut self, item: &Item) {
+        let declarations: &[Attribute] = match item {
+            Item::Interface(decl) => &decl.attributes,
+            Item::Mark(decl) => &decl.attributes,
+            Item::Choice(decl) => &decl.attributes,
+            Item::Opaque(decl) => &decl.attributes,
+            Item::Global(decl) => &decl.attributes,
+            Item::Function(decl) => &decl.attributes,
+            Item::Import(_) => &[],
+        };
+        for attr in declarations {
+            let args = format_attribute_args(&attr.args);
+            self.line_at(attr.span.line, format!("@{}{args}", attr.name));
+        }
         let with_attrs = match item {
             Item::Interface(decl) => decl.with_attrs.as_ref(),
             Item::Mark(decl) => decl.with_attrs.as_ref(),

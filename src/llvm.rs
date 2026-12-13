@@ -148,6 +148,9 @@ pub fn generate_llvm_ir_with_subset(
             error.span.line, error.span.column, error.message
         )
     })?;
+    let expanded =
+        crate::attributes::filter_program(&expanded, &crate::attributes::CfgSet::host());
+    let mut expanded = expanded;
     expanded.items.retain(|item| {
         !matches!(item, ast::Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))
     });
@@ -1298,7 +1301,13 @@ impl<'a> Emitter<'a> {
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let signature = params.join(", ");
-                declarations.push_str(&format!("declare {return_ty} @{name}({signature})\n"));
+                let cc_prefix = match crate::attributes::calling_convention(&decl.attributes) {
+                    Some(crate::attributes::Cc::Stdcall) => "x86_stdcallcc ",
+                    _ => "",
+                };
+                declarations.push_str(&format!(
+                    "declare {cc_prefix}{return_ty} @{name}({signature})\n"
+                ));
             }
         }
         declarations.push('\n');
@@ -1493,19 +1502,30 @@ impl<'a> Emitter<'a> {
         // `with { inline: true }` is a best-effort hint. LLVM spells it
         // `inlinehint`; it never changes the ABI and stays valid for recursive
         // flows, unlike `alwaysinline`.
-        let inline_hint = if decl.name != "main"
+        let mut fn_attrs = String::new();
+        match crate::attributes::inline_kind(&decl.attributes) {
+            crate::attributes::InlineKind::Inline => fn_attrs.push_str(" alwaysinline"),
+            crate::attributes::InlineKind::NoInline => fn_attrs.push_str(" noinline"),
+            crate::attributes::InlineKind::None => {}
+        }
+        if crate::attributes::is_cold(&decl.attributes) {
+            fn_attrs.push_str(" cold");
+        }
+        if decl.name != "main"
             && decl
                 .with_attrs
                 .as_ref()
                 .and_then(|attrs| attrs.bool_attr("inline"))
                 == Some(true)
         {
-            " inlinehint"
-        } else {
-            ""
+            fn_attrs.push_str(" inlinehint");
+        }
+        let cc_prefix = match crate::attributes::calling_convention(&decl.attributes) {
+            Some(crate::attributes::Cc::Stdcall) => "x86_stdcallcc ",
+            _ => "",
         };
         out.push_str(&format!(
-            "define {} @{name}({}){inline_hint} nounwind {{\n",
+            "define {cc_prefix}{} @{name}({}){fn_attrs} nounwind {{\n",
             llvm_ret,
             parameters.join(", ")
         ));
@@ -4286,6 +4306,9 @@ impl<'a> Emitter<'a> {
     fn function_name(&self, decl: &FunctionDecl) -> String {
         if decl.name == "main" {
             return "main".to_string();
+        }
+        if let Some(exported) = crate::attributes::export_name(&decl.attributes) {
+            return exported;
         }
         if decl.external {
             return decl

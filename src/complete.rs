@@ -57,6 +57,12 @@ pub fn completions(
 ) -> Vec<CompletionItem> {
     let tokens = crate::tokenize(source, filename).unwrap_or_default();
     let prefix = word_prefix(source, line, column);
+
+    // `@` starts a declaration attribute, not an ordinary identifier.
+    if typing_attribute(source, line, column, &prefix) {
+        return attribute_completions();
+    }
+
     let context = CompletionContext::identify(&tokens, source, line, column);
     let mut candidates = Vec::new();
 
@@ -988,6 +994,45 @@ fn escape(text: &str) -> String {
         }
     }
     out
+}
+
+/// True when the cursor sits just after an `@` that starts an attribute name.
+fn typing_attribute(source: &str, line: usize, column: usize, prefix: &str) -> bool {
+    let Some(text) = source.lines().nth(line.saturating_sub(1)) else {
+        return false;
+    };
+    let chars: Vec<char> = text.chars().collect();
+    let end = column.saturating_sub(1).min(chars.len());
+    let start = end.saturating_sub(prefix.chars().count());
+    start > 0 && chars[start - 1] == '@'
+}
+
+/// Completion items for `@`-prefixed declaration attributes.
+fn attribute_completions() -> Vec<CompletionItem> {
+    crate::attributes::ATTRIBUTE_NAMES
+        .iter()
+        .map(|name| CompletionItem {
+            label: (*name).to_string(),
+            kind: KIND_PROPERTY,
+            detail: attribute_detail(name).to_string(),
+        })
+        .collect()
+}
+
+fn attribute_detail(name: &str) -> &'static str {
+    match name {
+        "inline" => "attribute: suggest inlining this flow",
+        "noinline" => "attribute: prevent inlining this flow",
+        "cold" => "attribute: mark a rarely executed flow",
+        "deprecated" => "attribute: warn on use, optional message",
+        "nodiscard" => "attribute: warn when the result is ignored",
+        "export_name" => "attribute: rename the exported symbol",
+        "calling_convention" => "attribute: \"C\", \"system\" or \"stdcall\"",
+        "entry" => "attribute: console or windows_gui entry point",
+        "cfg" => "attribute: os, arch, feature or target_env condition",
+        "packed" => "attribute: remove shape padding",
+        _ => "attribute",
+    }
 }
 
 #[cfg(test)]

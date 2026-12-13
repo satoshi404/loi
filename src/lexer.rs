@@ -604,6 +604,7 @@ impl Lexer {
             '^' => TokenKind::Caret,
             '~' => TokenKind::Tilde,
             '!' => TokenKind::Bang,
+            '@' => TokenKind::At,
             '=' => TokenKind::Assign,
             '<' => TokenKind::Lt,
             '>' => TokenKind::Gt,

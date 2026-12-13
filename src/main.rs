@@ -6952,6 +6952,27 @@ fn type_fingerprint_text(ty: &loi::Type) -> String {
     out
 }
 
+/// Hash declarative `@attributes` into the module interface fingerprint.
+///
+/// ABI-affecting attributes (`@export_name`, `@calling_convention`, `@entry`,
+/// `@packed`) and codegen hints must invalidate dependents when edited.
+fn hash_attributes(attrs: &[loi::Attribute], out: &mut String) {
+    for attr in attrs {
+        out.push('@');
+        out.push_str(&attr.name);
+        out.push('(');
+        for arg in &attr.args {
+            if let Some(key) = &arg.key {
+                out.push_str(key);
+                out.push('=');
+            }
+            out.push_str(&arg.value.to_string());
+            out.push(',');
+        }
+        out.push_str(");");
+    }
+}
+
 fn hash_with_block(attrs: Option<&loi::WithBlock>, out: &mut String) {
     let Some(block) = attrs else {
         return;
@@ -7056,6 +7077,7 @@ fn module_interface_hash(module: &LoadedModule) -> String {
                     }
                     out.push(';');
                 }
+                hash_attributes(&decl.attributes, &mut out);
                 hash_with_block(decl.with_attrs.as_ref(), &mut out);
                 out.push_str("}\n");
             }
@@ -7067,6 +7089,7 @@ fn module_interface_hash(module: &LoadedModule) -> String {
                     out.push_str(&variant.name);
                     out.push(',');
                 }
+                hash_attributes(&decl.attributes, &mut out);
                 hash_with_block(decl.with_attrs.as_ref(), &mut out);
                 out.push_str("]\n");
             }
@@ -7080,12 +7103,14 @@ fn module_interface_hash(module: &LoadedModule) -> String {
                     out.push_str(&type_fingerprint_text(&variant.ty));
                     out.push(',');
                 }
+                hash_attributes(&decl.attributes, &mut out);
                 hash_with_block(decl.with_attrs.as_ref(), &mut out);
                 out.push_str("]\n");
             }
             loi::Item::Opaque(decl) if decl.visibility == loi::Visibility::Visible => {
                 out.push_str("opaque ");
                 out.push_str(&decl.name);
+                hash_attributes(&decl.attributes, &mut out);
                 hash_with_block(decl.with_attrs.as_ref(), &mut out);
                 out.push('\n');
             }
@@ -7098,6 +7123,7 @@ fn module_interface_hash(module: &LoadedModule) -> String {
                 }
                 out.push('=');
                 out.push_str(&format!("{:?}", decl.value));
+                hash_attributes(&decl.attributes, &mut out);
                 hash_with_block(decl.with_attrs.as_ref(), &mut out);
                 out.push('\n');
             }
@@ -7146,6 +7172,7 @@ fn module_interface_hash(module: &LoadedModule) -> String {
                     out.push_str(" as ");
                     out.push_str(link_name);
                 }
+                hash_attributes(&decl.attributes, &mut out);
                 hash_with_block(decl.with_attrs.as_ref(), &mut out);
                 // Constant-folded and generic bodies are visible to consumers.
                 if decl.comptime || !decl.type_params.is_empty() {

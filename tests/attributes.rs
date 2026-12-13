@@ -1,0 +1,427 @@
+use loi::{Diagnostic, Severity, check, generate_c, parse, tokenize};
+
+fn parse_source(source: &str) -> loi::Program {
+    let tokens = tokenize(source, "<test>").expect("source should lex");
+    parse(tokens).expect("source should parse")
+}
+
+fn diagnostics(source: &str) -> Vec<Diagnostic> {
+    let program = parse_source(source);
+    check(&program)
+}
+
+fn messages(source: &str) -> Vec<String> {
+    diagnostics(source)
+        .into_iter()
+        .map(|diagnostic| diagnostic.message)
+        .collect()
+}
+
+fn generated(source: &str) -> String {
+    let program = parse_source(source);
+    let diagnostics = check(&program);
+    assert!(
+        diagnostics.iter().all(|diagnostic| !diagnostic.is_error()),
+        "expected no errors, got {diagnostics:#?}"
+    );
+    generate_c(&program, None).expect("source should generate C")
+}
+
+fn function<'a>(program: &'a loi::Program, name: &str) -> &'a loi::FunctionDecl {
+    program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            loi::Item::Function(decl) if decl.name == name => Some(decl),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing flow {name}"))
+}
+
+fn assert_error(source: &str, expected: &str) {
+    let found = messages(source);
+    assert!(
+        found.iter().any(|message| message.contains(expected)),
+        "expected an error containing {expected:?}, got {found:#?}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// Parser
+// ---------------------------------------------------------------------
+
+#[test]
+fn parses_prefix_attribute_without_arguments() {
+    let program = parse_source("@inline\nopen flow add => i32 {\n    => 10\n}\n");
+    let add = function(&program, "add");
+    assert_eq!(add.attributes.len(), 1);
+    assert_eq!(add.attributes[0].name, "inline");
+    assert!(add.attributes[0].args.is_empty());
+    assert_eq!(add.attributes[0].span.line, 1);
+}
+
+#[test]
+fn parses_attribute_with_string_argument() {
+    let program = parse_source("@deprecated(\"Use calculate_new\")\nopen flow old => i32 {\n    => 0\n}\n");
+    let old = function(&program, "old");
+    assert_eq!(old.attributes.len(), 1);
+    assert_eq!(
+        old.attributes[0].positional(),
+        Some(&loi::AttributeValue::String("Use calculate_new".to_string()))
+    );
+}
+
+#[test]
+fn parses_multiple_attributes_and_named_arguments() {
+    let program = parse_source(
+        "@inline\n@cold\n@cfg(os = \"windows\")\nopen flow win => i32 {\n    => 0\n}\n",
+    );
+    let win = function(&program, "win");
+    assert_eq!(win.attributes.len(), 3);
+    assert_eq!(win.attributes[0].name, "inline");
+    assert_eq!(win.attributes[1].name, "cold");
+    let cfg = &win.attributes[2];
+    assert_eq!(cfg.name, "cfg");
+    assert_eq!(
+        cfg.named("os"),
+        Some(&loi::AttributeValue::String("windows".to_string()))
+    );
+}
+
+#[test]
+fn parses_attributes_on_extern_flow_and_shape() {
+    let program = parse_source(
+        "@calling_convention(\"system\")\nextern flow platform_call => i32\n\n@packed\nopen shape Header {\n    a: u8\n    b: u32\n}\n",
+    );
+    let external = function(&program, "platform_call");
+    assert_eq!(external.attributes.len(), 1);
+    assert!(external.external);
+    let shape = program
+        .items
+        .iter()
+        .find_map(|item| match item {
+            loi::Item::Interface(decl) if decl.name == "Header" => Some(decl),
+            _ => None,
+        })
+        .expect("shape Header");
+    assert_eq!(shape.attributes.len(), 1);
+    assert_eq!(shape.attributes[0].name, "packed");
+}
+
+#[test]
+fn rejects_post_signature_attributes() {
+    let tokens = tokenize(
+        "open flow main => i32 @entry(console) {\n    => 0\n}\n",
+        "<test>",
+    )
+    .expect("lex");
+    assert!(parse(tokens).is_err(), "trailing @entry must not parse");
+}
+
+#[test]
+fn rejects_attributes_on_imports() {
+    let tokens = tokenize("@inline\nimport \"lib.loi\"\n", "<test>").expect("lex");
+    assert!(parse(tokens).is_err(), "imports cannot carry attributes");
+}
+
+// ---------------------------------------------------------------------
+// Checker validation
+// ---------------------------------------------------------------------
+
+#[test]
+fn rejects_unknown_attribute() {
+    assert_error("@frobnicate\nflow f {\n}\n", "unknown attribute '@frobnicate'");
+}
+
+#[test]
+fn rejects_duplicate_attribute() {
+    assert_error("@inline\n@inline\nflow f {\n}\n", "duplicate attribute '@inline'");
+}
+
+#[test]
+fn rejects_attribute_on_wrong_declaration() {
+    assert_error(
+        "@inline\nopen shape S {\n    a: i32\n}\n",
+        "'@inline' cannot be applied to shape",
+    );
+}
+
+#[test]
+fn rejects_inline_combined_with_noinline() {
+    assert_error(
+        "@inline\n@noinline\nflow f {\n}\n",
+        "'@inline' and '@noinline' cannot be combined",
+    );
+}
+
+#[test]
+fn rejects_unknown_calling_convention() {
+    assert_error(
+        "@calling_convention(\"vectorcall9\")\nextern flow f => i32\n",
+        "unknown calling convention",
+    );
+}
+
+#[test]
+fn rejects_invalid_export_name() {
+    assert_error(
+        "@export_name(\"not a c name\")\nopen flow f => i32 {\n    => 0\n}\n",
+        "'@export_name' must be a valid C identifier",
+    );
+}
+
+#[test]
+fn rejects_invalid_entry_kind() {
+    assert_error(
+        "@entry(gui)\nopen flow main => i32 {\n    => 0\n}\n",
+        "'@entry' expects 'console' or 'windows_gui'",
+    );
+}
+
+#[test]
+fn rejects_multiple_entry_points() {
+    assert_error(
+        "@entry(console)\nopen flow main => i32 {\n    => 0\n}\n\n@entry(console)\nflow other => i32 {\n    => 0\n}\n",
+        "multiple '@entry' flows",
+    );
+}
+
+#[test]
+fn rejects_duplicate_exported_symbol() {
+    assert_error(
+        "@export_name(\"same\")\nopen flow a => i32 {\n    => 0\n}\n\n@export_name(\"same\")\nopen flow b => i32 {\n    => 0\n}\n",
+        "exported symbol 'same' is declared by both",
+    );
+}
+
+#[test]
+fn warns_on_deprecated_flow_use() {
+    let source = "@deprecated(\"use new_fn\")\nflow old_fn => i32 {\n    => 1\n}\n\nflow main => i32 {\n    old_fn()\n    => 0\n}\n";
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == Severity::Warning
+                && diagnostic.message.contains("'old_fn' is deprecated: use new_fn")
+        }),
+        "expected a deprecation warning, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn warns_when_nodiscard_result_is_discarded() {
+    let source = "@nodiscard\nflow calc => i32 {\n    => 1\n}\n\nflow main => i32 {\n    calc()\n    => 0\n}\n";
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().any(|diagnostic| {
+            diagnostic.severity == Severity::Warning
+                && diagnostic.message.contains("the result of '@nodiscard' flow 'calc' is discarded")
+        }),
+        "expected a discard warning, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn does_not_warn_when_nodiscard_result_is_used() {
+    let source = "@nodiscard\nflow calc => i32 {\n    => 1\n}\n\nflow main => i32 {\n    xs <- calc()\n    => xs\n}\n";
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().all(|diagnostic| {
+            !diagnostic.message.contains("'@nodiscard'")
+        }),
+        "unexpected discard warning: {diagnostics:#?}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// `@cfg` conditional compilation
+// ---------------------------------------------------------------------
+
+#[test]
+fn inactive_cfg_declaration_does_not_error() {
+    let source = "@cfg(os = \"definitely_not_a_real_os\")\nflow ghost => i32 {\n    => missing_symbol\n}\n\nflow main => i32 {\n    => 0\n}\n";
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().all(|diagnostic| !diagnostic.is_error()),
+        "inactive @cfg must not produce errors, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn active_cfg_declaration_is_checked() {
+    let os = std::env::consts::OS;
+    let source = format!(
+        "@cfg(os = \"{os}\")\nflow main => i32 {{\n    => 0\n}}\n"
+    );
+    let diagnostics = diagnostics(&source);
+    assert!(
+        diagnostics.is_empty(),
+        "active @cfg should check cleanly, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn inactive_cfg_feature_is_removed() {
+    let source = "@cfg(feature = \"network\")\nflow connect => i32 {\n    => 1\n}\n\nflow main => i32 {\n    => 0\n}\n";
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().all(|diagnostic| !diagnostic.is_error()),
+        "@cfg(feature) must be inactive by default, got {diagnostics:#?}"
+    );
+}
+
+#[test]
+fn inactive_cfg_declaration_is_not_emitted() {
+    let c = generated(
+        "@cfg(os = \"definitely_not_a_real_os\")\nflow ghost => i32 {\n    => 1\n}\n\nflow main => i32 {\n    => 0\n}\n",
+    );
+    assert!(!c.contains("ghost"), "inactive flow leaked into C output");
+}
+
+#[test]
+fn mutually_exclusive_cfg_branches_do_not_collide() {
+    let source = "@cfg(os = \"windows\")\nflow platform_init {\n}\n\n@cfg(os = \"linux\")\nflow platform_init {\n}\n\nflow main => i32 {\n    => 0\n}\n";
+    let diagnostics = diagnostics(source);
+    assert!(
+        diagnostics.iter().all(|diagnostic| !diagnostic.is_error()),
+        "the inactive duplicate must not collide, got {diagnostics:#?}"
+    );
+}
+
+// ---------------------------------------------------------------------
+// C backend
+// ---------------------------------------------------------------------
+
+#[test]
+fn export_name_renames_the_c_symbol() {
+    let c = generated(
+        "@export_name(\"custom_symbol\")\nopen flow calculate => i32 {\n    => 10\n}\n\nflow main => i32 {\n    calculate()\n    => 0\n}\n",
+    );
+    assert!(c.contains("custom_symbol"), "exported symbol missing");
+    assert!(
+        !c.contains("loi_fn_calculate"),
+        "internal symbol name must not be emitted"
+    );
+}
+
+#[test]
+fn inline_noinline_and_cold_emit_c_attributes() {
+    let c = generated(
+        "@inline\nopen flow fast => i32 {\n    => 1\n}\n\n@noinline\nopen flow slow => i32 {\n    => 2\n}\n\n@cold\nopen flow rare => i32 {\n    => 3\n}\n\nflow main => i32 {\n    fast()\n    slow()\n    rare()\n    => 0\n}\n",
+    );
+    assert!(c.contains("always_inline"), "missing always_inline");
+    assert!(c.contains("noinline"), "missing noinline");
+    assert!(c.contains("cold"), "missing cold");
+}
+
+#[test]
+fn packed_attribute_emits_packed_layout() {
+    let c = generated(
+        "@packed\nopen shape Header {\n    a: u8\n    b: u32\n}\n\nflow main => i32 {\n    => 0\n}\n",
+    );
+    assert!(
+        c.contains("__attribute__((packed))"),
+        "missing packed layout attribute"
+    );
+}
+
+#[test]
+fn calling_convention_stdcall_is_emitted_for_c() {
+    let c = generated(
+        "@calling_convention(\"stdcall\")\nextern flow platform_call => i32\n\nflow main => i32 {\n    => 0\n}\n",
+    );
+    assert!(c.contains("stdcall"), "missing stdcall attribute");
+}
+
+fn has_c_compiler() -> bool {
+    std::process::Command::new("cc")
+        .arg("--version")
+        .output()
+        .map(|output| output.status.success())
+        .unwrap_or(false)
+}
+
+#[test]
+fn generated_attributes_compile_as_strict_c11() {
+    if !has_c_compiler() {
+        eprintln!("skipping: no C compiler");
+        return;
+    }
+    let c = generated(
+        "@noinline\nopen flow slow => i32 {\n    => 2\n}\n\n@cold\nopen flow rare => i32 {\n    => 3\n}\n\n@export_name(\"exported_calc\")\nopen flow calc => i32 {\n    => 4\n}\n\n@packed\nopen shape Header {\n    a: u8\n    b: u32\n}\n\nflow main => i32 {\n    slow()\n    rare()\n    calc()\n    => 0\n}\n",
+    );
+    let dir = std::env::temp_dir().join(format!("loi-attrs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("generated.c");
+    std::fs::write(&path, &c).expect("write C");
+    let output = std::process::Command::new("cc")
+        .args(["-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+        .arg(&path)
+        .output()
+        .expect("run cc");
+    assert!(
+        output.status.success(),
+        "generated C failed strict C11: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn inline_flow_links_at_o0() {
+    if !has_c_compiler() {
+        eprintln!("skipping: no C compiler");
+        return;
+    }
+    let c = generated(
+        "@inline\nopen flow fast => i32 {\n    => 1\n}\n\nflow main => i32 {\n    fast()\n    => 0\n}\n",
+    );
+    let dir = std::env::temp_dir().join(format!("loi-attrs-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("generated.c");
+    let exe = dir.join("program");
+    std::fs::write(&path, &c).expect("write C");
+    let output = std::process::Command::new("cc")
+        .args(["-std=c11", "-O0", "-Wno-attributes"])
+        .arg(&path)
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("run cc");
+    assert!(
+        output.status.success(),
+        "@inline flow failed to link at -O0: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn llvm_emits_export_name_and_optimization_attributes() {
+    let source = "@inline\nopen flow fast => i32 {\n    => 1\n}\n\n@noinline\nopen flow slow => i32 {\n    => 2\n}\n\n@cold\nopen flow rare => i32 {\n    => 3\n}\n\n@export_name(\"exported_calc\")\nopen flow calc => i32 {\n    => 4\n}\n\nflow main => i32 {\n    fast()\n    slow()\n    rare()\n    calc()\n    => 0\n}\n";
+    let program = parse_source(source);
+    assert!(
+        check(&program).iter().all(|diagnostic| !diagnostic.is_error()),
+        "source must check cleanly"
+    );
+    let ir = loi::generate_llvm_ir(&program).expect("IR should generate");
+    assert!(ir.contains("@exported_calc("), "missing export_name in IR");
+    assert!(ir.contains("alwaysinline"), "missing alwaysinline in IR");
+    assert!(ir.contains("noinline"), "missing noinline in IR");
+    assert!(ir.contains(" cold ") || ir.contains(") cold"), "missing cold in IR");
+}
+
+// ---------------------------------------------------------------------
+// LSP completion
+// ---------------------------------------------------------------------
+
+#[test]
+fn completion_suggests_attributes_after_at_sign() {
+    let items = loi::completions("flow main => i32 {\n}\n\n@\n", "main.loi", 4, 2);
+    let labels = items.iter().map(|item| item.label.as_str()).collect::<Vec<_>>();
+    assert!(labels.contains(&"inline"), "missing @inline: {labels:?}");
+    assert!(labels.contains(&"calling_convention"), "missing @calling_convention");
+    assert!(labels.contains(&"entry"), "missing @entry");
+    assert!(labels.contains(&"cfg"), "missing @cfg");
+    // Attribute completion must not fall back to ordinary keywords.
+    assert!(!labels.contains(&"flow"), "attributes mixed with keywords");
+}

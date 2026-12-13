@@ -3,6 +3,7 @@
 pub mod abi;
 pub mod asm;
 pub mod ast;
+pub mod attributes;
 pub mod bindings;
 pub mod checker;
 pub mod codegen;

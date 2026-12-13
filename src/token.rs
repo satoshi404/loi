@@ -70,6 +70,9 @@ pub enum TokenKind {
     ArrowInOut,
     FatArrow,
 
+    /// The `@` that introduces a declaration attribute.
+    At,
+
     // Operators
     Plus,
     Minus,
@@ -198,6 +201,7 @@ impl TokenKind {
             Self::Float => "float",
             Self::String => "string",
             Self::Char => "char",
+            Self::At => "@",
             Self::Bang => "!",
             Self::LBrace => "{",
             Self::RBrace => "}",

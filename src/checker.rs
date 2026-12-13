@@ -41,6 +41,11 @@ pub fn check(program: &Program) -> Vec<Diagnostic> {
 /// Stage-separated drivers expand once, then hand the same expanded AST to the
 /// checker and the backend instead of repeating the expansion pass.
 pub fn check_expanded(program: &Program) -> Vec<Diagnostic> {
+    // `@cfg` declarations that do not match the host target are removed before
+    // name resolution, so their bodies never produce unknown-name or type
+    // errors on this target.
+    let filtered = crate::attributes::filter_program(program, &crate::attributes::CfgSet::host());
+    let program = &filtered;
     let (program, mono_errors, source_names) = crate::monomorphize::monomorphize_for_check(program);
     let has_mono_errors = !mono_errors.is_empty();
     let mut diagnostics = mono_errors
@@ -72,7 +77,9 @@ pub fn check_expanded(program: &Program) -> Vec<Diagnostic> {
     checker.declare_globals(&program);
     checker.check_functions(&program);
     checker.check_all_with_attrs(&program);
+    checker.check_all_attributes(&program);
     diagnostics.extend(checker.diagnostics);
+    diagnostics.extend(crate::attributes::usage_warnings(&program));
     show_source_names(&mut diagnostics, &source_names);
     diagnostics
 }
@@ -6615,6 +6622,93 @@ impl Checker {
                 }
             }
             _ => false,
+        }
+    }
+
+    /// Validate `@attributes` on every declaration and check cross-declaration
+    /// rules (one entry point, unique exported symbols).
+    fn check_all_attributes(&mut self, program: &Program) {
+        use crate::attributes::{AttrTarget, CfgSet};
+
+        let mut entry_span: Option<Span> = None;
+        let mut entry_name: Option<String> = None;
+        let mut exports: HashMap<String, String> = HashMap::new();
+
+        for item in &program.items {
+            let (attrs, target): (&[Attribute], AttrTarget) = match item {
+                Item::Import(_) => continue,
+                Item::Interface(decl) => (&decl.attributes, AttrTarget::Shape),
+                Item::Mark(decl) => (&decl.attributes, AttrTarget::Mark),
+                Item::Choice(decl) => (&decl.attributes, AttrTarget::Choice),
+                Item::Opaque(decl) => (&decl.attributes, AttrTarget::Opaque),
+                Item::Global(decl) => (&decl.attributes, AttrTarget::Global),
+                Item::Function(decl) => (
+                    &decl.attributes,
+                    if decl.external {
+                        AttrTarget::ExternFlow
+                    } else {
+                        AttrTarget::Flow
+                    },
+                ),
+            };
+            for issue in crate::attributes::validate(attrs, target) {
+                self.diagnostics.push(issue.into_diagnostic());
+            }
+
+            let Item::Function(decl) = item else {
+                continue;
+            };
+
+            if crate::attributes::entry(&decl.attributes).is_some() {
+                if let Some(previous) = entry_span {
+                    self.diagnostics.push(
+                        Diagnostic::error(
+                            format!(
+                                "multiple '@entry' flows: '{}' and '{}'",
+                                entry_name.as_deref().unwrap_or("<unknown>"),
+                                decl.name
+                            ),
+                            decl.span,
+                        )
+                        .with_secondary(previous, "first entry point here"),
+                    );
+                } else {
+                    entry_span = Some(decl.span);
+                    entry_name = Some(decl.name.clone());
+                }
+            }
+
+            if let Some(symbol) = crate::attributes::export_name(&decl.attributes) {
+                if let Some(previous) = exports.get(&symbol) {
+                    self.diagnostics.push(Diagnostic::error(
+                        format!(
+                            "exported symbol '{symbol}' is declared by both '{previous}' and '{}'",
+                            decl.name
+                        ),
+                        decl.span,
+                    ));
+                } else {
+                    exports.insert(symbol, decl.name.clone());
+                }
+            }
+        }
+
+        // `@entry(windows_gui)` needs a Windows target. Report it once so a
+        // user on another host does not silently get a console binary.
+        if CfgSet::host().os != "windows" {
+            for item in &program.items {
+                if let Item::Function(decl) = item {
+                    if matches!(
+                        crate::attributes::entry(&decl.attributes),
+                        Some(crate::attributes::EntryKind::WindowsGui)
+                    ) {
+                        self.diagnostics.push(Diagnostic::warning(
+                            "@entry(windows_gui) has no effect on this non-Windows host",
+                            decl.span,
+                        ));
+                    }
+                }
+            }
         }
     }
 

@@ -276,6 +276,116 @@ flow checksum
   as a field of another shape may not reproduce C's field offset. Prefer either
   `packed` or `align` when layout must match between backends exactly.
 
+### 3.6 Declarative attributes — `@`
+
+Declarative attributes are metadata that affect ABI, code generation,
+conditional compilation and diagnostics. They are written **before** the
+visibility and effect modifiers, one per line or stacked:
+
+```loi
+@inline
+@cold
+open flow checksum
+    <- xs: [u8]
+    => u32
+{
+    => 0
+}
+
+@deprecated("Use checksum_v2")
+open flow checksum_v1 => u32 {
+    => 0
+}
+```
+
+Syntax: `@name`, or `@name(value, key = value, ...)`. Values are strings,
+integers, booleans or identifiers. Attributes are prefix-only: a trailing form
+such as `flow main => i32 @entry(console) { ... }` is rejected because an
+identifier after the result type is ambiguous with the next declaration and
+with Flow-Syntax clauses.
+
+`with { ... }` (section 3.5) and `@attributes` are different tools:
+
+- `with { ... }` holds **structural configuration** that already belongs to the
+  Loi model: layout (`align`) and packing (`packed`).
+- `@attributes` hold **semantic directives**: optimization hints, diagnostics,
+  exported symbol names, calling conventions, entry kind and conditional
+  compilation.
+
+`@packed` is the one declarative alias for a `with` key; it exists because
+packing changes ABI and may need to be conditional with `@cfg`.
+
+| Attribute | Applies to | Arguments | Effect |
+|---|---|---|---|
+| `@inline` | flow | none | Inline hint (`always_inline` in C, `alwaysinline` in LLVM). |
+| `@noinline` | flow | none | Prevent inlining (`noinline`). |
+| `@cold` | flow | none | Mark a rarely executed path (`cold`). |
+| `@deprecated("msg")` | any declaration | optional string | Warning at each call to the flow; the message is appended. |
+| `@nodiscard` | flow | none | Warning when a call result is used as a bare statement. |
+| `@export_name("sym")` | flow | one string, C identifier | Emit `sym` as the external symbol; the Loi name is unchanged. |
+| `@calling_convention("cc")` | flow, extern flow | one string | `"C"`, `"system"` or `"stdcall"`; mapped per backend. |
+| `@entry(console\|windows_gui)` | flow | one identifier | Declares the program entry kind. Only one per program. |
+| `@cfg(key = "value", ...)` | any declaration | named string/identifier | Keep the declaration only when all conditions hold. |
+| `@packed` | shape | none | Remove inter-field padding (same as `with { packed: true }`). |
+
+Rules:
+
+- Unknown attributes, duplicates, wrong declaration kinds, wrong argument
+  counts and wrong argument types are compile errors. `@inline` with `@noinline`
+  is an error. Only one `@entry` is allowed, and two `@export_name` values must
+  differ.
+- Warnings (`@deprecated`, `@nodiscard`) never become errors.
+- `@export_name` changes only the emitted symbol. It is not a calling
+  convention and does not change the Loi name, ownership or directions.
+- `@calling_convention("stdcall")` lowers to `__attribute__((stdcall))` in C and
+  `x86_stdcallcc` in LLVM. `"C"` and `"system"` are the platform default. A
+  target that cannot represent the convention is reported by the backend.
+- `@entry(console)` is the default when the flow is `main`. `@entry(windows_gui)`
+  is validated and reported as a warning on a non-Windows host; the generated
+  Windows subsystem flags and `WinMain` startup wrapper are not emitted yet, so
+  do not depend on a GUI executable from this release.
+
+#### Conditional compilation with `@cfg`
+
+```loi
+@cfg(os = "windows")
+open flow platform_init {
+}
+
+@cfg(os = "linux")
+open flow platform_init {
+}
+
+@cfg(arch = "x86_64")
+open flow fast_path {
+}
+
+@cfg(feature = "network")
+open flow connect {
+}
+```
+
+- Keys: `os`, `arch`, `feature`, `target_env`. Several keys in one `@cfg` are
+  combined with AND. Values may be a string or an identifier.
+- `@cfg` is evaluated against the host target before name resolution and type
+  checking. An inactive declaration is removed, so its body may refer to names
+  that do not exist on the active target and its imports are not resolved.
+- Two mutually exclusive branches may declare the same name; only the active
+  one survives.
+- `@cfg` is not a textual preprocessor. There is no `#define`, no token
+  substitution and no textual `#if`.
+- `@cfg(feature = "...")` is inert unless the build enables that feature.
+  Feature wiring for `loi make` is not implemented in this release; all
+  feature conditions are false.
+- A `comptime if` expression that selects imports or declarations is not
+  implemented. Use `@cfg` for target selection.
+
+The module-interface fingerprint (the build cache) includes the attributes on
+every visible declaration, so changing `@export_name`, `@calling_convention`,
+`@entry`, `@packed` or a codegen hint invalidates dependent modules.
+
+The LSP suggests attribute names after `@` with a short description.
+
 ---
 
 ## 4. Bindings and mutability

@@ -211,6 +211,69 @@ pub struct TypeParam {
     pub bounds: Vec<TypeBound>,
 }
 
+/// One argument of a declaration attribute.
+///
+/// `@cfg(os = "windows")` uses a named argument (`key = value`), while
+/// `@deprecated("use x")` and `@entry(console)` use a positional value. A bare
+/// value may be a string, an integer, a boolean or an identifier such as
+/// `windows_gui`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AttributeValue {
+    String(String),
+    Integer(i64),
+    Bool(bool),
+    Identifier(String),
+}
+
+impl std::fmt::Display for AttributeValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::String(value) => write!(f, "\"{value}\""),
+            Self::Integer(value) => write!(f, "{value}"),
+            Self::Bool(value) => write!(f, "{value}"),
+            Self::Identifier(value) => write!(f, "{value}"),
+        }
+    }
+}
+
+/// A single argument of a declaration attribute, with its own source span.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AttributeArg {
+    pub span: Span,
+    /// `Some` for `key = value`; `None` for a positional value.
+    pub key: Option<String>,
+    pub value: AttributeValue,
+}
+
+/// A declarative attribute written before a declaration, e.g. `@inline` or
+/// `@deprecated("use x")`.
+///
+/// Attributes carry semantic metadata that affects ABI, code generation,
+/// conditional compilation, diagnostics and build configuration. They are
+/// distinct from `with { ... }`, which holds structural properties such as
+/// layout and alignment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Attribute {
+    pub name: String,
+    pub args: Vec<AttributeArg>,
+    pub span: Span,
+}
+
+impl Attribute {
+    /// The first positional argument, whatever its value kind.
+    pub fn positional(&self) -> Option<&AttributeValue> {
+        self.args.iter().find(|arg| arg.key.is_none()).map(|arg| &arg.value)
+    }
+
+    /// The value of the named argument `key`.
+    pub fn named(&self, key: &str) -> Option<&AttributeValue> {
+        self.args
+            .iter()
+            .find(|arg| arg.key.as_deref() == Some(key))
+            .map(|arg| &arg.value)
+    }
+}
+
 /// A complete source file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Program {
@@ -336,6 +399,8 @@ pub struct GlobalDecl {
     pub name: String,
     pub ty: Option<Type>,
     pub value: Expr,
+    /// Declarative `@attributes` written before the declaration.
+    pub attributes: Vec<Attribute>,
     /// Optional `with { ... }` attribute block.
     pub with_attrs: Option<WithBlock>,
 }
@@ -468,6 +533,8 @@ pub struct InterfaceDecl {
     /// (`shape Name<T: Copy>`).
     pub type_params: Vec<TypeParam>,
     pub fields: Vec<FieldDecl>,
+    /// Declarative `@attributes` written before the declaration.
+    pub attributes: Vec<Attribute>,
     /// Optional `with { ... }` attribute block.
     pub with_attrs: Option<WithBlock>,
 }
@@ -491,6 +558,8 @@ pub struct MarkDecl {
     pub visibility: Visibility,
     pub name: String,
     pub variants: Vec<MarkVariant>,
+    /// Declarative `@attributes` written before the declaration.
+    pub attributes: Vec<Attribute>,
     /// Optional `with { ... }` attribute block.
     pub with_attrs: Option<WithBlock>,
 }
@@ -512,6 +581,8 @@ pub struct ChoiceDecl {
     pub visibility: Visibility,
     pub name: String,
     pub variants: Vec<ChoiceVariant>,
+    /// Declarative `@attributes` written before the declaration.
+    pub attributes: Vec<Attribute>,
     /// Optional `with { ... }` attribute block.
     pub with_attrs: Option<WithBlock>,
 }
@@ -531,6 +602,8 @@ pub struct OpaqueDecl {
     pub span: Span,
     pub visibility: Visibility,
     pub name: String,
+    /// Declarative `@attributes` written before the declaration.
+    pub attributes: Vec<Attribute>,
     /// Optional `with { ... }` attribute block.
     pub with_attrs: Option<WithBlock>,
 }
@@ -568,6 +641,8 @@ pub struct FunctionDecl {
     /// Optional C symbol for an `extern flow ... as <symbol>` declaration.
     /// `None` means the Loi name is the C symbol.
     pub link_name: Option<String>,
+    /// Declarative `@attributes` written before the declaration.
+    pub attributes: Vec<Attribute>,
     /// Optional `with { ... }` attribute block.
     pub with_attrs: Option<WithBlock>,
 }

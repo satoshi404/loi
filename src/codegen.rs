@@ -96,6 +96,9 @@ pub fn generate_c_with_source(
     checked_arithmetic: bool,
 ) -> Result<String, CodegenError> {
     let program = prepare_codegen_program(program)?;
+    // Remove declarations whose `@cfg` does not match the host before
+    // monomorphization so no instance of an inactive declaration is emitted.
+    let program = crate::attributes::filter_program(&program, &crate::attributes::CfgSet::host());
     let program = monomorphize_for_codegen(&program)?;
     generate_c_prepared(&program, source_map_path, source_file, checked_arithmetic)
 }
@@ -135,6 +138,8 @@ pub fn generate_c_prepared(
         .any(|item| matches!(item, Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl)))
         .then(|| without_code_templates(program));
     let program = stripped.as_ref().unwrap_or(program);
+    let filtered = crate::attributes::filter_program(program, &crate::attributes::CfgSet::host());
+    let program = &filtered;
     Generator::new(program, source_map_path, None)
         .with_source_file(source_file)
         .with_checked_arithmetic(checked_arithmetic)
@@ -194,7 +199,8 @@ pub fn generate_header_prepared(
 ) -> Result<String, CodegenError> {
     validate_c_symbols(program)?;
     let guard = header_path.map(header_guard);
-    Generator::new(program, source_map_path, None).generate_header(guard.as_deref())
+    let filtered = crate::attributes::filter_program(program, &crate::attributes::CfgSet::host());
+    Generator::new(&filtered, source_map_path, None).generate_header(guard.as_deref())
 }
 
 /// Escape a Rust string for use inside a C string literal.
@@ -232,21 +238,50 @@ fn c_symbol(name: &str) -> String {
 /// The generated C is compiled with GCC/Clang, so `__attribute__` is available
 /// even under `-std=c11 -pedantic-errors`. Unknown or misplaced attributes are
 /// rejected by the checker before code generation.
-fn layout_attributes(attrs: Option<&WithBlock>) -> String {
-    let Some(attrs) = attrs else {
-        return String::new();
-    };
+fn layout_attributes(attrs: Option<&WithBlock>, declarations: &[Attribute]) -> String {
     let mut parts = Vec::new();
-    if let Some(align) = attrs.int_attr("align") {
-        parts.push(format!("aligned({align})"));
+    if let Some(attrs) = attrs {
+        if let Some(align) = attrs.int_attr("align") {
+            parts.push(format!("aligned({align})"));
+        }
+        if attrs.bool_attr("packed") == Some(true) {
+            parts.push("packed".to_string());
+        }
     }
-    if attrs.bool_attr("packed") == Some(true) {
+    // `@packed` is the declarative alias for the shape layout flag.
+    if crate::attributes::is_packed(declarations) {
         parts.push("packed".to_string());
     }
     if parts.is_empty() {
         String::new()
     } else {
         format!(" __attribute__(({}))", parts.join(", "))
+    }
+}
+
+/// Translate optimization `@attributes` into a GNU C attribute list applied to
+/// a function declarator. Only hints the selected C compiler understands are
+/// emitted; the checker has already rejected invalid combinations.
+fn c_function_attributes(decl: &FunctionDecl) -> String {
+    use crate::attributes::{Cc, InlineKind, calling_convention, inline_kind, is_cold};
+    let mut parts = Vec::new();
+    if matches!(calling_convention(&decl.attributes), Some(Cc::Stdcall)) {
+        parts.push("stdcall");
+    }
+    match inline_kind(&decl.attributes) {
+        InlineKind::Inline => parts.push("always_inline"),
+        InlineKind::NoInline => parts.push("noinline"),
+        InlineKind::None => {}
+    }
+    if is_cold(&decl.attributes) {
+        parts.push("cold");
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        // GNU C requires function attributes before the declarator in a
+        // definition, so the caller prepends this string.
+        format!("__attribute__(({})) ", parts.join(", "))
     }
 }
 
@@ -346,9 +381,12 @@ fn validate_c_symbols(program: &Program) -> Result<(), CodegenError> {
                 )?;
             }
             Item::Function(decl) => {
-                let explicit_link = decl.external && decl.link_name.is_some();
+                let exported = crate::attributes::export_name(&decl.attributes);
+                let explicit_link = exported.is_some() || (decl.external && decl.link_name.is_some());
                 let symbol = if decl.name == "main" {
                     "main".to_string()
+                } else if let Some(exported) = exported {
+                    exported
                 } else if decl.external {
                     decl.link_name
                         .clone()
@@ -1930,10 +1968,16 @@ impl<'a> Generator<'a> {
         if name == "main" {
             return "main".to_string();
         }
-        if let Some(decl) = self.functions.get(name)
-            && decl.external
-        {
-            return decl.link_name.clone().unwrap_or_else(|| c_symbol(name));
+        if let Some(decl) = self.functions.get(name) {
+            // `@export_name` renames the emitted symbol while the Loi name stays
+            // the same. An explicit `link_name` on an extern flow is the C
+            // symbol it imports.
+            if let Some(exported) = crate::attributes::export_name(&decl.attributes) {
+                return exported;
+            }
+            if decl.external {
+                return decl.link_name.clone().unwrap_or_else(|| c_symbol(name));
+            }
         }
         format!("loi_fn_{}", c_symbol(name))
     }
@@ -2711,7 +2755,7 @@ impl<'a> Generator<'a> {
             return;
         }
         let ty = self.c_interface(name);
-        let attrs = layout_attributes(decl.with_attrs.as_ref());
+        let attrs = layout_attributes(decl.with_attrs.as_ref(), &decl.attributes);
         self.emit_with_span(format!("struct {ty} {{"), decl.span, "interface");
         self.depth += 1;
         if decl.fields.is_empty() {
@@ -2738,7 +2782,7 @@ impl<'a> Generator<'a> {
             return;
         }
         let ty = self.c_interface(name);
-        let attrs = layout_attributes(decl.with_attrs.as_ref());
+        let attrs = layout_attributes(decl.with_attrs.as_ref(), &decl.attributes);
         self.emit_with_span(format!("struct {ty} {{"), decl.span, "choice");
         self.depth += 1;
         self.emit("uint32_t loi_f_tag;");
@@ -2917,7 +2961,7 @@ impl<'a> Generator<'a> {
                 continue;
             }
             let c_ty = self.c_type(&ty);
-            let attrs = layout_attributes(decl.with_attrs.as_ref());
+            let attrs = layout_attributes(decl.with_attrs.as_ref(), &decl.attributes);
             if local {
                 let initializer = self.global_initializer(name, &ty, &decl.value);
                 declarations.push(format!("{c_ty} {c_name}{attrs} = {initializer};"));
@@ -3188,8 +3232,9 @@ impl<'a> Generator<'a> {
                     ""
                 };
                 let params = self.param_list(&decl.params);
+                let fn_attrs = c_function_attributes(decl);
                 self.emit_with_span(
-                    format!("{noreturn}{ret} {}({params});", self.c_func(name)),
+                    format!("{fn_attrs}{noreturn}{ret} {}({params});", self.c_func(name)),
                     decl.span,
                     "function",
                 );
@@ -3207,8 +3252,9 @@ impl<'a> Generator<'a> {
                     ""
                 };
                 let params = self.param_list(&decl.params);
+                let fn_attrs = c_function_attributes(decl);
                 self.emit(format!(
-                    "static inline {noreturn}{ret} {}({params});",
+                    "{fn_attrs}static inline {noreturn}{ret} {}({params});",
                     self.c_func(name)
                 ));
             }
@@ -3244,8 +3290,9 @@ impl<'a> Generator<'a> {
                 ""
             };
             let params = self.param_list(&decl.params);
+            let fn_attrs = c_function_attributes(decl);
             self.emit_with_span(
-                format!("{noreturn}{ret} {}({params});", self.c_func(name)),
+                format!("{fn_attrs}{noreturn}{ret} {}({params});", self.c_func(name)),
                 decl.span,
                 "function",
             );
@@ -3302,16 +3349,26 @@ impl<'a> Generator<'a> {
         } else {
             ""
         };
-        let (ret, prefix) = if name == "main" {
-            ("int".to_string(), "")
+        let mut ret = if name == "main" {
+            "int".to_string()
         } else if decl.visibility == Visibility::Visible || self.defined.is_some() {
-            (format!("{noreturn}{c_ret}"), "")
+            format!("{noreturn}{c_ret}")
         } else {
-            (format!("{noreturn}static inline {c_ret}"), "")
+            format!("{noreturn}static inline {c_ret}")
         };
+        // `always_inline` alone is valid on an ordinary definition and keeps
+        // external linkage, so `@inline` never adds the `inline` keyword (which
+        // would drop the external definition in C11). `@noinline` removes the
+        // default `static inline` on hidden flows so the hint is not cancelled.
+        if crate::attributes::inline_kind(&decl.attributes)
+            == crate::attributes::InlineKind::NoInline
+        {
+            ret = ret.replace("static inline ", "static ");
+        }
+        let fn_attrs = c_function_attributes(decl);
         let params = self.param_list(&decl.params);
         self.emit_with_span(
-            format!("{prefix}{ret} {}({params})", self.c_func(name)),
+            format!("{fn_attrs}{ret} {}({params})", self.c_func(name)),
             decl.span,
             "function",
         );
