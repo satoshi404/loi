@@ -1,8 +1,8 @@
 {
   "name": "loi-lsp",
   "displayName": "Loi Language Support",
-  "description": "Loi language, syntax highlighting, file icon and LSP client for the Loi language server.",
-  "version": "0.2.0",
+  "description": "Loi language, syntax highlighting, file icon, language server and compiler tasks for the Loi language.",
+  "version": "0.3.0",
   "publisher": "loi",
   "icon": "icon.png",
   "engines": {
@@ -24,6 +24,26 @@
     "workspaceContains:**/*.loi"
   ],
   "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Syntax highlighting, snippets and the outline work in Restricted Mode. Running the compiler or the language server requires a trusted workspace.",
+      "restrictedConfigurations": [
+        "loi.compiler",
+        "loi.entryFile",
+        "loi.stdlibPath",
+        "loi.lsp.command"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Loi uses a compiler and source files on the extension host's filesystem."
+    }
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "package": "npx --yes @vscode/vsce package --allow-missing-repository"
+  },
   "contributes": {
     "languages": [
       {
@@ -32,6 +52,10 @@
           "Loi",
           "loi"
         ],
+        "icon": {
+          "dark": "./icon.svg",
+          "light": "./icon.svg"
+        },
         "extensions": [
           ".loi"
         ],
@@ -43,6 +67,16 @@
         "language": "loi",
         "scopeName": "source.loi",
         "path": "./syntaxes/loi.tmLanguage.json"
+      },
+      {
+        "scopeName": "markdown.loi.codeblock",
+        "path": "./syntaxes/loi.markdown.json",
+        "injectTo": [
+          "text.html.markdown"
+        ],
+        "embeddedLanguages": {
+          "meta.embedded.block.loi": "loi"
+        }
       }
     ],
     "snippets": [
@@ -51,28 +85,51 @@
         "path": "./snippets/loi.json"
       }
     ],
-    "iconThemes": [
-      {
-        "id": "loi-file-icons",
-        "label": "Loi File Icons",
-        "path": "./icons/loi-file-icon-theme.json"
-      }
-    ],
     "commands": [
       {
-        "command": "loi.restart",
-        "title": "Loi: Restart Language Server"
+        "command": "loi.check",
+        "title": "Check Program",
+        "category": "Loi",
+        "enablement": "editorLangId == loi && isWorkspaceTrusted"
+      },
+      {
+        "command": "loi.build",
+        "title": "Build Executable",
+        "category": "Loi",
+        "icon": "$(tools)",
+        "enablement": "editorLangId == loi && isWorkspaceTrusted"
+      },
+      {
+        "command": "loi.gen",
+        "title": "Generate C",
+        "category": "Loi",
+        "enablement": "editorLangId == loi && isWorkspaceTrusted"
       },
       {
         "command": "loi.showOutput",
-        "title": "Loi: Show Language Server Output"
+        "title": "Show Output",
+        "category": "Loi"
+      },
+      {
+        "command": "loi.restart",
+        "title": "Restart Language Server",
+        "category": "Loi",
+        "enablement": "isWorkspaceTrusted"
       },
       {
         "command": "loi.showReferences",
-        "title": "Loi: Show References"
+        "title": "Show References",
+        "category": "Loi"
       }
     ],
     "menus": {
+      "editor/title": [
+        {
+          "command": "loi.build",
+          "when": "editorLangId == loi && isWorkspaceTrusted",
+          "group": "navigation"
+        }
+      ],
       "commandPalette": [
         {
           "command": "loi.showReferences",
@@ -80,28 +137,111 @@
         }
       ]
     },
+    "taskDefinitions": [
+      {
+        "type": "loi",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "check",
+              "build",
+              "gen"
+            ],
+            "description": "Compiler operation. Check type-checks the program, Build compiles and links it, and Generate C writes the generated C file next to the source."
+          },
+          "file": {
+            "type": "string",
+            "description": "Source file relative to the workspace folder. Defaults to loi.entryFile or the active file. Supports ${workspaceFolder} and ${file}."
+          },
+          "output": {
+            "type": "string",
+            "description": "C output file for gen; defaults to the source basename with .c."
+          }
+        }
+      }
+    ],
+    "problemMatchers": [
+      {
+        "name": "loi",
+        "owner": "loi",
+        "source": "Loi",
+        "fileLocation": [
+          "autoDetect",
+          "${workspaceFolder}"
+        ],
+        "pattern": {
+          "regexp": "^(.+?):(\\d+):(\\d+): (.*)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        }
+      }
+    ],
     "configuration": {
       "title": "Loi",
       "properties": {
         "loi.lsp.command": {
           "type": "string",
           "default": "loi-lsp",
-          "description": "Path to the loi-lsp server binary. Absolute paths, ${workspaceFolder}, relative paths and commands on PATH are supported."
+          "scope": "resource",
+          "description": "Path to the loi-lsp server binary. Absolute paths, ${workspaceFolder}, relative paths, directories and commands on PATH are supported."
         },
         "loi.compiler": {
           "type": "string",
           "default": "loi",
-          "description": "Compiler binary passed to the server as LOI_COMPILER. Use an absolute path when loi is not on the editor's PATH."
+          "scope": "resource",
+          "description": "Compiler binary passed to the server as LOI_COMPILER and used by the tasks. Absolute paths, ${workspaceFolder} and PATH lookup are supported."
         },
         "loi.lsp.cacheDir": {
           "type": "string",
           "default": "",
+          "scope": "resource",
           "description": "Directory for language-server caches. Empty uses the system temporary directory."
+        },
+        "loi.entryFile": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Program entry file, relative to the workspace folder. Empty checks/builds the current file. Set this when editing imported modules. Supports ${workspaceFolder}."
+        },
+        "loi.stdlibPath": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "description": "Extra import root passed as --stdlib-dir to checks and builds. Empty uses the compiler's default lookup. Supports ${workspaceFolder}."
+        },
+        "loi.useLanguageServer": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "Start loi-lsp for diagnostics as you type, hover, definition, symbols, semantic highlighting and signature help. When it cannot start, saved files are checked with loi check (loi.checkOnSave)."
+        },
+        "loi.checkOnSave": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Without the language server: check saved Loi files on open and save with loi check --error-format json."
+        },
+        "loi.checkTimeout": {
+          "type": "number",
+          "default": 15000,
+          "minimum": 1000,
+          "maximum": 300000,
+          "scope": "resource",
+          "description": "Maximum time in milliseconds for a background compiler check."
         }
       }
     },
     "configurationDefaults": {
-      "workbench.iconTheme": "loi-file-icons"
+      "[loi]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true
+      }
     }
   },
   "dependencies": {

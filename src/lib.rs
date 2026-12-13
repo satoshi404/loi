@@ -39,7 +39,10 @@ pub use codegen::{
     generate_c_with_source, generate_header, generate_header_named, generate_header_prepared,
     generate_ir, prepare_codegen_program,
 };
-pub use complete::{CompletionItem, completions, to_json as completions_to_json};
+pub use complete::{
+    CompletionItem, completions, member_completions, scope_bindings, to_json as completions_to_json,
+    type_completions,
+};
 pub use diagnostic::{ColorChoice, Diagnostic, ErrorFormat, Severity};
 pub use expand::expand_program;
 pub use ir::{IrBuilder, IrModule};

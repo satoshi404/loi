@@ -1,8 +1,13 @@
 # Loi for Visual Studio Code
 
-Syntax highlighting, snippets, file icon and an LSP client for the Loi language
-server. Build the compiler first (`cargo build`), then either put `target/debug`
-on `PATH` or set `loi.lsp.command` to the absolute path of `loi-lsp`.
+Syntax highlighting, snippets, file icon, an LSP client for the Loi language
+server and compiler tasks. Build the compiler first (`cargo build`), then
+either put `target/debug` on `PATH` or set `loi.lsp.command` to the absolute
+path of `loi-lsp`.
+
+The extension follows the Goose VS Code client: the language server is primary,
+and the compiler is the safety net. If `loi-lsp` cannot start, saved files are
+checked with `loi check --error-format json` so diagnostics remain available.
 
 ## Features
 
@@ -12,29 +17,41 @@ on `PATH` or set `loi.lsp.command` to the absolute path of `loi-lsp`.
   left untouched instead of being replaced by an empty edit.
 - Completion, hover, go to definition, references, prepare/rename, document
   symbols, semantic highlighting, inlay hints, folding ranges and signature
-  help through `loi semantic-info` / `loi lsp-info`.
+  help through `loi semantic-info` / `loi lsp-info`. Completion covers module
+  exports, locals, shape fields after `.`, mark/choice variants, `len` on slices
+  and type names after `:`.
 - Code lenses above each flow with its reference count. Clicking one opens the
   Show References picker (`loi.showReferences` is handled by this extension).
 - Call hierarchy: incoming and outgoing calls, resolved from the current
   editor buffer.
-- A status-bar item shows the current error/warning count and opens Problems;
-  the Command Palette has **Loi: Restart Language Server** and **Loi: Show
-  Language Server Output**.
+- A status-bar item shows the current error/warning count and opens Problems.
+  In fallback mode it shows the last compiler check, marked `(stale)` after an
+  edit until the next save.
+- Commands: **Loi: Check Program**, **Loi: Build Executable**, **Loi: Generate
+  C**, **Loi: Show Output**, **Loi: Restart Language Server**. A build button
+  also appears in the editor title.
+- Tasks of type `loi` (`check`, `build`, `gen`) in `tasks.json`, with a `$loi`
+  problem matcher that reads `file:line:column: message`.
 
 ## Settings
 
 | Setting | Default | Purpose |
 |---|---|---|
-| `loi.lsp.command` | `loi-lsp` | Server binary; absolute paths, `${workspaceFolder}` and PATH lookup are supported. |
-| `loi.compiler` | `loi` | Compiler passed to the server as `LOI_COMPILER`. |
+| `loi.lsp.command` | `loi-lsp` | Server binary; absolute paths, `${workspaceFolder}`, directories and PATH lookup are supported. |
+| `loi.compiler` | `loi` | Compiler passed to the server as `LOI_COMPILER` and used by the tasks. |
 | `loi.lsp.cacheDir` | system temp | Directory for cached editor buffers. |
+| `loi.entryFile` | current file | Program checked/built when editing imported modules. |
+| `loi.stdlibPath` | compiler default | Extra import root passed as `--stdlib-dir`. |
+| `loi.useLanguageServer` | `true` | Start `loi-lsp`; when off or unavailable, use check-on-save. |
+| `loi.checkOnSave` | `true` | In fallback mode, check saved files on open and save. |
+| `loi.checkTimeout` | `15000` | Maximum time for a background check, in milliseconds. |
 
 ## Install in VS Code
 
 ```sh
 npm install
 npx --yes @vscode/vsce package --allow-missing-repository
-code --install-extension loi-lsp-0.2.0.vsix --force
+code --install-extension loi-lsp-0.3.0.vsix --force
 ```
 
 Then run **Developer: Reload Window**. The VSIX must include `node_modules`
@@ -63,4 +80,6 @@ absolute paths, `${workspaceFolder}` and directories.
 - **"Loi: no server":** `loi-lsp` is not on VS Code's `PATH`. Set
   `loi.lsp.command` to the absolute path of `loi-lsp` (for example
   `/path/to/loi/target/debug/loi-lsp`).
-- **Server output:** Command Palette → **Loi: Show Language Server Output**.
+- **Server output:** Command Palette → **Loi: Show Output**.
+- **Compiler not found in fallback mode:** set `loi.compiler` to the absolute
+  path of `target/debug/loi`.

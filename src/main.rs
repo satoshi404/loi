@@ -1989,8 +1989,13 @@ fn complete_source(source: &str, path: &Path, line: usize, column: usize, lib_di
     let (lib_dirs, _package_build_config) = augment_lib_dirs_with_packages(lib_dirs, path);
     let lexical = loi::completions(source, &path.display().to_string(), line, column);
     let semantic = load_semantic_module(source, path, &lib_dirs);
+    let declarations = visible_items(&semantic);
+    if let Some(items) = context_completions(&declarations, source, line, column) {
+        println!("{}", loi::completions_to_json(&items));
+        return;
+    }
     let prefix_line = prefix_to_column(source_line(source, line), column);
-    let module_items = semantic_completions(
+    let mut module_items = semantic_completions(
         &semantic.registry,
         semantic.primary,
         &semantic.views,
@@ -1999,6 +2004,14 @@ fn complete_source(source: &str, path: &Path, line: usize, column: usize, lib_di
         path,
         &semantic.roots,
     );
+    if import_context(&prefix_line).is_none() && qualified_before(&prefix_line).is_none() {
+        let mut bindings = loi::scope_bindings(&declarations, source, line, column)
+            .into_iter()
+            .map(as_completion)
+            .collect::<Vec<_>>();
+        bindings.append(&mut module_items);
+        module_items = bindings;
+    }
     let mut seen = HashSet::new();
     let mut items = Vec::new();
     for item in module_items {
@@ -2013,7 +2026,7 @@ fn complete_source(source: &str, path: &Path, line: usize, column: usize, lib_di
         items.push(SemanticCompletion {
             label: item.label.clone(),
             kind: item.kind,
-            detail: item.detail.to_string(),
+            detail: item.detail,
             documentation: String::new(),
             insert_text: item.label,
             source: path.display().to_string(),
@@ -2394,6 +2407,18 @@ fn completion_summary_json(items: &[SemanticCompletion]) -> String {
     out
 }
 
+fn as_completion(item: loi::CompletionItem) -> SemanticCompletion {
+    SemanticCompletion {
+        label: item.label.clone(),
+        kind: item.kind,
+        detail: item.detail,
+        documentation: String::new(),
+        insert_text: item.label,
+        source: String::new(),
+        signature: String::new(),
+    }
+}
+
 fn completion_json(items: &[SemanticCompletion]) -> String {
     let mut out = String::from("[");
     for (index, item) in items.iter().enumerate() {
@@ -2464,6 +2489,46 @@ fn load_semantic_module(source: &str, path: &Path, lib_dirs: &[PathBuf]) -> Sema
         primary,
         roots,
     }
+}
+
+/// Declarations a completion request may see: the current module first, then
+/// every module it `open`-imports (where the nearest declaration wins).
+fn visible_items(semantic: &SemanticModule) -> Vec<&loi::Item> {
+    let mut items = semantic.registry.modules[semantic.primary]
+        .items
+        .iter()
+        .collect::<Vec<_>>();
+    let mut open = semantic.views[semantic.primary]
+        .open
+        .iter()
+        .copied()
+        .filter(|module| *module != semantic.primary)
+        .collect::<Vec<_>>();
+    open.sort_unstable();
+    for module in open {
+        items.extend(
+            semantic.registry.modules[module]
+                .items
+                .iter()
+                .filter(|item| item.visibility() == loi::ast::Visibility::Visible),
+        );
+    }
+    items
+}
+
+/// Completion for a semantic position: fields after `.`, variants of a mark or
+/// choice, `len` on slices, and type names after `:`. `None` means the position
+/// is an ordinary expression, handled by `semantic_completions`.
+fn context_completions(
+    declarations: &[&loi::Item],
+    source: &str,
+    line: usize,
+    column: usize,
+) -> Option<Vec<loi::CompletionItem>> {
+    if let Some(items) = loi::member_completions(declarations, source, line, column) {
+        return Some(items);
+    }
+    loi::type_completions(declarations, source, line, column)
 }
 
 fn package_completions(
@@ -2779,7 +2844,16 @@ fn semantic_info_source(
     let prefix_line = prefix_to_column(source_line(&source, line), column);
 
     if kind == "completion" {
-        let items = semantic_completions(
+        let declarations = visible_items(&semantic);
+        if let Some(items) = context_completions(&declarations, &source, line, column) {
+            let items = items
+                .into_iter()
+                .map(as_completion)
+                .collect::<Vec<_>>();
+            println!("{}", completion_json(&items));
+            return;
+        }
+        let mut items = semantic_completions(
             &semantic.registry,
             semantic.primary,
             &semantic.views,
@@ -2788,6 +2862,14 @@ fn semantic_info_source(
             path,
             &semantic.roots,
         );
+        if import_context(&prefix_line).is_none() && qualified_before(&prefix_line).is_none() {
+            let mut bindings = loi::scope_bindings(&declarations, &source, line, column)
+                .into_iter()
+                .map(as_completion)
+                .collect::<Vec<_>>();
+            bindings.append(&mut items);
+            items = bindings;
+        }
         println!("{}", completion_json(&items));
         return;
     }

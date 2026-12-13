@@ -233,6 +233,57 @@ fn completion_lists_only_the_aliased_modules_exports() {
 }
 
 #[test]
+fn completion_lists_shape_fields_after_a_dot() {
+    let items = labels_at(
+        "shape Point {\n    x: i32\n    y: i32\n}\n\nflow main => i32 {\n    mut p: Point\n    => p.|x\n}\n",
+    );
+    for label in ["x", "y"] {
+        assert!(
+            items.iter().any(|item| item == label),
+            "missing field {label}: {items:?}"
+        );
+    }
+    assert!(
+        !items.iter().any(|item| item == "print"),
+        "scope names leaked into field completion: {items:?}"
+    );
+}
+
+#[test]
+fn completion_follows_nested_fields() {
+    let items = labels_at(
+        "shape Vec2 {\n    x: f64\n    y: f64\n}\n\nshape Particle {\n    pos: Vec2\n}\n\nflow main => i32 {\n    mut p: Particle\n    => p.pos.|x\n}\n",
+    );
+    for label in ["x", "y"] {
+        assert!(
+            items.iter().any(|item| item == label),
+            "missing nested field {label}: {items:?}"
+        );
+    }
+    assert!(
+        !items.iter().any(|item| item == "pos"),
+        "nested completion used the wrong receiver: {items:?}"
+    );
+}
+
+#[test]
+fn completion_offers_types_after_a_colon() {
+    let items = labels_at(
+        "shape Point {\n    x: i32\n}\n\nflow main => i32 {\n    mut p: |Point\n    => 0\n}\n",
+    );
+    for label in ["Point", "i32", "u8", "bool"] {
+        assert!(
+            items.iter().any(|item| item == label),
+            "missing type {label}: {items:?}"
+        );
+    }
+    assert!(
+        !items.iter().any(|item| item == "flow"),
+        "keywords leaked into type completion: {items:?}"
+    );
+}
+
+#[test]
 fn completion_does_not_leak_namespace_members_without_open() {
     let items = labels_at("import os\n\nflow main => i32 {\n    => en|\n}\n");
     assert!(

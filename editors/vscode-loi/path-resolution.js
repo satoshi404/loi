@@ -144,11 +144,13 @@ function resolveCompiler(command, workspaces, serverCommand) {
   if (path.isAbsolute(expanded) || expanded.includes("/") || expanded.includes("\\")) {
     return resolveCommand(command, roots);
   }
-  const sibling = firstExisting(
-    fileCandidates(path.join(path.dirname(serverCommand), expanded))
-  );
-  if (sibling) {
-    return sibling;
+  if (serverCommand) {
+    const sibling = firstExisting(
+      fileCandidates(path.join(path.dirname(serverCommand), expanded))
+    );
+    if (sibling) {
+      return sibling;
+    }
   }
   const onPath = findOnPath(expanded);
   if (onPath) {

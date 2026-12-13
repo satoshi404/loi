@@ -21,8 +21,10 @@ to the `loi` next to `loi-lsp`.
 
 ## VS Code
 
-`editors/vscode-loi` contains syntax highlighting, snippets, file icons and the
-language client. Install dependencies with `npm install` in that directory.
+`editors/vscode-loi` contains syntax highlighting, snippets, file icons, the
+language client, compiler tasks and a check-on-save fallback. Install
+dependencies with `npm install` in that directory; `npm test` runs the client's
+Node tests without VS Code.
 
 To use it in your normal VS Code (not just the Extension Development Host),
 build a VSIX and install it, then reload the window:
@@ -30,7 +32,7 @@ build a VSIX and install it, then reload the window:
 ```sh
 cd editors/vscode-loi
 npx --yes @vscode/vsce package --allow-missing-repository
-code --install-extension loi-lsp-0.2.0.vsix --force
+code --install-extension loi-lsp-0.3.0.vsix --force
 ```
 
 The VSIX bundles `node_modules`; without it the extension fails to activate
@@ -38,7 +40,15 @@ with `Cannot find module 'vscode-languageclient/node'`. After installing, run
 **Developer: Reload Window** in the Command Palette so the extension activates.
 
 Press F5 in that directory to launch an Extension Development Host instead.
-Settings: `loi.lsp.command`, `loi.compiler` and `loi.lsp.cacheDir`.
+Settings: `loi.lsp.command`, `loi.compiler`, `loi.lsp.cacheDir`, `loi.entryFile`,
+`loi.stdlibPath`, `loi.useLanguageServer`, `loi.checkOnSave` and
+`loi.checkTimeout`.
+
+Beyond the LSP client, the extension contributes the **Loi: Check Program**,
+**Build Executable** and **Generate C** commands (also editor-title build and
+tasks of type `loi` with a `$loi` problem matcher). If `loi-lsp` cannot start,
+it checks saved files with `loi check --error-format json` and keeps publishing
+diagnostics, using the same status bar and output channel.
 
 A bare `loi-lsp` does not require an absolute path: the extension searches
 `PATH`, `target/debug`/`target/release` of each workspace folder and its parents,

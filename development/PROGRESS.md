@@ -11,6 +11,29 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **VS Code client parity with the Goose extension (`2026-12-13`):**
+  - The extension is split like Goose's client: `client.js` (server setup and
+    cache), `config.js` (settings and compiler command lines), `diagnostics.js`
+    (JSON/short parsing and the check queue) and `extension.js` (server plus
+    fallback). `path-resolution.js` still owns binary discovery.
+  - The language server remains primary. When `loi-lsp` cannot start, saved
+    files are checked with `loi check --error-format json` and published to the
+    same Problems collection, status bar and output channel, marked stale after
+    an edit. A missing compiler is reported once.
+  - Contributed commands **Loi: Check Program**, **Build Executable**,
+    **Generate C**, **Show Output** and **Restart Language Server**, an
+    editor-title build button, tasks of type `loi` and a `$loi` problem matcher
+    for `file:line:column: message`.
+  - Settings added: `loi.entryFile`, `loi.stdlibPath` (passed as
+    `--stdlib-dir`), `loi.useLanguageServer`, `loi.checkOnSave` and
+    `loi.checkTimeout`. Loi code fences in Markdown are highlighted through
+    `syntaxes/loi.markdown.json`.
+  - Verification: `npm test` is 12/12 (config, diagnostics, path discovery and
+    an activation smoke test with a stubbed VS Code API). A real
+    `loi check --error-format json` run through `runCompiler` returned the parsed
+    diagnostic and its non-zero exit. The VSIX was packaged (331 files) and
+    installed as `loi.loi-lsp@0.3.0`; the UI itself was not inspected.
+
 - **Editor PATH robustness and `zeroed<T>()` (`2026-12-13`):**
   - The VS Code client moved binary discovery into `path-resolution.js`. A bare
     `loi-lsp`/`loi` now resolves from `PATH` (including `Path` and quoted

@@ -466,7 +466,32 @@ fn lsp_server_answers_completion_from_the_edited_buffer() {
     let mut expected = frame(&initialize(1));
     expected.extend(frame(&published(&uri, "")));
     expected.extend(frame(
-        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"alpha","kind":5,"detail":"variable"}]}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"alpha","kind":5,"detail":"alpha: i32","documentation":"","insertText":"alpha","source":"","signature":""}]}}"#,
+    ));
+
+    assert_server(&dir, &input, &expected);
+}
+
+#[test]
+fn lsp_server_answers_member_completion() {
+    if !has_c_compiler() {
+        eprintln!("skipping lsp_server_answers_member_completion: cc not found");
+        return;
+    }
+    let dir = test_dir("member completion");
+    let source_path = dir.join("document.loi");
+    let source = "shape Point {\n    x: i32\n    y: i32\n}\n\nflow main => i32 {\n    mut p: Point <- Point { x: 1, y: 2 }\n    => p.x\n}\n";
+    fs::write(&source_path, source).expect("source should be writable");
+    let uri = document_uri(&source_path);
+
+    let mut input = frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+    input.extend(frame(&did_open(&uri, source)));
+    input.extend(frame(&completion(&uri, 7, 9)));
+
+    let mut expected = frame(&initialize(1));
+    expected.extend(frame(&published(&uri, "")));
+    expected.extend(frame(
+        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"x","kind":5,"detail":"x: i32","documentation":"","insertText":"x","source":"","signature":""},{"label":"y","kind":5,"detail":"y: i32","documentation":"","insertText":"y","source":"","signature":""}]}}"#,
     ));
 
     assert_server(&dir, &input, &expected);
@@ -491,7 +516,7 @@ fn lsp_server_accepts_canonical_percent_encoded_file_uris() {
 
     let mut expected = frame(&published(&uri, ""));
     expected.extend(frame(
-        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"alpha","kind":5,"detail":"variable"}]}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"alpha","kind":5,"detail":"alpha: i32","documentation":"","insertText":"alpha","source":"","signature":""}]}}"#,
     ));
 
     assert_server(&dir, &input, &expected);
@@ -568,7 +593,7 @@ fn lsp_server_discards_the_completion_cache_on_did_close() {
     let mut expected = frame(&initialize(1));
     expected.extend(frame(&published(&uri, "")));
     expected.extend(frame(
-        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"beta","kind":5,"detail":"variable"}]}}"#,
+        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"beta","kind":5,"detail":"beta: i32","documentation":"","insertText":"beta","source":"","signature":""}]}}"#,
     ));
 
     assert_server(&dir, &input, &expected);
