@@ -148,8 +148,7 @@ pub fn generate_llvm_ir_with_subset(
             error.span.line, error.span.column, error.message
         )
     })?;
-    let expanded =
-        crate::attributes::filter_program(&expanded, crate::attributes::active_cfg());
+    let expanded = crate::attributes::filter_program(&expanded, crate::attributes::active_cfg());
     let mut expanded = expanded;
     expanded.items.retain(|item| {
         !matches!(item, ast::Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl))
@@ -1016,16 +1015,14 @@ impl<'a> Emitter<'a> {
                 self.validate_expr(base)?;
                 self.validate_expr(index)?;
             }
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => self.validate_expr(value)?,
-                    ArrayLiteralKind::Explicit(elements) => {
-                        for element in elements {
-                            self.validate_expr(element)?;
-                        }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => self.validate_expr(value)?,
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        self.validate_expr(element)?;
                     }
                 }
-            }
+            },
             ExprKind::Comptime(inner) => self.validate_expr(inner)?,
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 return Err("quote/unquote must be expanded before LLVM validation".to_string());
@@ -3288,7 +3285,10 @@ impl<'a> Emitter<'a> {
             Type::Never(_) => Ok(Ty::Never),
             Type::Array(array) => {
                 self.validate_type(&array.element)?;
-                Ok(Ty::Array(Box::new(self.ast_type(&array.element)?), Self::const_int(&*array.size).unwrap_or(0) as u64))
+                Ok(Ty::Array(
+                    Box::new(self.ast_type(&array.element)?),
+                    Self::const_int(&*array.size).unwrap_or(0) as u64,
+                ))
             }
             Type::Generic(name, args, _) if name == "ptr" => {
                 if args.len() != 1 {
@@ -3854,16 +3854,20 @@ impl<'a> Emitter<'a> {
                 let left = Self::const_int(left)?;
                 let right = Self::const_int(right)?;
                 match op {
-                    crate::ast::BinaryOp::Add => Some(left.checked_add(right).unwrap_or(if right >= 0 {
-                        i128::MAX
-                    } else {
-                        i128::MIN
-                    })),
-                    crate::ast::BinaryOp::Sub => Some(left.checked_sub(right).unwrap_or(if right < 0 {
-                        i128::MAX
-                    } else {
-                        i128::MIN
-                    })),
+                    crate::ast::BinaryOp::Add => {
+                        Some(left.checked_add(right).unwrap_or(if right >= 0 {
+                            i128::MAX
+                        } else {
+                            i128::MIN
+                        }))
+                    }
+                    crate::ast::BinaryOp::Sub => {
+                        Some(left.checked_sub(right).unwrap_or(if right < 0 {
+                            i128::MAX
+                        } else {
+                            i128::MIN
+                        }))
+                    }
                     crate::ast::BinaryOp::Mul => Some(left.checked_mul(right).unwrap_or(
                         if (left < 0) ^ (right < 0) {
                             i128::MIN
@@ -3920,13 +3924,14 @@ impl<'a> Emitter<'a> {
     /// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
     fn parse_integer_literal(text: &str) -> Option<i128> {
         let text = text.replace('_', "");
-        let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-            (16, rest)
-        } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-            (2, rest)
-        } else {
-            (10, text.as_str())
-        };
+        let (radix, digits) =
+            if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+                (16, rest)
+            } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+                (2, rest)
+            } else {
+                (10, text.as_str())
+            };
         i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
     }
 
@@ -5920,18 +5925,16 @@ impl<'a> Emitter<'a> {
                 _ => Err("LLVM backend: indexing requires a slice".to_string()),
             },
             ExprKind::Comptime(inner) => Ok(self.infer(inner, None)?.concretize()),
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => self.infer(value, expected),
-                    ArrayLiteralKind::Explicit(elements) => {
-                        if let Some(first) = elements.first() {
-                            self.infer(first, expected)
-                        } else {
-                            Ok(Ty::Error)
-                        }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => self.infer(value, expected),
+                ArrayLiteralKind::Explicit(elements) => {
+                    if let Some(first) = elements.first() {
+                        self.infer(first, expected)
+                    } else {
+                        Ok(Ty::Error)
                     }
                 }
-            }
+            },
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 Err("quote/unquote must be expanded before LLVM inference".to_string())
             }

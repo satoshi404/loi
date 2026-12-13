@@ -278,11 +278,7 @@ pub fn validate(attrs: &[Attribute], target: AttrTarget) -> Vec<AttrIssue> {
             let allowed: Vec<_> = targets_for(&attr.name).iter().map(|t| t.label()).collect();
             issues.push(AttrIssue::with_help(
                 attr.span,
-                format!(
-                    "'@{}' cannot be applied to {}",
-                    attr.name,
-                    target.label()
-                ),
+                format!("'@{}' cannot be applied to {}", attr.name, target.label()),
                 format!("it applies to: {}", allowed.join(", ")),
             ));
             continue;
@@ -514,10 +510,12 @@ pub fn is_packed(attrs: &[Attribute]) -> bool {
 
 /// `Some(reason)` when the declaration is deprecated, with an optional message.
 pub fn deprecation(attrs: &[Attribute]) -> Option<Option<String>> {
-    find(attrs, "deprecated").map(|attr| attr.positional().and_then(|value| match value {
-        AttributeValue::String(text) => Some(text.clone()),
-        _ => None,
-    }))
+    find(attrs, "deprecated").map(|attr| {
+        attr.positional().and_then(|value| match value {
+            AttributeValue::String(text) => Some(text.clone()),
+            _ => None,
+        })
+    })
 }
 
 /// The attribute list of a program item.
@@ -632,9 +630,7 @@ impl UsageScan<'_> {
                     if let ExprKind::Ident(name) = &callee.kind {
                         if self.nodiscard.contains(name) {
                             self.warnings.push(Diagnostic::warning(
-                                format!(
-                                    "the result of '@nodiscard' flow '{name}' is discarded"
-                                ),
+                                format!("the result of '@nodiscard' flow '{name}' is discarded"),
                                 expr.span,
                             ));
                         }
@@ -666,15 +662,13 @@ impl UsageScan<'_> {
                 self.expr(end);
                 self.block(body);
             }
-            StmtKind::ForEach {
-                iterable, body, ..
-            } => {
+            StmtKind::ForEach { iterable, body, .. } => {
                 self.expr(iterable);
                 self.block(body);
             }
-            StmtKind::Protect(block)
-            | StmtKind::Region(block)
-            | StmtKind::Unsafe(block) => self.block(block),
+            StmtKind::Protect(block) | StmtKind::Region(block) | StmtKind::Unsafe(block) => {
+                self.block(block)
+            }
             StmtKind::Guard { value, body, .. } => {
                 self.expr(value);
                 self.block(body);
@@ -698,8 +692,7 @@ impl UsageScan<'_> {
                             Some(reason) => format!("'{name}' is deprecated: {reason}"),
                             None => format!("'{name}' is deprecated"),
                         };
-                        self.warnings
-                            .push(Diagnostic::warning(message, expr.span));
+                        self.warnings.push(Diagnostic::warning(message, expr.span));
                     }
                 }
                 self.expr(callee);

@@ -73,7 +73,11 @@ pub fn format_type(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
         Type::Never(_) => "!".to_string(),
-        Type::Array(array) => format!("[{}; {}]", format_type(&array.element), expr_to_string(&array.size)),
+        Type::Array(array) => format!(
+            "[{}; {}]",
+            format_type(&array.element),
+            expr_to_string(&array.size)
+        ),
         Type::Slice(element, _) => format!("[{}]", format_type(element)),
         Type::Generic(name, args, _) => format!(
             "{name}<{}>",
@@ -99,7 +103,12 @@ fn expr_to_string(expr: &Expr) -> String {
         ExprKind::Int(text) => text.clone(),
         ExprKind::Float(text) => text.clone(),
         ExprKind::Binary { op, left, right } => {
-            format!("({} {:?} {})", expr_to_string(left), op, expr_to_string(right))
+            format!(
+                "({} {:?} {})",
+                expr_to_string(left),
+                op,
+                expr_to_string(right)
+            )
         }
         ExprKind::Unary { op, operand } => {
             format!("{:?}{}", op, expr_to_string(operand))

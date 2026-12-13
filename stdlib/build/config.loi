@@ -101,6 +101,34 @@ flow apply_env_string
     => clone(value)
 }
 
+/// Split the comma-separated `LOI_FEATURES` value into the config feature
+/// list. The driver publishes the resolved `@cfg` set there, so the cache key
+/// and the child builds see the same names.
+flow config_load_features
+    <-> config: model::BuildConfig
+{
+    vec::new<[u8]>(-> config.features)
+    text <- env::env("LOI_FEATURES")
+    mut start: u64 <- 0
+    mut at: u64 <- 0
+    while at <= text.len {
+        mut cut: bool <- false
+        if at == text.len {
+            cut = true
+        } else if text[at] == 44 {
+            cut = true
+        }
+        if cut {
+            piece <- view(text, start, at)
+            if piece.len > 0 {
+                vec::push<[u8]>(<-> config.features, clone(piece))
+            }
+            start = at + 1
+        }
+        at += 1
+    }
+}
+
 /// Apply documented environment overrides. A change is recorded in `changes`
 /// even when it loses to an explicit value, so no override is silent.
 open flow apply_env
@@ -113,6 +141,7 @@ open flow apply_env
     p.config.mode = apply_env_string("LOI_BUILD_MODE", "mode", p.config.mode, "native", <-> changes)
     p.config.compiler = apply_env_string("LOI_BUILD_C_COMPILER", "c_compiler", p.config.compiler, "cc", <-> changes)
     p.config.archiver = apply_env_string("LOI_BUILD_ARCHIVER", "archiver", p.config.archiver, "ar", <-> changes)
+    config_load_features(<-> p.config)
     mut at: u64 <- 0
     while at < changes.len {
         print(vec::get<[u8]>(changes, at))
@@ -126,6 +155,7 @@ open flow apply_env
         target.config.mode = clone(p.config.mode)
         target.config.compiler = clone(p.config.compiler)
         target.config.archiver = clone(p.config.archiver)
+        target.config.features = clone(p.config.features)
         vec::set<model::BuildTarget>(<-> p.targets, at, target)
         at += 1
     }

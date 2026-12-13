@@ -262,7 +262,10 @@ pub struct Attribute {
 impl Attribute {
     /// The first positional argument, whatever its value kind.
     pub fn positional(&self) -> Option<&AttributeValue> {
-        self.args.iter().find(|arg| arg.key.is_none()).map(|arg| &arg.value)
+        self.args
+            .iter()
+            .find(|arg| arg.key.is_none())
+            .map(|arg| &arg.value)
     }
 
     /// The value of the named argument `key`.

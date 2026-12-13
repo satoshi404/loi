@@ -37,6 +37,9 @@ open shape BuildConfig {
     backend: [u8]
     compiler: [u8]
     archiver: [u8]
+    /// Resolved `@cfg(feature = "...")` names, taken from `LOI_FEATURES` so
+    /// the cache key changes when the enabled set changes.
+    features: vec::Vec<[u8]>
 }
 
 /// Resolved paths handed to the executor. Keeping them in a shape makes it
@@ -191,6 +194,7 @@ open flow model_default_config
     config.backend = "c"
     config.compiler = "cc"
     config.archiver = "ar"
+    vec::new<[u8]>(-> config.features)
 }
 
 flow model_default_context

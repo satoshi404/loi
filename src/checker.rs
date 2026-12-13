@@ -1554,7 +1554,9 @@ impl Checker {
             Type::Array(array) => {
                 let element = self.resolve_type(&array.element);
                 let size = const_int(&array.size)
-                    .ok_or_else(|| self.error(array.size.span, "array size must be a compile-time integer"))
+                    .ok_or_else(|| {
+                        self.error(array.size.span, "array size must be a compile-time integer")
+                    })
                     .unwrap_or(0);
                 if size <= 0 {
                     self.error(array.size.span, "array size must be positive");
@@ -3244,10 +3246,9 @@ impl Checker {
                 element_type,
                 elements,
             } => self.check_slice_literal(element_type.as_ref(), elements, expr.span),
-            ExprKind::ArrayLiteral {
-                element_type,
-                kind,
-            } => self.check_array_literal(element_type.as_ref(), kind, expr.span),
+            ExprKind::ArrayLiteral { element_type, kind } => {
+                self.check_array_literal(element_type.as_ref(), kind, expr.span)
+            }
             ExprKind::Ident(name) => match self.lookup(name) {
                 Some(var) => {
                     let ty = var.ty.clone();
@@ -6109,24 +6110,22 @@ impl Checker {
                     self.collect_value_regions(element, regions);
                 }
             }
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => {
-                        let value_ty = self.scan_expr_ty(value, &HashMap::new());
-                        if self.type_contains_slice(&value_ty)
-                            && let Some(region) = self.current_protect_region()
-                        {
-                            regions.push(region);
-                        }
-                        self.collect_value_regions(value, regions);
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => {
+                    let value_ty = self.scan_expr_ty(value, &HashMap::new());
+                    if self.type_contains_slice(&value_ty)
+                        && let Some(region) = self.current_protect_region()
+                    {
+                        regions.push(region);
                     }
-                    ArrayLiteralKind::Explicit(elements) => {
-                        for element in elements {
-                            self.collect_value_regions(element, regions);
-                        }
+                    self.collect_value_regions(value, regions);
+                }
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        self.collect_value_regions(element, regions);
                     }
                 }
-            }
+            },
             ExprKind::Comptime(inner) => self.collect_value_regions(inner, regions),
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {}
         }
@@ -6250,18 +6249,16 @@ impl Checker {
                     self.collect_value_views(element, loans);
                 }
             }
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => {
-                        self.collect_value_views(value, loans);
-                    }
-                    ArrayLiteralKind::Explicit(elements) => {
-                        for element in elements {
-                            self.collect_value_views(element, loans);
-                        }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => {
+                    self.collect_value_views(value, loans);
+                }
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        self.collect_value_views(element, loans);
                     }
                 }
-            }
+            },
             ExprKind::Move(value) => self.collect_value_views(value, loans),
             // A clone owns fresh storage and never aliases the source.
             ExprKind::Copy(_) => {}
@@ -6706,7 +6703,6 @@ impl Checker {
                 }
             }
         }
-
     }
 
     /// Validate `with { ... }` attributes on every declaration in the program.
@@ -7115,9 +7111,7 @@ fn scan_expr_effects(
             let mut borrowed = BTreeSet::new();
             match kind {
                 ArrayLiteralKind::Repeated(value, _) => {
-                    borrowed.extend(scan_expr_effects(
-                        checker, ctx, value, depth, scan, locals,
-                    ));
+                    borrowed.extend(scan_expr_effects(checker, ctx, value, depth, scan, locals));
                 }
                 ArrayLiteralKind::Explicit(elements) => {
                     for element in elements {
@@ -7527,18 +7521,16 @@ fn collect_accesses(expr: &Expr, accesses: &mut Vec<(String, String)>) {
                 collect_accesses(element, accesses);
             }
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => {
-                    collect_accesses(value, accesses);
-                }
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        collect_accesses(element, accesses);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => {
+                collect_accesses(value, accesses);
+            }
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    collect_accesses(element, accesses);
                 }
             }
-        }
+        },
         ExprKind::Comptime(inner) => collect_accesses(inner, accesses),
         ExprKind::Int(_)
         | ExprKind::Float(_)
@@ -7611,18 +7603,16 @@ fn collect_direct_reads(
                 collect_direct_reads(element, read_params, reads);
             }
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => {
-                    collect_direct_reads(value, read_params, reads);
-                }
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        collect_direct_reads(element, read_params, reads);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => {
+                collect_direct_reads(value, read_params, reads);
+            }
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    collect_direct_reads(element, read_params, reads);
                 }
             }
-        }
+        },
         ExprKind::InterfaceLiteral { fields, .. } => {
             for field in fields {
                 collect_direct_reads(&field.value, read_params, reads);

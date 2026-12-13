@@ -87,12 +87,10 @@ fn expr_contains_quote(expr: &Expr) -> bool {
         ExprKind::Alloc { target, count, .. } => {
             expr_contains_quote(target) || expr_contains_quote(count)
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => expr_contains_quote(value),
-                ArrayLiteralKind::Explicit(elements) => elements.iter().any(expr_contains_quote),
-            }
-        }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => expr_contains_quote(value),
+            ArrayLiteralKind::Explicit(elements) => elements.iter().any(expr_contains_quote),
+        },
         ExprKind::Index { base, index } => expr_contains_quote(base) || expr_contains_quote(index),
         ExprKind::Int(_)
         | ExprKind::Float(_)
@@ -275,16 +273,16 @@ fn validate_expr(expr: &Expr, in_comptime: bool, in_quote: bool, errors: &mut Ve
             validate_expr(target, in_comptime, in_quote, errors);
             validate_expr(count, in_comptime, in_quote, errors);
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => validate_expr(value, in_comptime, in_quote, errors),
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        validate_expr(element, in_comptime, in_quote, errors);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => {
+                validate_expr(value, in_comptime, in_quote, errors)
+            }
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    validate_expr(element, in_comptime, in_quote, errors);
                 }
             }
-        }
+        },
         ExprKind::Index { base, index } => {
             validate_expr(base, in_comptime, in_quote, errors);
             validate_expr(index, in_comptime, in_quote, errors);
@@ -445,16 +443,14 @@ fn expand_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, errors: &mut
             expand_expr(evaluator, base, errors);
             expand_expr(evaluator, index, errors);
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => expand_expr(evaluator, value, errors),
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        expand_expr(evaluator, element, errors);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => expand_expr(evaluator, value, errors),
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    expand_expr(evaluator, element, errors);
                 }
             }
-        }
+        },
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)

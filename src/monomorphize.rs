@@ -472,16 +472,14 @@ impl<'a> Monomorphizer<'a> {
                 }
             }
             ExprKind::Unquote(inner) => self.rewrite_expr(inner, mapping),
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => self.rewrite_expr(value, mapping),
-                    ArrayLiteralKind::Explicit(elements) => {
-                        for element in elements {
-                            self.rewrite_expr(element, mapping);
-                        }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => self.rewrite_expr(value, mapping),
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        self.rewrite_expr(element, mapping);
                     }
                 }
-            }
+            },
         }
     }
 
@@ -495,13 +493,11 @@ impl<'a> Monomorphizer<'a> {
             Type::Slice(element, _) => {
                 Type::Slice(Box::new(self.rewrite_type(element, mapping)), span)
             }
-            Type::Array(array) => {
-                Type::Array(ArrayType {
-                    element: Box::new(self.rewrite_type(&array.element, mapping)),
-                    size: array.size.clone(),
-                    span: array.span,
-                })
-            }
+            Type::Array(array) => Type::Array(ArrayType {
+                element: Box::new(self.rewrite_type(&array.element, mapping)),
+                size: array.size.clone(),
+                span: array.span,
+            }),
             Type::Never(span) => Type::Never(*span),
             Type::Generic(name, args, _) => {
                 let args = args
@@ -733,7 +729,11 @@ impl<'a> Monomorphizer<'a> {
                 .cloned()
                 .unwrap_or_else(|| name.clone()),
             Type::Never(_) => "!".to_string(),
-            Type::Array(array) => format!("[{}; {}]", self.type_display_source(&array.element), Self::expr_to_string(&array.size)),
+            Type::Array(array) => format!(
+                "[{}; {}]",
+                self.type_display_source(&array.element),
+                Self::expr_to_string(&array.size)
+            ),
             Type::Slice(element, _) => format!("[{}]", self.type_display_source(element)),
             Type::Generic(name, args, _) => {
                 let base = self
@@ -769,7 +769,12 @@ impl<'a> Monomorphizer<'a> {
             ExprKind::Int(text) => text.clone(),
             ExprKind::Float(text) => text.clone(),
             ExprKind::Binary { op, left, right } => {
-                format!("({} {:?} {})", Self::expr_to_string(left), op, Self::expr_to_string(right))
+                format!(
+                    "({} {:?} {})",
+                    Self::expr_to_string(left),
+                    op,
+                    Self::expr_to_string(right)
+                )
             }
             ExprKind::Unary { op, operand } => {
                 format!("{:?}{}", op, Self::expr_to_string(operand))
@@ -856,13 +861,14 @@ impl<'a> Monomorphizer<'a> {
     /// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
     fn parse_integer_literal(text: &str) -> Option<i128> {
         let text = text.replace('_', "");
-        let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-            (16, rest)
-        } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-            (2, rest)
-        } else {
-            (10, text.as_str())
-        };
+        let (radix, digits) =
+            if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+                (16, rest)
+            } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+                (2, rest)
+            } else {
+                (10, text.as_str())
+            };
         i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
     }
 
@@ -1010,7 +1016,12 @@ fn expr_to_string(expr: &Expr) -> String {
         ExprKind::Int(text) => text.clone(),
         ExprKind::Float(text) => text.clone(),
         ExprKind::Binary { op, left, right } => {
-            format!("({} {:?} {})", expr_to_string(left), op, expr_to_string(right))
+            format!(
+                "({} {:?} {})",
+                expr_to_string(left),
+                op,
+                expr_to_string(right)
+            )
         }
         ExprKind::Unary { op, operand } => {
             format!("{:?}{}", op, expr_to_string(operand))
@@ -1123,7 +1134,11 @@ fn type_mangle(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
         Type::Never(_) => "never".to_string(),
-        Type::Array(array) => format!("array_{}_{}", type_mangle(&array.element), expr_to_string(&array.size)),
+        Type::Array(array) => format!(
+            "array_{}_{}",
+            type_mangle(&array.element),
+            expr_to_string(&array.size)
+        ),
         Type::Slice(element, _) => format!("slice_{}", type_mangle(element)),
         Type::Generic(name, args, _) => instantiation_name(name, args),
         Type::Callback { params, result, .. } => {
@@ -1159,7 +1174,11 @@ fn type_display(ty: &Type) -> String {
     match ty {
         Type::Named(name, _) => name.clone(),
         Type::Never(_) => "!".to_string(),
-        Type::Array(array) => format!("[{}; {}]", type_display(&array.element), expr_to_string(&array.size)),
+        Type::Array(array) => format!(
+            "[{}; {}]",
+            type_display(&array.element),
+            expr_to_string(&array.size)
+        ),
         Type::Slice(element, _) => format!("[{}]", type_display(element)),
         Type::Generic(name, args, _) => instantiation_display(name, args),
         Type::Callback { params, result, .. } => {

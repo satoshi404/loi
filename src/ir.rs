@@ -13,16 +13,20 @@ fn const_int(expr: &crate::ast::Expr) -> Option<i128> {
             let left = const_int(left)?;
             let right = const_int(right)?;
             match op {
-                crate::ast::BinaryOp::Add => Some(left.checked_add(right).unwrap_or(if right >= 0 {
-                    i128::MAX
-                } else {
-                    i128::MIN
-                })),
-                crate::ast::BinaryOp::Sub => Some(left.checked_sub(right).unwrap_or(if right < 0 {
-                    i128::MAX
-                } else {
-                    i128::MIN
-                })),
+                crate::ast::BinaryOp::Add => {
+                    Some(left.checked_add(right).unwrap_or(if right >= 0 {
+                        i128::MAX
+                    } else {
+                        i128::MIN
+                    }))
+                }
+                crate::ast::BinaryOp::Sub => {
+                    Some(left.checked_sub(right).unwrap_or(if right < 0 {
+                        i128::MAX
+                    } else {
+                        i128::MIN
+                    }))
+                }
                 crate::ast::BinaryOp::Mul => Some(left.checked_mul(right).unwrap_or(
                     if (left < 0) ^ (right < 0) {
                         i128::MIN

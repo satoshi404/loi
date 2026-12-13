@@ -500,7 +500,9 @@ fn lsp_server_answers_member_completion() {
 #[test]
 fn lsp_server_answers_argument_completion_with_parameter_types() {
     if !has_c_compiler() {
-        eprintln!("skipping lsp_server_answers_argument_completion_with_parameter_types: cc not found");
+        eprintln!(
+            "skipping lsp_server_answers_argument_completion_with_parameter_types: cc not found"
+        );
         return;
     }
     let dir = test_dir("argument completion");

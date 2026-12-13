@@ -382,7 +382,8 @@ fn validate_c_symbols(program: &Program) -> Result<(), CodegenError> {
             }
             Item::Function(decl) => {
                 let exported = crate::attributes::export_name(&decl.attributes);
-                let explicit_link = exported.is_some() || (decl.external && decl.link_name.is_some());
+                let explicit_link =
+                    exported.is_some() || (decl.external && decl.link_name.is_some());
                 let symbol = if decl.name == "main" {
                     "main".to_string()
                 } else if let Some(exported) = exported {
@@ -1752,14 +1753,12 @@ impl<'a> Generator<'a> {
             ExprKind::SliceLiteral { elements, .. } => elements
                 .iter()
                 .any(|element| self.expr_has_side_effect(element)),
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => self.expr_has_side_effect(value),
-                    ArrayLiteralKind::Explicit(elements) => elements
-                        .iter()
-                        .any(|element| self.expr_has_side_effect(element)),
-                }
-            }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => self.expr_has_side_effect(value),
+                ArrayLiteralKind::Explicit(elements) => elements
+                    .iter()
+                    .any(|element| self.expr_has_side_effect(element)),
+            },
             ExprKind::InterfaceLiteral { fields, .. } => fields
                 .iter()
                 .any(|field| self.expr_has_side_effect(&field.value)),
@@ -2167,13 +2166,14 @@ impl<'a> Generator<'a> {
     /// on parse failure so the value is out of range of every supported type.
     fn parse_integer_literal(&self, text: &str) -> Option<i128> {
         let text = text.replace('_', "");
-        let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-            (16, rest)
-        } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-            (2, rest)
-        } else {
-            (10, text.as_str())
-        };
+        let (radix, digits) =
+            if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+                (16, rest)
+            } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+                (2, rest)
+            } else {
+                (10, text.as_str())
+            };
         i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
     }
 
@@ -4011,32 +4011,25 @@ impl<'a> Generator<'a> {
                     .unwrap_or(Ty::Error);
                 Ty::Slice(Box::new(element))
             }
-            ExprKind::ArrayLiteral {
-                element_type,
-                kind,
-            } => {
+            ExprKind::ArrayLiteral { element_type, kind } => {
                 let element = element_type
                     .as_ref()
                     .map(|ty| self.resolve_type(ty))
-                    .or_else(|| {
-                        match kind {
-                            ArrayLiteralKind::Repeated(value, _) => Some(self.ty_of(value)),
-                            ArrayLiteralKind::Explicit(elements) => elements
-                                .iter()
-                                .map(|e| self.ty_of(e))
-                                .reduce(|left, right| {
-                                    types::common_numeric(&left, &right)
-                                        .filter(|ty| !ty.is_error())
-                                        .or_else(|| (left == right).then_some(left))
-                                        .unwrap_or(Ty::Error)
-                                }),
-                        }
+                    .or_else(|| match kind {
+                        ArrayLiteralKind::Repeated(value, _) => Some(self.ty_of(value)),
+                        ArrayLiteralKind::Explicit(elements) => elements
+                            .iter()
+                            .map(|e| self.ty_of(e))
+                            .reduce(|left, right| {
+                                types::common_numeric(&left, &right)
+                                    .filter(|ty| !ty.is_error())
+                                    .or_else(|| (left == right).then_some(left))
+                                    .unwrap_or(Ty::Error)
+                            }),
                     })
                     .unwrap_or(Ty::Error);
                 let size = match kind {
-                    ArrayLiteralKind::Repeated(_, size) => self
-                        .const_int(size)
-                        .unwrap_or(0) as u64,
+                    ArrayLiteralKind::Repeated(_, size) => self.const_int(size).unwrap_or(0) as u64,
                     ArrayLiteralKind::Explicit(elements) => elements.len() as u64,
                 };
                 Ty::Array(Box::new(element), size)
@@ -5375,16 +5368,14 @@ fn collect_callback_expr<'a>(expr: &'a Expr, types: &mut Vec<&'a Type>, flows: &
             collect_callback_expr(index, types, flows);
         }
         ExprKind::Comptime(inner) => collect_callback_expr(inner, types, flows),
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => collect_callback_expr(value, types, flows),
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        collect_callback_expr(element, types, flows);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => collect_callback_expr(value, types, flows),
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    collect_callback_expr(element, types, flows);
                 }
             }
-        }
+        },
         ExprKind::Quote(_) => {}
         ExprKind::Unquote(inner) => collect_callback_expr(inner, types, flows),
     }
@@ -5530,16 +5521,14 @@ fn collect_expr_strings(
             collect_expr_strings(index, indices, order);
         }
         ExprKind::Comptime(inner) => collect_expr_strings(inner, indices, order),
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => collect_expr_strings(value, indices, order),
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        collect_expr_strings(element, indices, order);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => collect_expr_strings(value, indices, order),
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    collect_expr_strings(element, indices, order);
                 }
             }
-        }
+        },
         ExprKind::Int(_)
         | ExprKind::Float(_)
         | ExprKind::Bool(_)
@@ -6306,12 +6295,12 @@ fn expr_pure(expr: &Expr, pure: &HashSet<String>) -> bool {
         ExprKind::SliceLiteral { elements, .. } => {
             elements.iter().all(|element| expr_pure(element, pure))
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => expr_pure(value, pure),
-                ArrayLiteralKind::Explicit(elements) => elements.iter().all(|element| expr_pure(element, pure)),
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => expr_pure(value, pure),
+            ArrayLiteralKind::Explicit(elements) => {
+                elements.iter().all(|element| expr_pure(element, pure))
             }
-        }
+        },
         ExprKind::InterfaceLiteral { fields, .. } => {
             fields.iter().all(|field| expr_pure(&field.value, pure))
         }

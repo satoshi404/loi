@@ -390,7 +390,9 @@ open flow connect {
   drops them. `loi make` passes the resolved set to the build script and its
   child builds through `LOI_FEATURES` and `LOI_NO_DEFAULT_FEATURES`.
 - The build cache fingerprint includes the enabled feature set, so switching
-  features rebuilds the affected objects instead of reusing stale ones.
+  features rebuilds the affected objects instead of reusing stale ones. This
+  covers the compiler build cache, the checker/monomorphizer stage cache and
+  the `loi make` build-script cache.
 - A `comptime if` expression that selects imports or declarations is not
   implemented. Use `@cfg` for target selection.
 

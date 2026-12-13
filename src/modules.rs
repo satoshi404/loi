@@ -408,16 +408,14 @@ impl Resolver<'_> {
                 self.expr(base);
                 self.expr(index);
             }
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => self.expr(value),
-                    ArrayLiteralKind::Explicit(elements) => {
-                        for element in elements {
-                            self.expr(element);
-                        }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => self.expr(value),
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        self.expr(element);
                     }
                 }
-            }
+            },
             ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)

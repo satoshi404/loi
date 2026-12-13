@@ -270,18 +270,16 @@ fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: 
             optimize_expr(evaluator, base, None);
             optimize_expr(evaluator, index, Some(&Ty::U64));
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => {
-                    optimize_expr(evaluator, value, expected);
-                }
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        optimize_expr(evaluator, element, expected);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => {
+                optimize_expr(evaluator, value, expected);
+            }
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    optimize_expr(evaluator, element, expected);
                 }
             }
-        }
+        },
         ExprKind::Quote(block) => {
             // Quote blocks are code values; do not fold them as runtime values.
             let _ = block;

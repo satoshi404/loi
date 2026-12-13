@@ -140,8 +140,7 @@ fn main() {
 
     // One feature set per compiler process. `@cfg`, the checker, both backends
     // and the build cache read it through `attributes::active_cfg`.
-    let no_default_features =
-        options.no_default_features || env_flag("LOI_NO_DEFAULT_FEATURES");
+    let no_default_features = options.no_default_features || env_flag("LOI_NO_DEFAULT_FEATURES");
     let features = resolve_features(&options, no_default_features);
     loi::attributes::install_cfg(
         loi::attributes::CfgSet::host().with_features(features.iter().cloned()),
@@ -1247,10 +1246,7 @@ impl Options {
             process::exit(2);
         }
         if (!features.is_empty() || no_default_features)
-            && !matches!(
-                mode.as_str(),
-                "build" | "gen" | "check" | "make" | "test"
-            )
+            && !matches!(mode.as_str(), "build" | "gen" | "check" | "make" | "test")
         {
             eprintln!(
                 "loi: '--feature' and '--no-default-features' are only supported by 'build', 'gen', 'check', 'make' and 'test'"
@@ -2958,10 +2954,7 @@ fn semantic_info_source(
     if kind == "completion" {
         let declarations = visible_items(&semantic);
         if let Some(items) = context_completions(&declarations, &source, line, column) {
-            let items = items
-                .into_iter()
-                .map(as_completion)
-                .collect::<Vec<_>>();
+            let items = items.into_iter().map(as_completion).collect::<Vec<_>>();
             println!("{}", completion_json(&items));
             return;
         }
@@ -6998,7 +6991,12 @@ fn expr_to_string(expr: &loi::ast::Expr) -> String {
         ExprKind::Int(text) => text.clone(),
         ExprKind::Float(text) => text.clone(),
         ExprKind::Binary { op, left, right } => {
-            format!("({} {:?} {})", expr_to_string(left), op, expr_to_string(right))
+            format!(
+                "({} {:?} {})",
+                expr_to_string(left),
+                op,
+                expr_to_string(right)
+            )
         }
         ExprKind::Unary { op, operand } => {
             format!("{:?}{}", op, expr_to_string(operand))
@@ -8529,8 +8527,9 @@ struct MonoStageCache {
 }
 
 /// Content key for the checker and monomorphizer stages. Both consume the
-/// complete parsed program, so every module's source and interface hash
-/// participates; toolchain/profile flags do not.
+/// complete parsed program plus the active `@cfg` set, so every module's source
+/// and interface hash and the enabled features participate; toolchain/profile
+/// flags do not.
 fn semantic_stage_key(fingerprints: &[ModuleFingerprint]) -> String {
     let mut entries = fingerprints
         .iter()
@@ -8551,6 +8550,20 @@ fn semantic_stage_key(fingerprints: &[ModuleFingerprint]) -> String {
     // A cached semantic result is only valid for the same ABI. Architecture,
     // pointer width and endianness are all part of the interface ABI string.
     mix(&mut hash, loi::modules::interface_abi().as_bytes());
+    // The enabled `@cfg(feature = "...")` names are part of the checker input:
+    // they decide which declarations reach name resolution and typing, so a
+    // result cached for another feature set would skip the gating.
+    let mut features = loi::attributes::active_cfg()
+        .features
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>();
+    features.sort();
+    mix(&mut hash, b"features\0");
+    for feature in features {
+        mix(&mut hash, feature.as_bytes());
+        mix(&mut hash, b"\0");
+    }
     // Profile, target, backend and C compiler flags are deliberately absent:
     // the checker and monomorphizer take only the expanded AST, so those
     // settings cannot change their result. Object and link fingerprints do

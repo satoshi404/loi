@@ -41,7 +41,7 @@ pub use codegen::{
     generate_ir, prepare_codegen_program,
 };
 pub use complete::{
-    argument_completions, CompletionItem, completions, member_completions, scope_bindings,
+    CompletionItem, argument_completions, completions, member_completions, scope_bindings,
     to_json as completions_to_json, type_completions,
 };
 pub use diagnostic::{ColorChoice, Diagnostic, ErrorFormat, Severity};

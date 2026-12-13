@@ -453,18 +453,16 @@ impl<'a> ConstEvaluator<'a> {
                 self.instantiate_expr(base, env)?;
                 self.instantiate_expr(index, env)?;
             }
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => {
-                        self.instantiate_expr(value, env)?;
-                    }
-                    ArrayLiteralKind::Explicit(elements) => {
-                        for element in elements {
-                            self.instantiate_expr(element, env)?;
-                        }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, _) => {
+                    self.instantiate_expr(value, env)?;
+                }
+                ArrayLiteralKind::Explicit(elements) => {
+                    for element in elements {
+                        self.instantiate_expr(element, env)?;
                     }
                 }
-            }
+            },
             ExprKind::Unquote(_) => unreachable!("unquote is handled before this match"),
             ExprKind::Int(_)
             | ExprKind::Float(_)
@@ -505,8 +503,10 @@ impl<'a> ConstEvaluator<'a> {
                 }
             }
             Type::Slice(element, _) => Some(Ty::Slice(Box::new(self.resolve_type(element)?))),
-            Type::Array(array) => Some(Ty::Array(Box::new(self.resolve_type(&array.element)?), 
-                const_int(&*array.size).unwrap_or(0) as u64)),
+            Type::Array(array) => Some(Ty::Array(
+                Box::new(self.resolve_type(&array.element)?),
+                const_int(&*array.size).unwrap_or(0) as u64,
+            )),
             Type::Never(_) => Some(Ty::Never),
             Type::Generic(_, _, _) | Type::Callback { .. } => None,
         }
@@ -888,33 +888,37 @@ impl<'a> ConstEvaluator<'a> {
                     )),
                 }
             }
-            ExprKind::ArrayLiteral { kind, .. } => {
-                match kind {
-                    ArrayLiteralKind::Repeated(value, size) => {
-                        let value = self.eval_expr_env(value, expected, env)?;
-                        let size = const_int(size)
-                            .ok_or_else(|| ConstError::new(size.span, "array size must be a compile-time integer"))?
-                            as usize;
-                        let element_ty = expected
-                            .and_then(|ty| match ty {
-                                Ty::Array(elem, _) => Some(elem.clone()),
-                                _ => None,
-                            })
-                            .unwrap_or_else(|| Box::new(value.ty()));
-                        let values = vec![value; size];
-                        Ok(ConstValue::Slice { element: *element_ty, values })
-                    }
-                    ArrayLiteralKind::Explicit(elements) => {
-                        let mut values = Vec::new();
-                        for element in elements {
-                            let value = self.eval_expr_env(element, expected, env)?;
-                            values.push(value);
-                        }
-                        let element_ty = values.first().map(|v| v.ty()).unwrap_or(Ty::Error);
-                        Ok(ConstValue::Slice { element: element_ty, values })
-                    }
+            ExprKind::ArrayLiteral { kind, .. } => match kind {
+                ArrayLiteralKind::Repeated(value, size) => {
+                    let value = self.eval_expr_env(value, expected, env)?;
+                    let size = const_int(size).ok_or_else(|| {
+                        ConstError::new(size.span, "array size must be a compile-time integer")
+                    })? as usize;
+                    let element_ty = expected
+                        .and_then(|ty| match ty {
+                            Ty::Array(elem, _) => Some(elem.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| Box::new(value.ty()));
+                    let values = vec![value; size];
+                    Ok(ConstValue::Slice {
+                        element: *element_ty,
+                        values,
+                    })
                 }
-            }
+                ArrayLiteralKind::Explicit(elements) => {
+                    let mut values = Vec::new();
+                    for element in elements {
+                        let value = self.eval_expr_env(element, expected, env)?;
+                        values.push(value);
+                    }
+                    let element_ty = values.first().map(|v| v.ty()).unwrap_or(Ty::Error);
+                    Ok(ConstValue::Slice {
+                        element: element_ty,
+                        values,
+                    })
+                }
+            },
         }
     }
 
@@ -2598,30 +2602,28 @@ fn validate_expr(
                 errors,
             );
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => validate_expr(
-                    value,
-                    globals,
-                    choices,
-                    comptime_functions,
-                    all_functions,
-                    errors,
-                ),
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        validate_expr(
-                            element,
-                            globals,
-                            choices,
-                            comptime_functions,
-                            all_functions,
-                            errors,
-                        );
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => validate_expr(
+                value,
+                globals,
+                choices,
+                comptime_functions,
+                all_functions,
+                errors,
+            ),
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    validate_expr(
+                        element,
+                        globals,
+                        choices,
+                        comptime_functions,
+                        all_functions,
+                        errors,
+                    );
                 }
             }
-        }
+        },
         // Quoted statements are code data, not executed by the comptime flow.
         ExprKind::Quote(_) => {}
         ExprKind::Unquote(inner) => validate_expr(
@@ -2767,16 +2769,14 @@ fn check_expr_comptime(
             check_expr_comptime(index, evaluator, errors);
         }
         ExprKind::Comptime(inner) => check_expr_comptime(inner, evaluator, errors),
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => check_expr_comptime(value, evaluator, errors),
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        check_expr_comptime(element, evaluator, errors);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => check_expr_comptime(value, evaluator, errors),
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    check_expr_comptime(element, evaluator, errors);
                 }
             }
-        }
+        },
         ExprKind::Quote(_) => {}
         ExprKind::Unquote(inner) => check_expr_comptime(inner, evaluator, errors),
         ExprKind::Int(_)

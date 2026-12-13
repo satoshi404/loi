@@ -62,12 +62,15 @@ fn parses_prefix_attribute_without_arguments() {
 
 #[test]
 fn parses_attribute_with_string_argument() {
-    let program = parse_source("@deprecated(\"Use calculate_new\")\nopen flow old => i32 {\n    => 0\n}\n");
+    let program =
+        parse_source("@deprecated(\"Use calculate_new\")\nopen flow old => i32 {\n    => 0\n}\n");
     let old = function(&program, "old");
     assert_eq!(old.attributes.len(), 1);
     assert_eq!(
         old.attributes[0].positional(),
-        Some(&loi::AttributeValue::String("Use calculate_new".to_string()))
+        Some(&loi::AttributeValue::String(
+            "Use calculate_new".to_string()
+        ))
     );
 }
 
@@ -130,12 +133,18 @@ fn rejects_attributes_on_imports() {
 
 #[test]
 fn rejects_unknown_attribute() {
-    assert_error("@frobnicate\nflow f {\n}\n", "unknown attribute '@frobnicate'");
+    assert_error(
+        "@frobnicate\nflow f {\n}\n",
+        "unknown attribute '@frobnicate'",
+    );
 }
 
 #[test]
 fn rejects_duplicate_attribute() {
-    assert_error("@inline\n@inline\nflow f {\n}\n", "duplicate attribute '@inline'");
+    assert_error(
+        "@inline\n@inline\nflow f {\n}\n",
+        "duplicate attribute '@inline'",
+    );
 }
 
 #[test]
@@ -215,7 +224,9 @@ fn warns_on_deprecated_flow_use() {
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.severity == Severity::Warning
-                && diagnostic.message.contains("'old_fn' is deprecated: use new_fn")
+                && diagnostic
+                    .message
+                    .contains("'old_fn' is deprecated: use new_fn")
         }),
         "expected a deprecation warning, got {diagnostics:#?}"
     );
@@ -228,7 +239,9 @@ fn warns_when_nodiscard_result_is_discarded() {
     assert!(
         diagnostics.iter().any(|diagnostic| {
             diagnostic.severity == Severity::Warning
-                && diagnostic.message.contains("the result of '@nodiscard' flow 'calc' is discarded")
+                && diagnostic
+                    .message
+                    .contains("the result of '@nodiscard' flow 'calc' is discarded")
         }),
         "expected a discard warning, got {diagnostics:#?}"
     );
@@ -239,9 +252,9 @@ fn does_not_warn_when_nodiscard_result_is_used() {
     let source = "@nodiscard\nflow calc => i32 {\n    => 1\n}\n\nflow main => i32 {\n    xs <- calc()\n    => xs\n}\n";
     let diagnostics = diagnostics(source);
     assert!(
-        diagnostics.iter().all(|diagnostic| {
-            !diagnostic.message.contains("'@nodiscard'")
-        }),
+        diagnostics
+            .iter()
+            .all(|diagnostic| { !diagnostic.message.contains("'@nodiscard'") }),
         "unexpected discard warning: {diagnostics:#?}"
     );
 }
@@ -263,9 +276,7 @@ fn inactive_cfg_declaration_does_not_error() {
 #[test]
 fn active_cfg_declaration_is_checked() {
     let os = std::env::consts::OS;
-    let source = format!(
-        "@cfg(os = \"{os}\")\nflow main => i32 {{\n    => 0\n}}\n"
-    );
+    let source = format!("@cfg(os = \"{os}\")\nflow main => i32 {{\n    => 0\n}}\n");
     let diagnostics = diagnostics(&source);
     assert!(
         diagnostics.is_empty(),
@@ -470,7 +481,14 @@ fn generated_attributes_compile_as_strict_c11() {
     let path = dir.join("generated.c");
     std::fs::write(&path, &c).expect("write C");
     let output = std::process::Command::new("cc")
-        .args(["-std=c11", "-pedantic-errors", "-Wall", "-Wextra", "-Werror", "-fsyntax-only"])
+        .args([
+            "-std=c11",
+            "-pedantic-errors",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-fsyntax-only",
+        ])
         .arg(&path)
         .output()
         .expect("run cc");
@@ -515,14 +533,19 @@ fn llvm_emits_export_name_and_optimization_attributes() {
     let source = "@inline\nopen flow fast => i32 {\n    => 1\n}\n\n@noinline\nopen flow slow => i32 {\n    => 2\n}\n\n@cold\nopen flow rare => i32 {\n    => 3\n}\n\n@export_name(\"exported_calc\")\nopen flow calc => i32 {\n    => 4\n}\n\nflow main => i32 {\n    fast()\n    slow()\n    rare()\n    calc()\n    => 0\n}\n";
     let program = parse_source(source);
     assert!(
-        check(&program).iter().all(|diagnostic| !diagnostic.is_error()),
+        check(&program)
+            .iter()
+            .all(|diagnostic| !diagnostic.is_error()),
         "source must check cleanly"
     );
     let ir = loi::generate_llvm_ir(&program).expect("IR should generate");
     assert!(ir.contains("@exported_calc("), "missing export_name in IR");
     assert!(ir.contains("alwaysinline"), "missing alwaysinline in IR");
     assert!(ir.contains("noinline"), "missing noinline in IR");
-    assert!(ir.contains(" cold ") || ir.contains(") cold"), "missing cold in IR");
+    assert!(
+        ir.contains(" cold ") || ir.contains(") cold"),
+        "missing cold in IR"
+    );
 }
 
 // ---------------------------------------------------------------------
@@ -532,9 +555,15 @@ fn llvm_emits_export_name_and_optimization_attributes() {
 #[test]
 fn completion_suggests_attributes_after_at_sign() {
     let items = loi::completions("flow main => i32 {\n}\n\n@\n", "main.loi", 4, 2);
-    let labels = items.iter().map(|item| item.label.as_str()).collect::<Vec<_>>();
+    let labels = items
+        .iter()
+        .map(|item| item.label.as_str())
+        .collect::<Vec<_>>();
     assert!(labels.contains(&"inline"), "missing @inline: {labels:?}");
-    assert!(labels.contains(&"calling_convention"), "missing @calling_convention");
+    assert!(
+        labels.contains(&"calling_convention"),
+        "missing @calling_convention"
+    );
     assert!(labels.contains(&"entry"), "missing @entry");
     assert!(labels.contains(&"cfg"), "missing @cfg");
     // Attribute completion must not fall back to ordinary keywords.

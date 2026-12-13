@@ -5,10 +5,10 @@
 //! calls `artifact_key` before work, `needs_build` to decide whether to skip,
 //! and `write_manifest` only after the artifact was produced successfully.
 //!
-//! The key covers the target identity, its inherited config, declared source and
-//! C-source bytes, include paths, defines, libs, flags, dependency ids and the
-//! output path. Missing declared inputs are reported instead of being hashed as
-//! empty. There is no mtime, environment read, hidden global state or directory
+//! The key covers the target identity, its inherited config (including the
+//! resolved `@cfg` feature names), declared source and C-source bytes, include
+//! paths, defines, libs, flags, dependency ids and the output path. Missing
+//! declared inputs are reported instead of being hashed as empty. There is no mtime, environment read, hidden global state or directory
 //! scan: the declaration in `model::Project` is the complete input list.
 import "../std/vec.loi" as vec
 import "../std/hash.loi" as hash
@@ -101,6 +101,7 @@ flow cache_hash_config
     result = cache_hash_field(config.backend, result)
     result = cache_hash_field(config.compiler, result)
     result = cache_hash_field(config.archiver, result)
+    result = cache_hash_strings(config.features, result)
     => result
 }
 
@@ -346,7 +347,7 @@ flow cache_digest
 {
     validate::validate_project(p)
     mut seed: u64 <- 0xcbf29ce484222325
-    seed = cache_hash_field("loi-build-cache-v2", seed)
+    seed = cache_hash_field("loi-build-cache-v3", seed)
     seed = cache_hash_field(p.name, seed)
     seed = cache_hash_config(p.config, seed)
     mut seen: vec::Vec<[u8]>
@@ -369,7 +370,7 @@ flow cache_task_digest
     validate::validate_project(p)
     task <- cache_task_by_id(p, id)
     mut seed: u64 <- 0xcbf29ce484222325
-    seed = cache_hash_field("loi-build-task-v1", seed)
+    seed = cache_hash_field("loi-build-task-v2", seed)
     seed = cache_hash_field(p.name, seed)
     seed = cache_hash_field(task.id, seed)
     seed = cache_hash_field(task.kind, seed)

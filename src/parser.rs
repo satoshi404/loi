@@ -348,55 +348,34 @@ impl Parser {
             Ok(Item::Function(decl))
         } else if self.at(TokenKind::Shape) {
             Ok(Item::Interface(self.parse_interface(
-                visibility,
-                span,
-                attributes,
-                with_attrs,
+                visibility, span, attributes, with_attrs,
             )?))
         } else if self.at(TokenKind::Mark) {
-            Ok(Item::Mark(self.parse_mark(
-                visibility,
-                span,
-                attributes,
-                with_attrs,
-            )?))
+            Ok(Item::Mark(
+                self.parse_mark(visibility, span, attributes, with_attrs)?,
+            ))
         } else if self.at(TokenKind::Choice) {
-            Ok(Item::Choice(self.parse_choice(
-                visibility,
-                span,
-                attributes,
-                with_attrs,
-            )?))
+            Ok(Item::Choice(
+                self.parse_choice(visibility, span, attributes, with_attrs)?,
+            ))
         } else if self.at(TokenKind::Opaque) {
-            Ok(Item::Opaque(self.parse_opaque(
-                visibility,
-                span,
-                attributes,
-                with_attrs,
-            )?))
+            Ok(Item::Opaque(
+                self.parse_opaque(visibility, span, attributes, with_attrs)?,
+            ))
         } else if self.at(TokenKind::Extern) {
             Ok(Item::Function(self.parse_extern_function(
-                visibility,
-                span,
-                attributes,
-                with_attrs,
+                visibility, span, attributes, with_attrs,
             )?))
         } else if self.at(TokenKind::Flow) {
             Ok(Item::Function(self.parse_function(
-                visibility,
-                span,
-                attributes,
-                with_attrs,
+                visibility, span, attributes, with_attrs,
             )?))
         } else if self.at(TokenKind::Mut)
             || (self.at(TokenKind::Identifier)
                 && matches!(self.peek_kind(1), TokenKind::ArrowIn | TokenKind::Colon))
         {
             Ok(Item::Global(self.parse_flow_global(
-                visibility,
-                span,
-                attributes,
-                with_attrs,
+                visibility, span, attributes, with_attrs,
             )?))
         } else {
             Err(self.error_current(format!(

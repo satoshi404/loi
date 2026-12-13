@@ -130,6 +130,14 @@ a parser/checker path and a test; a field on the AST is not evidence.
 - `build_config_hash` mixes the sorted feature set, so switching features
   invalidates every cached object; `module_interface_hash` still hashes every
   declaration's `@attributes`, so ABI-affecting edits invalidate dependents.
+- The checker/monomorphizer stage cache key (`semantic_stage_key`) also mixes
+  the sorted feature set: a checked program is only valid for the feature set
+  it was checked with.
+- `loi make` does not rely on the child build alone. `build::config` copies the
+  resolved `LOI_FEATURES` names into `BuildConfig.features`, `cache_hash_config`
+  hashes them, and the build-script manifest is therefore invalidated when the
+  set changes. Without this, `loi make` reported "up to date" and reused an
+  artifact built with a different feature set.
 
 ## Not implemented (documented, not simulated)
 

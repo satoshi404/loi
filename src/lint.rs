@@ -7,7 +7,9 @@
 
 use std::collections::HashSet;
 
-use crate::ast::{ArrayLiteralKind, Block, ElseBranch, Expr, ExprKind, Item, Program, Span, Stmt, StmtKind};
+use crate::ast::{
+    ArrayLiteralKind, Block, ElseBranch, Expr, ExprKind, Item, Program, Span, Stmt, StmtKind,
+};
 use crate::diagnostic::Diagnostic;
 
 /// A binding that can be reported as unused. Parameters keep their own span;
@@ -266,16 +268,14 @@ fn collect_expr_uses(expr: &Expr, out: &mut HashSet<String>) {
             collect_expr_uses(base, out);
             collect_expr_uses(index, out);
         }
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => collect_expr_uses(value, out),
-                ArrayLiteralKind::Explicit(elements) => {
-                    for element in elements {
-                        collect_expr_uses(element, out);
-                    }
+        ExprKind::ArrayLiteral { kind, .. } => match kind {
+            ArrayLiteralKind::Repeated(value, _) => collect_expr_uses(value, out),
+            ArrayLiteralKind::Explicit(elements) => {
+                for element in elements {
+                    collect_expr_uses(element, out);
                 }
             }
-        }
+        },
         ExprKind::Quote(block) => {
             for statement in &block.statements {
                 collect_statement_uses(statement, out);
