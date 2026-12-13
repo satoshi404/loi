@@ -8,8 +8,9 @@ absolute path of `loi-lsp`.
 The server provides:
 
 - diagnostics from `loi check`, including compiler suggestions;
-- completion (semantic first, lexical fallback), hover, go to definition,
-  references, signature help, prepare/rename and document symbols;
+- completion (semantic first, lexical fallback, including a flow's remaining
+  parameters inside a call), hover, go to definition, references, signature
+  help, prepare/rename and document symbols;
 - semantic tokens, inlay hints, folding ranges, code lenses and call hierarchy;
 - full-document formatting through `loi fmt`. Formatting is refused when the
   buffer does not parse, so a half-typed document is never erased.

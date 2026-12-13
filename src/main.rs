@@ -2517,8 +2517,9 @@ fn visible_items(semantic: &SemanticModule) -> Vec<&loi::Item> {
 }
 
 /// Completion for a semantic position: fields after `.`, variants of a mark or
-/// choice, `len` on slices, and type names after `:`. `None` means the position
-/// is an ordinary expression, handled by `semantic_completions`.
+/// choice, `len` on slices, type names after `:`, and the parameters of the
+/// flow whose call the cursor is in. `None` means the position is an ordinary
+/// expression, handled by `semantic_completions`.
 fn context_completions(
     declarations: &[&loi::Item],
     source: &str,
@@ -2528,7 +2529,10 @@ fn context_completions(
     if let Some(items) = loi::member_completions(declarations, source, line, column) {
         return Some(items);
     }
-    loi::type_completions(declarations, source, line, column)
+    if let Some(items) = loi::type_completions(declarations, source, line, column) {
+        return Some(items);
+    }
+    loi::argument_completions(declarations, source, line, column)
 }
 
 fn package_completions(

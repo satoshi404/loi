@@ -6,9 +6,11 @@
 //! an LSP `CompletionItemKind` number and a short detail string. The language
 //! server converts these objects into `textDocument/completion` responses.
 
-use crate::ast::{Block, ElseBranch, Expr, ExprKind, FunctionDecl, Item, StmtKind, Type};
+use crate::ast::{
+    Block, Direction, ElseBranch, Expr, ExprKind, FunctionDecl, Item, StmtKind, Type,
+};
 use crate::completion_context::CompletionContext;
-use crate::token::TokenKind;
+use crate::token::{Token, TokenKind};
 use std::collections::HashMap;
 
 /// LSP `CompletionItemKind` values used by the compiler.
@@ -767,6 +769,128 @@ pub fn member_completions(
     Some(found)
 }
 
+fn direction_marker(direction: Direction) -> &'static str {
+    match direction {
+        Direction::In => "<-",
+        Direction::Out => "->",
+        Direction::Inout => "<->",
+    }
+}
+
+/// Parameters of the flow being called, offered at the start of an argument.
+/// Loi arguments are positional (`SINTAXE.md` §7), so the label is the
+/// parameter name and the detail carries its direction and type: the list
+/// answers "what does this call expect here?". Items start at the argument the
+/// cursor is in, so earlier parameters are not repeated. `None` means the
+/// cursor is not at an empty argument slot of a known flow, and ordinary scope
+/// completion has to run instead.
+pub fn argument_completions(
+    items: &[&Item],
+    source: &str,
+    line: usize,
+    column: usize,
+) -> Option<Vec<CompletionItem>> {
+    let tokens = crate::tokenize(source, "completion.loi").unwrap_or_default();
+    let before_cursor =
+        |token: &Token| token.line < line || (token.line == line && token.column < column);
+    let is_layout = |token: &Token| matches!(token.kind, TokenKind::Newline | TokenKind::Eof);
+
+    // The innermost unmatched delimiter has to be the call's `(`; a cursor
+    // inside a shape literal or a nested slice is not an argument slot.
+    let mut open = Vec::new();
+    for (index, token) in tokens.iter().enumerate() {
+        if is_layout(token) {
+            continue;
+        }
+        if !before_cursor(token) {
+            break;
+        }
+        match token.kind {
+            TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => open.push(index),
+            TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                open.pop();
+            }
+            _ => {}
+        }
+    }
+    let paren = *open.last()?;
+    if tokens[paren].kind != TokenKind::LParen {
+        return None;
+    }
+    let callee = tokens[..paren]
+        .iter()
+        .rev()
+        .find(|token| !is_layout(token))?;
+    if callee.kind != TokenKind::Identifier {
+        return None;
+    }
+
+    // Arguments already typed: only an empty slot (optionally after a `->` or
+    // `<->` marker) gets the parameter list, so typing a value keeps normal
+    // scope completion.
+    let mut depth = 0usize;
+    let mut argument = 0usize;
+    let mut empty_slot = true;
+    for token in &tokens[paren + 1..] {
+        if !before_cursor(token) {
+            break;
+        }
+        match token.kind {
+            TokenKind::Newline | TokenKind::Eof => {}
+            TokenKind::LParen | TokenKind::LBracket | TokenKind::LBrace => depth += 1,
+            TokenKind::RParen | TokenKind::RBracket | TokenKind::RBrace => {
+                depth = depth.checked_sub(1)?;
+            }
+            TokenKind::Comma if depth == 0 => {
+                argument += 1;
+                empty_slot = true;
+            }
+            TokenKind::Arrow | TokenKind::ArrowInOut if depth == 0 => {}
+            _ if depth == 0 => empty_slot = false,
+            _ => {}
+        }
+    }
+    if !empty_slot {
+        return None;
+    }
+
+    let Item::Function(function) = declaration(items, &callee.lexeme)? else {
+        return None;
+    };
+    if function.params.is_empty() {
+        return None;
+    }
+    // A variadic final parameter collects every trailing argument.
+    let variadic = function.params.last().is_some_and(|param| param.variadic);
+    let start = if argument < function.params.len() {
+        argument
+    } else if variadic {
+        function.params.len() - 1
+    } else {
+        return Some(Vec::new());
+    };
+
+    let mut found = Vec::new();
+    for param in &function.params[start..] {
+        let ty = if param.variadic {
+            Type::slice(param.ty.clone())
+        } else {
+            param.ty.clone()
+        };
+        let marker = if param.variadic {
+            "..."
+        } else {
+            direction_marker(param.direction)
+        };
+        found.push(item(
+            param.name.clone(),
+            KIND_VARIABLE,
+            format!("{marker} {}: {}", param.name, type_text(&ty)),
+        ));
+    }
+    Some(found)
+}
+
 const PRIMITIVE_TYPES: &[&str] = &[
     "bool", "callback", "cstr", "f32", "f64", "i8", "i16", "i32", "i64", "ptr", "u8", "u16", "u32",
     "u64",
@@ -887,6 +1011,12 @@ mod tests {
         type_completions(&declarations, source, line, column).unwrap_or_default()
     }
 
+    fn arguments_at(source: &str, line: usize, column: usize) -> Option<Vec<CompletionItem>> {
+        let items = declarations(source);
+        let declarations = items.iter().collect::<Vec<_>>();
+        argument_completions(&declarations, source, line, column)
+    }
+
     #[test]
     fn member_completion_lists_fields_of_the_receiver_shape() {
         let source = "shape Vec2 {\n    x: f64\n    y: f64\n}\n\nshape Particle {\n    pos: Vec2\n    mass: f64\n}\n\nflow main => i32 {\n    mut p: Particle\n    p.pos\n    => 0\n}\n";
@@ -985,6 +1115,57 @@ mod tests {
         let declarations = items.iter().collect::<Vec<_>>();
         assert!(member_completions(&declarations, source, 2, 9).is_none());
         assert!(type_completions(&declarations, source, 2, 9).is_none());
+    }
+
+    #[test]
+    fn argument_completion_lists_the_callee_parameters_with_name_and_type() {
+        let source = "flow clamp\n    <- v: f64\n    <- lo: f64\n    <- hi: f64\n    => f64\n{\n    => v\n}\n\nflow main => i32 {\n    clamp(0, 0, 0)\n    => 0\n}\n";
+        let items = arguments_at(source, 11, 11).expect("inside clamp(");
+        let labels = items
+            .iter()
+            .map(|item| item.label.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(labels, vec!["v", "lo", "hi"]);
+        assert_eq!(items[0].detail, "<- v: f64");
+        assert_eq!(items[1].detail, "<- lo: f64");
+    }
+
+    #[test]
+    fn argument_completion_starts_at_the_argument_under_the_cursor() {
+        let source = "flow clamp\n    <- v: f64\n    <- lo: f64\n    <- hi: f64\n    => f64\n{\n    => v\n}\n\nflow main => i32 {\n    clamp(1.0, 0, 0)\n    => 0\n}\n";
+        let labels = arguments_at(source, 11, 16)
+            .expect("second argument")
+            .into_iter()
+            .map(|item| item.label)
+            .collect::<Vec<_>>();
+        assert_eq!(labels, vec!["lo", "hi"]);
+    }
+
+    #[test]
+    fn argument_completion_shows_direction_markers_and_variadic_params() {
+        let source = "flow bounce\n    <-> p: Particle\n    <- axis: u8\n{\n}\n\nflow log\n    <- fmt: [u8]\n    ... xs: i32\n{\n}\n\nflow main => i32 {\n    bounce(<-> 0, 0)\n    log([u8:], 1, 2)\n    => 0\n}\n";
+        let items = arguments_at(source, 14, 16).expect("inside bounce(");
+        assert_eq!(items[0].detail, "<-> p: Particle");
+        let items = arguments_at(source, 15, 16).expect("inside log(");
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].label, "xs");
+        assert_eq!(items[0].detail, "... xs: [i32]");
+    }
+
+    #[test]
+    fn argument_completion_ignores_positions_that_are_not_argument_slots() {
+        let source = "shape Vec2 {\n    x: i32\n}\n\nflow world_new\n    <- count: u32\n    <- size: Vec2\n{\n}\n\nflow main => i32 {\n    world_new(1, Vec2 { x: 1 }, 1)\n    world_new(count, 1, 1)\n    => 0\n}\n";
+        // Inside the shape literal, not in the call's argument list.
+        assert!(arguments_at(source, 12, 25).is_none());
+        // Typing a value keeps ordinary scope completion.
+        assert!(arguments_at(source, 13, 20).is_none());
+        // A call to a name that is not a flow has no parameter list.
+        let source = "flow main => i32 {\n    print(1)\n    => 0\n}\n";
+        assert!(arguments_at(source, 2, 11).is_none());
+        // Too many positional arguments: no parameter to suggest.
+        let source =
+            "flow one\n    <- a: i32\n{\n}\n\nflow main => i32 {\n    one(1, 2)\n    => 0\n}\n";
+        assert_eq!(arguments_at(source, 7, 11), Some(Vec::new()));
     }
 
     #[test]

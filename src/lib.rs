@@ -40,8 +40,8 @@ pub use codegen::{
     generate_ir, prepare_codegen_program,
 };
 pub use complete::{
-    CompletionItem, completions, member_completions, scope_bindings, to_json as completions_to_json,
-    type_completions,
+    argument_completions, CompletionItem, completions, member_completions, scope_bindings,
+    to_json as completions_to_json, type_completions,
 };
 pub use diagnostic::{ColorChoice, Diagnostic, ErrorFormat, Severity};
 pub use expand::expand_program;

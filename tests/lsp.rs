@@ -498,6 +498,32 @@ fn lsp_server_answers_member_completion() {
 }
 
 #[test]
+fn lsp_server_answers_argument_completion_with_parameter_types() {
+    if !has_c_compiler() {
+        eprintln!("skipping lsp_server_answers_argument_completion_with_parameter_types: cc not found");
+        return;
+    }
+    let dir = test_dir("argument completion");
+    let source_path = dir.join("document.loi");
+    let source = "flow clamp\n    <- v: f64\n    <- lo: f64\n    <- hi: f64\n    => f64\n{\n    => v\n}\n\nflow main => i32 {\n    clamp(1.0, 0, 0)\n    => 0\n}\n";
+    fs::write(&source_path, source).expect("source should be writable");
+    let uri = document_uri(&source_path);
+
+    let mut input = frame(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#);
+    input.extend(frame(&did_open(&uri, source)));
+    // Second argument of `clamp`: only `lo` and `hi` are still expected.
+    input.extend(frame(&completion(&uri, 10, 15)));
+
+    let mut expected = frame(&initialize(1));
+    expected.extend(frame(&published(&uri, "")));
+    expected.extend(frame(
+        r#"{"jsonrpc":"2.0","id":2,"result":{"isIncomplete":false,"items":[{"label":"lo","kind":5,"detail":"<- lo: f64","documentation":"","insertText":"lo","source":"","signature":""},{"label":"hi","kind":5,"detail":"<- hi: f64","documentation":"","insertText":"hi","source":"","signature":""}]}}"#,
+    ));
+
+    assert_server(&dir, &input, &expected);
+}
+
+#[test]
 fn lsp_server_accepts_canonical_percent_encoded_file_uris() {
     if !has_c_compiler() {
         eprintln!("skipping lsp_server_accepts_canonical_percent_encoded_file_uris: cc not found");

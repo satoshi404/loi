@@ -302,6 +302,36 @@ fn completion_respects_open_imports() {
 }
 
 #[test]
+fn completion_lists_the_parameters_of_the_flow_being_called() {
+    let source = "flow clamp\n    <- v: f64\n    <- lo: f64\n    <- hi: f64\n    => f64\n{\n    => v\n}\n\nflow main => i32 {\n    clamp(|0, 0, 0)\n    => 0\n}\n";
+    let (text, line, column) = with_cursor(source);
+    let output = check(&text, line, column);
+    assert_eq!(labels(&output), vec!["v", "lo", "hi"]);
+    let json = String::from_utf8(output.stdout).expect("UTF-8 JSON");
+    assert!(
+        json.contains(r#""detail":"<- v: f64""#),
+        "parameter type missing: {json}"
+    );
+    assert!(
+        !json.contains("\"label\":\"print_int\""),
+        "scope names leaked into argument completion: {json}"
+    );
+}
+
+#[test]
+fn completion_shows_direction_and_type_of_the_next_argument() {
+    let source = "flow bounce\n    <-> p: Particle\n    <- axis: u8\n{\n}\n\nflow main => i32 {\n    bounce(<-> |0, 0)\n    => 0\n}\n";
+    let (text, line, column) = with_cursor(source);
+    let output = check(&text, line, column);
+    assert_eq!(labels(&output), vec!["p", "axis"]);
+    let json = String::from_utf8(output.stdout).expect("UTF-8 JSON");
+    assert!(
+        json.contains(r#""detail":"<-> p: Particle""#),
+        "inout direction missing: {json}"
+    );
+}
+
+#[test]
 fn completion_respects_an_item_import() {
     // `pid` lives in `os::env` and has no `os/pid.loi` file, so this can only
     // be the item import, not a nested module import.

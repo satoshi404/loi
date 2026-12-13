@@ -11,6 +11,28 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Argument completion inside flow calls (`2026-12-13`):**
+  - `src/complete.rs` adds `argument_completions`: at an empty call argument
+    slot it lists the callee's remaining parameters with name, direction and
+    type (`<- v: f64`, `... xs: [i32]`). Arguments are positional, so the list
+    starts at the argument under the cursor and earlier parameters are not
+    repeated; a variadic final parameter is offered for every extra slot.
+  - The position must be an empty slot — only `->`/`<->` markers may precede the
+    cursor. Once a value is typed, inside a shape literal, inside a nested
+    slice, at a non-flow callee (intrinsics such as `alloc`) or past the last
+    positional parameter, the answer is `None`/empty and ordinary scope
+    completion keeps working. All decisions come from tokens, so an incomplete
+    buffer still answers.
+  - Wired into `context_completions` in `src/main.rs` after member and type
+    completion, which serves both `loi complete` and `loi semantic-info --kind
+    completion`; the VS Code client needs no change.
+  - Verification: `cargo test --lib complete` 12/12 (4 new),
+    `cargo test --test completion` 17/17 (2 new, including
+    `completion_lists_the_parameters_of_the_flow_being_called`) and
+    `cargo test --test lsp` 19/19 (new
+    `lsp_server_answers_argument_completion_with_parameter_types`). The UI was
+    not inspected; reload the VS Code window to load the rebuilt server.
+
 - **VS Code client parity with the Goose extension (`2026-12-13`):**
   - The extension is split like Goose's client: `client.js` (server setup and
     cache), `config.js` (settings and compiler command lines), `diagnostics.js`

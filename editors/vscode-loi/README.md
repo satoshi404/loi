@@ -18,8 +18,9 @@ checked with `loi check --error-format json` so diagnostics remain available.
 - Completion, hover, go to definition, references, prepare/rename, document
   symbols, semantic highlighting, inlay hints, folding ranges and signature
   help through `loi semantic-info` / `loi lsp-info`. Completion covers module
-  exports, locals, shape fields after `.`, mark/choice variants, `len` on slices
-  and type names after `:`.
+  exports, locals, shape fields after `.`, mark/choice variants, `len` on slices,
+  type names after `:` and, at the start of a call argument, the callee's
+  remaining parameters with their direction and type (`<- v: f64`).
 - Code lenses above each flow with its reference count. Clicking one opens the
   Show References picker (`loi.showReferences` is handled by this extension).
 - Call hierarchy: incoming and outgoing calls, resolved from the current
