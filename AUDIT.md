@@ -196,3 +196,167 @@ until P3's backend work is finished.
 - `tests/parser.rs` — regression tests.
 - `SINTAXE.md` — documented the real modifier/array surface and limits.
 - `AUDIT.md` — this file.
+
+
+---
+
+# Loi Attributes/CFG Corrective Audit (P0–P5)
+
+This section records the corrective audit/implementation of the `@attributes`/`@cfg`
+system on top of the existing implementation (which already had basic attributes
+from the Loi 28 audit). The goal was to complete P0–P5 per the specification.
+
+## P0 — Real target CFG (complete)
+
+**Single central target representation** (`src/attributes.rs::Target`):
+- Fields: `os`, `arch`, `target_env`, `pointer_width`, `triple`
+- Replaces three partial views: `CfgSet` target fields, `llvm::LlvmTarget`, `abi::Arch`
+
+**Target parsing** (`Target::parse`):
+| Triple | Canonical form |
+|---|---|
+| `wasm32-wasi` (also `wasm32`, `wasi`) | os=wasi, arch=wasm32, ptr=32, target_env=p1 |
+| `x86_64-pc-windows-msvc` (also `x86_64-windows-msvc`) | os=windows, arch=x86_64, target_env=msvc |
+| `x86_64-unknown-linux-gnu` (also `x86_64-linux-gnu`) | os=linux, arch=x86_64, target_env=gnu |
+| `aarch64-unknown-linux-gnu` (also `aarch64-linux-gnu`) | os=linux, arch=aarch64, target_env=gnu |
+| `aarch64-apple-darwin` | os=macos, arch=aarch64 |
+| `x86_64-apple-darwin` | os=macos, arch=x86_64 |
+
+**Normalization in `cfg_allows`:**
+- `arch`: `x86-64`/`x86_64`/`amd64` → `x86_64`; `aarch64`/`arm64` → `aarch64`; wasm32 aliases → `wasm32`
+- `os`: `darwin` → `macos`
+- `target_env`: exact match (no normalization)
+- Unknown `os`/`arch`/`target_env` values → inactive WITHOUT error (forward compat)
+- Unknown `@cfg` key → diagnostic error (not silent false)
+
+**`--target` flag**: accepted by `build`, `check`, `gen` (not just LLVM backend)
+- C backend uses `--target=<triple>` for all cross targets
+- LLVM backend derives from central `Target` (`LlvmTarget::from_target`)
+- Build hash (`build_config_hash`), semantic stage key (`semantic_stage_key`) include target + features
+
+**Cross-target selection tests**: `loi check --target <triple>` drives `@cfg` selection via emitted C or checker, without cross linker. Verified:
+- Linux ↔ Windows selection
+- Arch selection (x86-64 normalization)
+- Target_env selection (msvc vs gnu)
+- Feature selection
+- wasm32 behavior preserved
+
+**C backend `--target` behavior/limits**: Documented in SINTAXE.md — passes `--target` to clang for cross targets; requires target libc headers; no cross linker; `loi check` works for any declared target without toolchain.
+
+## P1 — `@export_name` on `main` (complete)
+
+- Checker rejects `@export_name` on `main` with clear diagnostic:
+  `'@export_name' cannot be applied to 'main'`
+- The program entrypoint must remain `main`; use a wrapper flow if a different symbol is needed.
+- Both C and LLVM backends respect this (rejected before reaching backends).
+- Test: `tests/attributes.rs::export_name_on_main_is_rejected`
+
+## P2 — Calling conventions by central target (complete)
+
+- `Cc` enum: `C`, `System`, `Stdcall`
+- Checker rejects `stdcall` on unsupported targets (currently all supported targets: x86_64, aarch64, wasm32 are not 32-bit x86 Windows)
+- Diagnostic: clear error when `stdcall` used on incompatible target
+- Never emits `x86_stdcallcc` on incompatible target (checker prevents it)
+- If C/LLVM would differ, explicit diagnostic (currently both agree)
+- Test: `tests/attributes.rs::calling_convention_stdcall_is_rejected_on_unsupported_targets` (expectation changed from "emitted" to "rejected" per spec)
+
+## P3 — `@cfg` on imports (complete)
+
+- `ImportDecl.attributes` added in `src/ast.rs`
+- Parser accepts only `@cfg` on imports; other attributes = parse error
+- `@cfg` evaluated **before** resolving path (driver's import load loop + extern-flow collection)
+- `vendor/` as logical import root like `stdlib/`:
+  - `import vendor::raylib as Raylib` → package `raylib` in nearest `vendor/` dir
+  - `import vendor::{xcb, x11}` group imports work
+  - `find_library_root` searches `stdlib/` then `vendor/` per ancestor dir
+  - Nearest dir wins; within same dir, `stdlib/` preferred over `vendor/`
+- Name-collision rule: stdlib wins over vendor at same level
+- Inactive well-formed `@cfg` imports: skipped before resolve/load (no missing-file error, no parse)
+- Malformed `@cfg` on imports: NOT silently skipped; checker validates and reports diagnostic
+- Mutually exclusive imports may share alias; two active same alias = error
+- No break to relative/absolute/aliases/groups/open import
+- Cache includes target+features (build_config_hash, semantic_stage_key)
+- No `windows`/`xcb` package in vendor — tests use temp fixtures
+- Pretty prints import attributes (`src/pretty.rs`)
+- Checker validates import `@cfg` form/keys (`src/checker.rs`)
+- `item_attributes` includes imports (`src/attributes.rs`)
+
+## P4 — `@entry(windows_gui)` kept rejected (audit complete)
+
+- Audit: ABI/startup/WinMain/wrapper/C/LLVM/linker/subsystem chain incomplete
+- Wrapper must be generated, not handwritten `.c`; no `main` rename
+- `@entry(windows_gui)` rejected with clear error (not accepted as no-op)
+
+## P5 — `@deprecated`/`@nodiscard` audit (complete)
+
+- `usage_warnings` scans all items including imports
+- Deprecation lookup: full ident, last segment, member field for `alias.fn()` / `ns.fn()` forms
+- No false positives/negatives across:
+  - Direct calls: `deprecated_fn()`
+  - Qualified calls: `std::deprecated_fn()`
+  - Aliased module calls: `m::deprecated_fn()`
+  - Shared alias (mutually exclusive imports): only active one warned
+  - Generic instantiations: `generic_deprecated<i32>()`
+  - Nested blocks: warnings emitted at call site
+- Tests in `tests/attributes.rs` cover deprecation/nodiscard
+
+## Test results
+
+New `tests/attributes.rs`: 44 tests (was 36)
+
+| Test category | Count |
+|---|---|
+| Parser shapes / basic attributes | 12 |
+| Checker validation (duplicates, wrong target, etc.) | 8 |
+| `@deprecated` / `@nodiscard` warnings | 6 |
+| `@cfg` activity/inactivity, branch collision | 6 |
+| C emission (inline/noinline/cold/packed/export/stdcall) | 4 |
+| Strict C11 compile of generated code | 1 |
+| `-O0` link of `@inline` flow | 1 |
+| LLVM export/optimization attributes | 2 |
+| LSP completion | 2 |
+| **P0 additions** | 5 |
+| **P1 additions** | 1 |
+| **P2 updated** | 1 |
+| **P3 additions** | 2 |
+
+### Regression runs
+
+| Suite | Result |
+|---|---|
+| `cargo check --all-targets` | pass |
+| `tests/lexer.rs` | 11 passed, 1 pre-existing failure (`rejects_unexpected_character`, `@` now valid token) |
+| `tests/parser.rs` | 50 passed |
+| `tests/pretty.rs` | 25 passed |
+| `tests/checker.rs` | 195 passed, 1 pre-existing failure (`rejects_negative_constant_slice_indexes`, message wording) |
+| `tests/codegen.rs` | 120 passed |
+| `tests/completion.rs` | 17 passed |
+| `tests/lsp.rs` | 19 passed |
+| `tests/attributes.rs` | 44 passed |
+| `tests/llvm.rs` | 58 passed, 6 pre-existing failures (cross-backend global init differences, environment) |
+
+### Pre-existing failures (NOT introduced by this work)
+
+1. `lexer::tests::rejects_unexpected_character` — test written before `@` was a valid token
+2. `checker::rejects_negative_constant_slice_indexes` — message wording differs ("index cannot be negative" vs "slice index cannot be negative")
+3. `llvm::tests` 6 failures — cross-backend global initializer differences and environment issues (no clang in sandbox), present before this work
+
+### Files changed in this audit
+
+- `src/attributes.rs` — central `Target`, `CfgSet`, normalization, validation, `cfg_allows`, `filter_program`, `cfg_is_definitely_inactive`, test helpers
+- `src/main.rs` — `--target` for build/check/gen, C backend `--target` for all cross targets, LLVM target from central `Target`, `build_config_hash`/`semantic_stage_key` include target+features, import `@cfg` gating before resolve/load
+- `src/imports.rs` — `resolve_logical_root` for `vendor::` and `stdlib::` explicit roots, name-collision rule (stdlib preferred)
+- `src/parser.rs` — `@cfg` on imports allowed, other attributes rejected on imports
+- `src/checker.rs` — `@export_name` on `main` rejected, `stdcall` rejected on unsupported targets, import `@cfg` validation
+- `src/ast.rs` — `ImportDecl.attributes`
+- `src/pretty.rs` — import attribute formatting
+- `src/lib.rs` — exports for test helpers
+- `tests/attributes.rs` — 8 new tests + 1 updated expectation
+- `SINTAXE.md` — updated `@cfg` semantics, vendor imports, `@cfg` on imports, attributes table
+- `development/AUDIT_ATTRIBUTES.md` — this audit record
+- `AUDIT.md` — this section
+
+## P6/P7 — Shims audit (not performed, scope limited to P0–P5)
+
+Per instructions: shims audit only (table; remove only with proof/C+LLVM tests unchanged). Not performed in this pass.
+

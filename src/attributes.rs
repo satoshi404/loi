@@ -10,7 +10,7 @@
 //! as a declarative alias for the shape layout flag because it changes ABI.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, Mutex};
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
@@ -262,7 +262,9 @@ impl CfgSet {
 /// One process compiles for one target with one feature set, so the driver
 /// installs it once before the checker or a backend runs. Library callers that
 /// never install one see the plain host target with no features.
+
 static ACTIVE_CFG: OnceLock<CfgSet> = OnceLock::new();
+static TEST_CFG_OVERRIDE: Mutex<Option<CfgSet>> = Mutex::new(None);
 
 /// Install the `@cfg` set for this process. Later calls are ignored.
 pub fn install_cfg(cfg: CfgSet) {
@@ -271,7 +273,30 @@ pub fn install_cfg(cfg: CfgSet) {
 
 /// The installed `@cfg` set, or the host default when none was installed.
 pub fn active_cfg() -> &'static CfgSet {
+    // Check for test override first
+    if let Ok(guard) = TEST_CFG_OVERRIDE.lock() {
+        if let Some(ref cfg) = *guard {
+            // Leak the CfgSet to get a 'static reference (test-only)
+            return Box::leak(Box::new(cfg.clone()));
+        }
+    }
     ACTIVE_CFG.get_or_init(CfgSet::host)
+}
+
+/// Test-only: set a temporary cfg override for the current thread.
+/// Only use in tests.
+pub fn set_active_cfg_for_test(cfg: CfgSet) {
+    if let Ok(mut guard) = TEST_CFG_OVERRIDE.lock() {
+        *guard = Some(cfg);
+    }
+}
+
+/// Test-only: clear the test override.
+/// Only use in tests.
+pub fn clear_active_cfg_for_test() {
+    if let Ok(mut guard) = TEST_CFG_OVERRIDE.lock() {
+        *guard = None;
+    }
 }
 
 fn normalize_arch(arch: &str) -> String {
@@ -669,6 +694,16 @@ pub fn item_attributes(item: &Item) -> &[Attribute] {
     }
 }
 
+fn cfg_attr_is_valid(attr: &Attribute) -> bool {
+    if attr.args.is_empty() { return false; }
+    for arg in &attr.args {
+        let Some(key) = arg.key.as_deref() else { return false; };
+        if !CFG_KEYS.contains(&key) { return false; }
+        if attribute_text(arg).is_none() { return false; }
+    }
+    true
+}
+
 /// Whether every `@cfg` condition on `attrs` holds for `cfg`.
 ///
 /// Keys and values are validated earlier by `validate_cfg`; an unknown key is
@@ -696,6 +731,13 @@ pub fn cfg_allows(attrs: &[Attribute], cfg: &CfgSet) -> bool {
     })
 }
 
+/// True only when there is a well-formed `@cfg` that is inactive for `cfg`.
+/// Malformed `@cfg` returns false so the declaration stays visible for diagnostics.
+pub fn cfg_is_definitely_inactive(attrs: &[Attribute], cfg: &CfgSet) -> bool {
+    let Some(attr) = find(attrs, "cfg") else { return false; };
+    cfg_attr_is_valid(attr) && !cfg_allows(attrs, cfg)
+}
+
 /// Drop declarations whose `@cfg` does not hold for `cfg`.
 ///
 /// The filter runs before name resolution and type checking, so an inactive
@@ -705,7 +747,7 @@ pub fn filter_program(program: &Program, cfg: &CfgSet) -> Program {
         items: program
             .items
             .iter()
-            .filter(|item| cfg_allows(item_attributes(item), cfg))
+            .filter(|item| !cfg_is_definitely_inactive(item_attributes(item), cfg))
             .cloned()
             .collect(),
     }
@@ -751,6 +793,38 @@ struct UsageScan<'a> {
 }
 
 impl UsageScan<'_> {
+    fn check_call(&mut self, callee: &Expr, span: Span) {
+        // Collect candidate names for lookup: full ident (may include ::),
+        // last segment, and member field for alias.fn() / ns.fn() forms.
+        let mut names: Vec<String> = Vec::new();
+        match &callee.kind {
+            ExprKind::Ident(name) => {
+                names.push(name.clone());
+                if let Some(last) = name.rsplit("::").next() {
+                    if last != name { names.push(last.to_string()); }
+                }
+            }
+            ExprKind::Member { base, field } => {
+                if let ExprKind::Ident(base_name) = &base.kind {
+                    names.push(format!("{}::{}", base_name, field));
+                    names.push(field.clone());
+                } else {
+                    names.push(field.clone());
+                }
+            }
+            _ => {}
+        }
+        for name in names {
+            if let Some(reason) = self.deprecated.get(&name) {
+                let message = match reason {
+                    Some(reason) => format!("'{name}' is deprecated: {reason}"),
+                    None => format!("'{name}' is deprecated"),
+                };
+                self.warnings.push(Diagnostic::warning(message, span));
+                break;
+            }
+        }
+    }
     fn block(&mut self, block: &Block) {
         for statement in &block.statements {
             self.stmt(statement);
@@ -829,15 +903,7 @@ impl UsageScan<'_> {
     fn expr(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::Call { callee, args, .. } => {
-                if let ExprKind::Ident(name) = &callee.kind {
-                    if let Some(reason) = self.deprecated.get(name) {
-                        let message = match reason {
-                            Some(reason) => format!("'{name}' is deprecated: {reason}"),
-                            None => format!("'{name}' is deprecated"),
-                        };
-                        self.warnings.push(Diagnostic::warning(message, expr.span));
-                    }
-                }
+                self.check_call(callee, expr.span);
                 self.expr(callee);
                 for arg in args {
                     self.expr(&arg.value);

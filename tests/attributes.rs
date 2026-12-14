@@ -1,4 +1,4 @@
-use loi::{Diagnostic, Severity, check, generate_c, parse, tokenize};
+use loi::{Diagnostic, Severity, check, generate_c, parse, tokenize, attributes::CfgSet, Target, attributes::{set_active_cfg_for_test, clear_active_cfg_for_test}};
 
 fn parse_source(source: &str) -> loi::Program {
     let tokens = tokenize(source, "<test>").expect("source should lex");
@@ -570,4 +570,107 @@ fn completion_suggests_attributes_after_at_sign() {
     assert!(labels.contains(&"cfg"), "missing @cfg");
     // Attribute completion must not fall back to ordinary keywords.
     assert!(!labels.contains(&"flow"), "attributes mixed with keywords");
+}
+
+
+#[test]
+fn cfg_arch_hyphen_and_underscore_both_match() {
+    let mut cfg = loi::CfgSet::host();
+    cfg.target.arch = "x86_64".to_string();
+    let src = "@cfg(arch = \"x86-64\")\nflow pick => i32 { => 1 }\n\nflow main => i32 { => 0 }\n";
+    let program = parse_source(src);
+    let filtered = loi::attributes::filter_program(&program, &cfg);
+    let names: Vec<_> = filtered.items.iter().filter_map(|i| match i { loi::Item::Function(f)=>Some(f.name.clone()), _=>None }).collect();
+    assert!(names.contains(&"pick".to_string()), "x86-64 should match x86_64 target: {names:?}");
+}
+
+#[test]
+fn cfg_unknown_key_is_error() {
+    let diagnostics = diagnostics("@cfg(os_name = \"linux\")\nflow main => i32 {\n    => 0\n}\n");
+    assert!(diagnostics.iter().any(|d| d.message.contains("unknown '@cfg' key")), "{diagnostics:#?}");
+}
+
+#[test]
+fn cfg_unknown_value_is_inactive_without_error() {
+    let diagnostics = diagnostics(
+        "@cfg(os = \"plan9\")\nflow ghost => i32 {\n    => missing\n}\n\nflow main => i32 {\n    => 0\n}\n",
+    );
+    assert!(diagnostics.iter().all(|d| !d.is_error()), "{diagnostics:#?}");
+}
+
+#[test]
+fn target_parse_known_triples() {
+    let w = loi::Target::parse("wasm32-wasi").unwrap();
+    assert_eq!(w.os, "wasi");
+    assert_eq!(w.arch, "wasm32");
+    assert_eq!(w.pointer_width, 32);
+    let win = loi::Target::parse("x86_64-pc-windows-msvc").unwrap();
+    assert_eq!(win.os, "windows");
+    assert_eq!(win.arch, "x86_64");
+    let lin = loi::Target::parse("x86_64-unknown-linux-gnu").unwrap();
+    assert_eq!(lin.os, "linux");
+    let arm = loi::Target::parse("aarch64-unknown-linux-gnu").unwrap();
+    assert_eq!(arm.arch, "aarch64");
+}
+
+#[test]
+fn cfg_selects_by_target_os_and_arch() {
+    let src = r#"
+@cfg(os = "windows")
+flow platform => i32 { => 1 }
+
+@cfg(os = "linux")
+flow platform => i32 { => 2 }
+
+@cfg(os = "linux", arch = "x86-64")
+flow archy => i32 { => 3 }
+
+flow main => i32 { => 0 }
+"#;
+    let program = parse_source(src);
+    // Windows target
+    clear_active_cfg_for_test();
+    set_active_cfg_for_test(CfgSet::for_target(Target::parse("x86_64-pc-windows-msvc").unwrap()));
+    let c = loi::generate_c_prepared(&program, None, None, true).unwrap();
+    // Check platform function body for windows (line 3 in source)
+    let platform_start = c.find("loi_fn_platform(void)  // loi:3:1").expect("windows platform fn");
+    let platform_body = &c[platform_start..platform_start+200];
+    assert!(platform_body.contains("= 1"), "windows should select windows body: {platform_body}");
+    assert!(!platform_body.contains("= 2"), "windows should not select linux body: {platform_body}");
+    // Linux target
+    clear_active_cfg_for_test();
+    set_active_cfg_for_test(CfgSet::for_target(Target::parse("x86_64-unknown-linux-gnu").unwrap()));
+    let c = loi::generate_c_prepared(&program, None, None, true).unwrap();
+    let platform_start = c.find("loi_fn_platform(void)  // loi:6:1").expect("linux platform fn");
+    let platform_body = &c[platform_start..platform_start+200];
+    assert!(platform_body.contains("= 2"), "linux should select linux body: {platform_body}");
+    assert!(!platform_body.contains("= 1"), "linux should not select windows body: {platform_body}");
+    let archy_start = c.find("loi_fn_archy(void)  // loi:9:1").expect("archy fn");
+    let archy_body = &c[archy_start..archy_start+200];
+    assert!(archy_body.contains("= 3"), "linux x86-64 should select combined cfg: {archy_body}");
+}
+
+#[test]
+fn export_name_on_main_is_rejected() {
+    assert_error(
+        "@export_name(\"start\")\nflow main => i32 {\n    => 0\n}\n",
+        "@export_name' cannot be applied to 'main'",
+    );
+}
+
+#[test]
+fn cfg_on_import_is_parsed() {
+    let program = parse_source(
+        "@cfg(os = \"windows\")\nimport \"vendor/windows.loi\" as Windows\n\nflow main => i32 { => 0 }\n",
+    );
+    let import = program.items.iter().find_map(|i| match i { loi::Item::Import(d) => Some(d), _ => None }).expect("import");
+    assert_eq!(import.attributes.len(), 1);
+    assert_eq!(import.attributes[0].name, "cfg");
+}
+
+#[test]
+fn non_cfg_attribute_on_import_is_rejected() {
+    let tokens = tokenize("@inline\nimport \"x.loi\"\n", "<test>").expect("lex");
+    let error = parse(tokens).expect_err("should fail");
+    assert!(error.message.contains("cannot be applied to import"), "{}", error.message);
 }

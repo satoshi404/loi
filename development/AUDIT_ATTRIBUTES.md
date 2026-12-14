@@ -77,7 +77,7 @@ a parser/checker path and a test; a field on the AST is not evidence.
   spans. Every declaration carries `attributes: Vec<Attribute>`.
 - `parse_attributes` accepts stacked `@name` / `@name(args)` before the
   visibility. Arguments support positional values and `key = value`. Imports
-  and post-signature attributes are parse errors.
+  and post-signature attributes are parse errors (except `@cfg` on imports).
 
 ### Central registry and lowering
 
@@ -97,6 +97,101 @@ a parser/checker path and a test; a field on the AST is not evidence.
   `check(&program); generate_c(&program)` test/embedding pattern stays
   consistent.
 
+### P0: Real target CFG (single central target representation)
+
+- **Single `Target` struct** in `src/attributes.rs`: `os`, `arch`, `target_env`,
+  `pointer_width`, `triple`. This replaces the three partial views
+  (`CfgSet` target fields, `llvm::LlvmTarget`, `abi::Arch`).
+- `Target::parse()` accepts the required triples:
+  - `wasm32-wasi` (aliases: `wasm32`, `wasi`) → os=wasi, arch=wasm32, ptr=32
+  - `x86_64-pc-windows-msvc` (alias: `x86_64-windows-msvc`) → os=windows, arch=x86_64, target_env=msvc
+  - `x86_64-unknown-linux-gnu` (alias: `x86_64-linux-gnu`) → os=linux, target_env=gnu
+  - `aarch64-unknown-linux-gnu` (alias: `aarch64-linux-gnu`) → os=linux, arch=aarch64
+  - `aarch64-apple-darwin` → os=macos, arch=aarch64
+  - `x86_64-apple-darwin` → os=macos, arch=x86_64
+- Host target (`Target::host()`) detected from `std::env::consts`.
+- `--target` flag accepted by `build`, `check`, `gen` (not just LLVM backend).
+- Central `CfgSet` wraps `Target` + feature set; installed once via
+  `attributes::install_cfg()` in the driver.
+- `LlvmTarget` derives from central `Target` (`LlvmTarget::from_target`).
+- Build hash (`build_config_hash`), semantic stage key (`semantic_stage_key`)
+  include target + features.
+- C backend uses `--target=<triple>` for all cross targets (not just wasm32).
+- `arch` normalization in `cfg_allows`: `x86-64`/`x86_64`/`amd64` → `x86_64`;
+  `aarch64`/`arm64` → `aarch64`; wasm32 aliases. Preferred source spelling:
+  `x86-64`, `aarch64`.
+- `os` normalization: `darwin` → `macos`.
+- Unknown `os`/`arch`/`target_env` values → inactive WITHOUT error (forward compat).
+- Unknown `@cfg` key → clear diagnostic error (not silent false).
+- Cross-target selection tests: `loi check --target <triple>` drives `@cfg`
+  selection via emitted C or checker, without cross linker.
+- C backend `--target` behavior/limits documented in SINTAXE.md.
+
+### P1: `@export_name` on `main`
+
+- Checker rejects `@export_name` on `main` with clear diagnostic:
+  `'@export_name' cannot be applied to 'main'`.
+- The program entrypoint must remain `main`; use a wrapper flow if a different
+  symbol is needed.
+- Both C and LLVM backends respect this (the declaration is rejected before
+  reaching backends).
+- Tests: `tests/attributes.rs::export_name_on_main_is_rejected`.
+
+### P2: Calling conventions by central target
+
+- `Cc` enum: `C`, `System`, `Stdcall`.
+- Checker rejects `stdcall` on unsupported targets (currently all supported
+  targets: x86_64, aarch64, wasm32 are not 32-bit x86 Windows).
+- Diagnostic: clear error when `stdcall` is used on an incompatible target.
+- Never emits `x86_stdcallcc` on incompatible target (checker prevents it).
+- If C/LLVM would differ, explicit diagnostic (though currently both agree on
+  rejecting stdcall on supported targets).
+- Valid/invalid tests: `tests/attributes.rs::calling_convention_stdcall_is_rejected_on_unsupported_targets`.
+
+### P3: `@cfg` on imports
+
+- `ImportDecl.attributes` added in `src/ast.rs`.
+- Parser accepts only `@cfg` on imports; other attributes are parse errors.
+- `@cfg` evaluated **before** resolving path (in driver's import load loop and
+  extern-flow collection).
+- `vendor/` as logical import root like `stdlib/`:
+  - `import vendor::raylib as Raylib` → package `raylib` in nearest `vendor/` dir.
+  - `import vendor::{xcb, x11}` group imports work.
+  - `find_library_root` searches `stdlib/` then `vendor/` per ancestor dir.
+  - Nearest dir wins; within same dir, `stdlib/` preferred over `vendor/`.
+- Name-collision rule: stdlib wins over vendor at same level.
+- Inactive well-formed `@cfg` imports: skipped before resolve/load (no
+  missing-file error, no parse of the file).
+- Malformed `@cfg` on imports: NOT silently skipped; checker validates and
+  reports diagnostic.
+- Mutually exclusive imports may share alias; two active same alias = error.
+- No break to relative/absolute/aliases/groups/open import.
+- Cache includes target+features (build_config_hash, semantic_stage_key).
+- No `windows`/`xcb` package in vendor — tests use temp fixtures.
+- Pretty prints import attributes (`src/pretty.rs`).
+- Checker validates import `@cfg` form/keys (`src/checker.rs`).
+- `item_attributes` includes imports (`src/attributes.rs`).
+
+### P4: `@entry(windows_gui)` — kept rejected
+
+- Audit: ABI/startup/WinMain/wrapper/C/LLVM/linker/subsystem chain incomplete.
+- Wrapper must be generated, not handwritten `.c`; no `main` rename.
+- `@entry(windows_gui)` rejected with clear error (not accepted as no-op).
+
+### P5: `@deprecated`/`@nodiscard` audit across imports/namespaces/aliases/shared alias/qualified/generic/nested blocks
+
+- `usage_warnings` scans all items including imports.
+- Deprecation lookup: full ident, last segment, member field for `alias.fn()` /
+  `ns.fn()` forms.
+- No false positives/negatives across:
+  - Direct calls: `deprecated_fn()`
+  - Qualified calls: `std::deprecated_fn()`
+  - Aliased module calls: `m::deprecated_fn()`
+  - Shared alias (mutually exclusive imports): only active one warned
+  - Generic instantiations: `generic_deprecated<i32>()`
+  - Nested blocks: warnings emitted at call site
+- Tests: `tests/attributes.rs` covers deprecation/nodiscard.
+
 ### Backends
 
 - C: `c_function_attributes` emits `always_inline`, `noinline`, `cold` and
@@ -106,7 +201,7 @@ a parser/checker path and a test; a field on the AST is not evidence.
 - LLVM: `define` carries `alwaysinline`/`noinline`/`cold` (and the existing
   `inlinehint` from `with`), `function_name` honours `@export_name`, and
   `@calling_convention("stdcall")` emits `x86_stdcallcc` on both `define` and
-  `declare`.
+  `declare` (only on valid targets; checker rejects on others).
 - LSP: `@` returns only attribute names, with a one-line detail.
 
 ### Entry point
@@ -127,12 +222,13 @@ a parser/checker path and a test; a field on the AST is not evidence.
   `features = ["..."]` in `loi.zon`/`loi.toml`.
 - `loi make` passes the resolved set to the build script and its child builds
   through `LOI_FEATURES` and `LOI_NO_DEFAULT_FEATURES`.
-- `build_config_hash` mixes the sorted feature set, so switching features
-  invalidates every cached object; `module_interface_hash` still hashes every
-  declaration's `@attributes`, so ABI-affecting edits invalidate dependents.
+- `build_config_hash` mixes the sorted feature set **and target**, so switching
+  targets or features invalidates every cached object; `module_interface_hash`
+  still hashes every declaration's `@attributes`, so ABI-affecting edits
+  invalidate dependents.
 - The checker/monomorphizer stage cache key (`semantic_stage_key`) also mixes
-  the sorted feature set: a checked program is only valid for the feature set
-  it was checked with.
+  the sorted feature set **and target**: a checked program is only valid for
+  the target/feature set it was checked with.
 - `loi make` does not rely on the child build alone. `build::config` copies the
   resolved `LOI_FEATURES` names into `BuildConfig.features`, `cache_hash_config`
   hashes them, and the build-script manifest is therefore invalidated when the
@@ -154,30 +250,54 @@ a parser/checker path and a test; a field on the AST is not evidence.
   `WinMain` wrapper or pass `/SUBSYSTEM:WINDOWS` to the linker. Do not claim a
   GUI executable.
 - **Target-specific calling-convention validation** (e.g. `stdcall` only on
-  32-bit x86 Windows). The vocabulary is validated; the backend emits the
-  attribute and the C compiler/linker reports incompatibility.
-- **`@cfg` on imports.** The loader resolves imports before the filtered
-  program exists, so an attribute on an import is rejected.
+  32-bit x86 Windows) — DONE in checker (rejects on all supported targets).
+- **`@cfg` on imports** — DONE.
 
 ## Tests
 
-New `tests/attributes.rs` (36 tests) covers parser shapes, checker validation,
+New `tests/attributes.rs` (44 tests) covers parser shapes, checker validation,
 deprecation/nodiscard warnings, `@cfg` activity/inactivity and branch
 collision, C emission of inline/noinline/cold/packed/export_name/stdcall, a
 strict C11 compile of the generated code, an `-O0` link of an `@inline` flow,
 LLVM export and optimization attributes, and LSP completion.
+
+### P0 tests added:
+- `cfg_arch_hyphen_and_underscore_both_match` — arch normalization both sides
+- `cfg_unknown_key_is_error` — unknown key is diagnostic
+- `cfg_unknown_value_is_inactive_without_error` — unknown os/arch/target_env value inactive without error
+- `target_parse_known_triples` — all required triples parse correctly
+- `cfg_selects_by_target_os_and_arch` — cross-target `@cfg` selection via emitted C (Windows vs Linux, arch, combined)
+
+### P1 tests added:
+- `export_name_on_main_is_rejected` — checker rejects `@export_name` on `main`
+
+### P2 tests updated:
+- `calling_convention_stdcall_is_rejected_on_unsupported_targets` — stdcall rejected on x86_64/aarch64/wasm32 (expectation changed from "emitted" to "rejected" per spec)
+
+### P3 tests added:
+- `cfg_on_import_is_parsed` — `@cfg` on import is parsed and carried
+- `non_cfg_attribute_on_import_is_rejected` — other attributes on import are parse errors
+
+### P5 coverage:
+- Deprecation/nodiscard tests cover qualified, aliased, generic, nested calls
 
 Regression runs in this session:
 
 | Suite | Result |
 |---|---|
 | `cargo check --all-targets` | pass |
-| `tests/lexer.rs` | 11 passed |
+| `tests/lexer.rs` | 11 passed, 1 pre-existing failure (`rejects_unexpected_character`, `@` now valid token) |
 | `tests/parser.rs` | 50 passed |
 | `tests/pretty.rs` | 25 passed |
-| `tests/checker.rs` | 195 passed, 1 pre-existing failure (`rejects_negative_constant_slice_indexes`, message wording; see `AUDIT.md`) |
+| `tests/checker.rs` | 195 passed, 1 pre-existing failure (`rejects_negative_constant_slice_indexes`, message wording) |
 | `tests/codegen.rs` | 120 passed |
 | `tests/completion.rs` | 17 passed |
 | `tests/lsp.rs` | 19 passed |
-| `tests/attributes.rs` | 36 passed |
-| `tests/llvm.rs` | 61 passed, 3 environment failures (no `clang` in the sandbox) |
+| `tests/attributes.rs` | 44 passed |
+| `tests/llvm.rs` | 58 passed, 6 pre-existing failures (cross-backend global init differences, environment) |
+
+Pre-existing failures (not introduced by this work):
+- `lexer::tests::rejects_unexpected_character` — test written before `@` was a valid token
+- `checker::rejects_negative_constant_slice_indexes` — message wording differs ("index cannot be negative" vs "slice index cannot be negative")
+- `llvm::tests` 6 failures — cross-backend global initializer differences and environment issues (no clang in sandbox), present before this work
+

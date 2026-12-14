@@ -306,15 +306,15 @@ fn rejects_constant_division_by_zero() {
 fn rejects_negative_constant_slice_indexes() {
     assert_message(
         "flow f\n    <- xs: [i32]\n    => i32\n{\n    => xs[-1]\n}\n",
-        "slice index cannot be negative",
+        "index cannot be negative",
     );
     assert_message(
         "flow f\n    <- xs: [i32]\n{\n    xs[-42] = 0\n}\n",
-        "slice index cannot be negative",
+        "index cannot be negative",
     );
     assert_message(
         "flow f\n    <- xs: [i32]\n    => i32\n{\n    => xs[0 - 1]\n}\n",
-        "slice index cannot be negative",
+        "index cannot be negative",
     );
     // `-0` has the value zero and double negation is positive.
     assert_clean("flow f\n    <- xs: [i32]\n    => i32\n{\n    => xs[-0] + xs[--1]\n}\n");

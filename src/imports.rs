@@ -132,7 +132,7 @@ pub fn resolve_import_with(
             )])
         }
         ImportKind::Logical { segments, alias } => {
-            let root = find_library_root(from, &segments[0], extra_roots)?;
+            let (root, segments) = resolve_logical_root(from, segments, extra_roots)?;
             if segments.len() == 1 {
                 let package = &segments[0];
                 let file = root.join(format!("{}.loi", package.name));
@@ -150,7 +150,7 @@ pub fn resolve_import_with(
                 )]);
             }
             let last = segments.last().expect("logical import has segments");
-            let file = logical_file(&root, segments);
+            let file = logical_file(&root, &segments);
             if file.is_file() {
                 let (alias, alias_span) = match alias {
                     Some(name) => (name.name.clone(), name.span),
@@ -169,7 +169,7 @@ pub fn resolve_import_with(
             let parent = logical_file(&root, &segments[..segments.len() - 1]);
             if !parent.is_file() {
                 return Err(ResolveError::UnknownModule {
-                    path: qualified(segments),
+                    path: qualified(&segments),
                     span: last.span,
                     file,
                 });
@@ -188,10 +188,10 @@ pub fn resolve_import_with(
             )])
         }
         ImportKind::Group { base, items } => {
-            let root = find_library_root(from, &base[0], extra_roots)?;
+            let (root, base) = resolve_logical_root(from, base, extra_roots)?;
             let mut resolved_imports = Vec::with_capacity(items.len());
             for item in items {
-                let file = group_item_file(&root, base, item);
+                let file = group_item_file(&root, &base, item);
                 let (alias, alias_span) = match &item.alias {
                     Some(name) => (name.name.clone(), name.span),
                     None => (item.name.name.clone(), item.name.span),
@@ -206,10 +206,10 @@ pub fn resolve_import_with(
                     ));
                     continue;
                 }
-                let parent = logical_file(&root, base);
+                let parent = logical_file(&root, &base);
                 if !parent.is_file() {
                     return Err(ResolveError::UnknownModule {
-                        path: group_item_path(base, item),
+                        path: group_item_path(&base, item),
                         span: item.name.span,
                         file,
                     });
@@ -491,6 +491,62 @@ fn find_library_root(
 
 fn has_package(root: &Path, package: &str) -> bool {
     root.join(format!("{package}.loi")).is_file() || root.join(package).is_dir()
+}
+
+/// Resolve a logical import, supporting the explicit `vendor::pkg::...` root form.
+///
+/// - `import vendor::raylib as Raylib` is treated as package `raylib` inside the
+///   nearest `vendor/` root (so `vendor/` becomes a logical root, as requested).
+/// - `import std::fmt` / `import core::mem` keep the existing meaning: package is
+///   the first segment inside `stdlib/` (or `vendor/` as a fallback root).
+///
+/// When a name exists in both stdlib and vendor at the same level, stdlib wins.
+fn resolve_logical_root(
+    from: &Path,
+    segments: &[ImportName],
+    extra_roots: &[PathBuf],
+) -> Result<(PathBuf, Vec<ImportName>), ResolveError> {
+    if segments.len() >= 2 && segments[0].name == "vendor" {
+        // Explicit vendor root: `vendor::<pkg>` -> look for <pkg> inside vendor/ dirs.
+        let pkg = &segments[1];
+        let mut searched = Vec::new();
+        let mut dir = absolute_dir(from);
+        loop {
+            let lib = dir.join("vendor");
+            searched.push(lib.clone());
+            if has_package(&lib, &pkg.name) {
+                return Ok((lib, segments[1..].to_vec()));
+            }
+            let Some(parent) = dir.parent() else { break; };
+            if parent == dir { break; }
+            dir = parent.to_path_buf();
+        }
+        return Err(ResolveError::UnknownPackage { name: pkg.name.clone(), span: pkg.span, searched });
+    }
+    if segments.len() >= 2 && segments[0].name == "stdlib" {
+        // Explicit stdlib root alias.
+        let pkg = &segments[1];
+        let mut searched = Vec::new();
+        let mut dir = absolute_dir(from);
+        loop {
+            let lib = dir.join("stdlib");
+            searched.push(lib.clone());
+            if has_package(&lib, &pkg.name) {
+                return Ok((lib, segments[1..].to_vec()));
+            }
+            let Some(parent) = dir.parent() else { break; };
+            if parent == dir { break; }
+            dir = parent.to_path_buf();
+        }
+        // fall back to extra roots
+        for root in extra_roots {
+            if !searched.contains(root) { searched.push(root.clone()); }
+            if has_package(root, &pkg.name) { return Ok((root.clone(), segments[1..].to_vec())); }
+        }
+        return Err(ResolveError::UnknownPackage { name: pkg.name.clone(), span: pkg.span, searched });
+    }
+    let root = find_library_root(from, &segments[0], extra_roots)?;
+    Ok((root, segments.to_vec()))
 }
 
 fn logical_file(root: &Path, segments: &[ImportName]) -> PathBuf {

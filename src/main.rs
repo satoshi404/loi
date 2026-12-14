@@ -85,7 +85,7 @@ GENERATE AND BUILD
   --emit-ir FILE                          emit the draft IR (gen)
   --emit-llvm-ir FILE                     emit LLVM IR (gen)
   --backend c|llvm|wasm                   backend for build (default: c)
-      --target TARGET                     target for LLVM backend (e.g. wasm32-wasi)
+      --target TARGET                     target triple for build/check/gen (e.g. wasm32-wasi, x86_64-pc-windows-msvc)
   -g, --debug                             compile with debug info
   -O0..-O3, -Os, -Oz, -O LEVEL            optimization level (default: debug)
       --release                           compile with -O2
@@ -4698,9 +4698,13 @@ fn build_llvm_source(
         command.arg("-include").arg("stddef.h");
         command.arg("-include").arg("stdbool.h");
     } else {
-        command.arg("--target=wasm32-wasi");
-        if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
-            command.arg(format!("--sysroot={sysroot}"));
+        if let Some(triple) = target.triple() {
+            command.arg(format!("--target={triple}"));
+        }
+        if target.is_wasm32() {
+            if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
+                command.arg(format!("--sysroot={sysroot}"));
+            }
         }
         command.arg("-std=c11");
     }
@@ -4977,9 +4981,13 @@ fn build_llvm_multifile(
                 if target.is_native() {
                     command.arg("-std=c11");
                 } else {
-                    command.arg("--target=wasm32-wasi");
-                    if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
-                        command.arg(format!("--sysroot={sysroot}"));
+                    if let Some(triple) = target.triple() {
+                        command.arg(format!("--target={triple}"));
+                    }
+                    if target.is_wasm32() {
+                        if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
+                            command.arg(format!("--sysroot={sysroot}"));
+                        }
                     }
                 }
                 if let Some(profile) = profile {
@@ -5031,9 +5039,13 @@ fn build_llvm_multifile(
 
     let mut command = compiler.command();
     if !target.is_native() {
-        command.arg("--target=wasm32-wasi");
-        if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
-            command.arg(format!("--sysroot={sysroot}"));
+        if let Some(triple) = target.triple() {
+            command.arg(format!("--target={triple}"));
+        }
+        if target.is_wasm32() {
+            if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
+                command.arg(format!("--sysroot={sysroot}"));
+            }
         }
     }
     if let Some(profile) = options.profile {
@@ -6310,7 +6322,7 @@ fn collect_extern_flows_from(
         if let loi::Item::Import(import) = &item {
             // Use the same file resolution as the loader so a logical import
             // cannot hide an `extern flow` from the linker diagnostic.
-            if !loi::attributes::cfg_allows(&import.attributes, loi::attributes::active_cfg()) {
+            if loi::attributes::cfg_is_definitely_inactive(&import.attributes, loi::attributes::active_cfg()) {
                 continue;
             }
             if let Ok(targets) = loi::imports::resolve_import_with(import, path, lib_dirs) {
@@ -7444,9 +7456,19 @@ fn build_config_hash(
 ) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     mix_compiler_identity(&mut hash);
-    // `@cfg(feature = "...")` changes which declarations exist, so a different
-    // feature set must invalidate every cached object.
-    let mut features = loi::attributes::active_cfg()
+    // Target and `@cfg(feature = "...")` change which declarations exist, so a
+    // different target/feature set must invalidate every cached object.
+    let cfg = loi::attributes::active_cfg();
+    mix(&mut hash, b"target:");
+    mix(&mut hash, cfg.target.os.as_bytes());
+    mix(&mut hash, b"\0");
+    mix(&mut hash, cfg.target.arch.as_bytes());
+    mix(&mut hash, b"\0");
+    mix(&mut hash, cfg.target.target_env.as_bytes());
+    mix(&mut hash, b"\0");
+    mix(&mut hash, &cfg.target.pointer_width.to_le_bytes());
+    mix(&mut hash, cfg.target.triple.as_bytes());
+    let mut features = cfg
         .features
         .iter()
         .cloned()
@@ -8747,7 +8769,7 @@ fn load_module(
     let mut aliases = HashMap::new();
     aliases.insert(module_name(path), id);
     for import in imports {
-        if !loi::attributes::cfg_allows(&import.attributes, loi::attributes::active_cfg()) {
+        if loi::attributes::cfg_is_definitely_inactive(&import.attributes, loi::attributes::active_cfg()) {
             continue;
         }
         let targets = match loi::imports::resolve_import_with(&import, path, lib_dirs) {

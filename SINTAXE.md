@@ -322,10 +322,10 @@ packing changes ABI and may need to be conditional with `@cfg`.
 | `@cold` | flow | none | Mark a rarely executed path (`cold`). |
 | `@deprecated("msg")` | any declaration | optional string | Warning at each call to the flow; the message is appended. |
 | `@nodiscard` | flow | none | Warning when a call result is used as a bare statement. |
-| `@export_name("sym")` | flow | one string, C identifier | Emit `sym` as the external symbol; the Loi name is unchanged. |
-| `@calling_convention("cc")` | flow, extern flow | one string | `"C"`, `"system"` or `"stdcall"`; mapped per backend. |
+| `@export_name("sym")` | flow | one string, C identifier | Emit `sym` as the external symbol; the Loi name is unchanged. **Rejected on `main`** (entry point must remain `main`). |
+| `@calling_convention("cc")` | flow, extern flow | one string | `"C"`, `"system"` or `"stdcall"`; mapped per backend. `"stdcall"` is rejected on unsupported targets (not 32-bit x86 Windows). |
 | `@entry(console\|windows_gui)` | flow | one identifier | Declares the program entry kind. Only one per program. |
-| `@cfg(key = "value", ...)` | any declaration | named string/identifier | Keep the declaration only when all conditions hold. |
+| `@cfg(key = "value", ...)` | any declaration, **import** | named string/identifier | Keep the declaration only when all conditions hold. |
 | `@packed` | shape | none | Remove inter-field padding (same as `with { packed: true }`). |
 
 Rules:
@@ -337,9 +337,14 @@ Rules:
 - Warnings (`@deprecated`, `@nodiscard`) never become errors.
 - `@export_name` changes only the emitted symbol. It is not a calling
   convention and does not change the Loi name, ownership or directions.
+  **`@export_name` on `main` is rejected by the checker** (the program entry
+  point must remain `main`; use a wrapper flow if a different symbol is needed).
 - `@calling_convention("stdcall")` lowers to `__attribute__((stdcall))` in C and
-  `x86_stdcallcc` in LLVM. `"C"` and `"system"` are the platform default. A
-  target that cannot represent the convention is reported by the backend.
+  `x86_stdcallcc` in LLVM. `"C"` and `"system"` are the platform default.
+  **`stdcall` is only valid on 32-bit x86 Windows**; on all currently supported
+  targets (x86_64, aarch64, wasm32) the checker rejects it with a clear
+  diagnostic. The backend never emits `x86_stdcallcc` on an incompatible target.
+  If C and LLVM backends would differ, the checker emits an explicit diagnostic.
 - `@entry(kind)` marks the program entry point and is only accepted on a flow
   named `main`. On any other flow the checker reports an error, so the
   attribute never sits on a declaration without effect.
@@ -365,17 +370,37 @@ open flow fast_path {
 @cfg(feature = "network")
 open flow connect {
 }
+
+@cfg(os = "linux", arch = "x86-64", target_env = "gnu")
+flow linux_x86_gnu_path {
+}
 ```
 
 - Keys: `os`, `arch`, `feature`, `target_env`. Several keys in one `@cfg` are
   combined with AND. Values may be a string or an identifier.
-- `@cfg` is evaluated against the host target before name resolution and type
-  checking. An inactive declaration is removed, so its body may refer to names
-  that do not exist on the active target and its imports are not resolved.
+- Unknown keys are a compile-time error with a clear diagnostic
+  (`unknown '@cfg' key '...'`; valid keys: `os`, `arch`, `feature`, `target_env`).
+- Unknown values for `os`, `arch`, `target_env` do **not** error: the condition
+  simply evaluates to false (the declaration becomes inactive). This allows
+  forward compatibility with future targets.
+- Architecture values are normalized: `x86-64`, `x86_64`, and `amd64` all mean
+  the same architecture (`x86_64`); `aarch64` and `arm64` both mean `aarch64`;
+  `wasm32`, `wasm32-wasi`, `wasm32-wasi-p1`, `wasm32-wasi-p2` all mean
+  `wasm32`. The preferred spelling in source is `x86-64` and `aarch64`.
+- OS values are normalized: `darwin` becomes `macos`.
+- `target_env` is a free-form string (e.g., `gnu`, `msvc`, `musl`, `p1`); it is
+  compared exactly (no normalization).
+- `@cfg` is evaluated against the **resolved target** (from `--target` or the
+  host) before name resolution and type checking. An inactive declaration is
+  removed, so its body may refer to names that do not exist on the active target
+  and its imports are not resolved/loaded. Inactive `@cfg` on an import means
+  the import is skipped entirely (no file read, no missing-file error).
 - Two mutually exclusive branches may declare the same name; only the active
   one survives.
+- Two mutually exclusive `@cfg`-guarded imports may share the same alias.
+  Two active imports with the same alias are still an error.
 - `@cfg` is not a textual preprocessor. There is no `#define`, no token
-  substitution and no textual `#if`.
+  substitution and no textual `#if`. No `any(...)` or `not(...)` forms.
 - `@cfg(feature = "...")` is true only when the build enables that feature.
   `loi build`, `loi check`, `loi gen`, `loi test` and `loi make` accept
   `--feature NAME` (repeatable) and `--no-default-features`:
@@ -389,12 +414,37 @@ open flow connect {
   the working directory): `features = ["network"]`. `--no-default-features`
   drops them. `loi make` passes the resolved set to the build script and its
   child builds through `LOI_FEATURES` and `LOI_NO_DEFAULT_FEATURES`.
-- The build cache fingerprint includes the enabled feature set, so switching
-  features rebuilds the affected objects instead of reusing stale ones. This
-  covers the compiler build cache, the checker/monomorphizer stage cache and
-  the `loi make` build-script cache.
+- The build cache fingerprint includes the enabled feature set **and the target
+  triple**, so switching targets or features rebuilds the affected objects
+  instead of reusing stale ones. This covers the compiler build cache, the
+  checker/monomorphizer stage cache and the `loi make` build-script cache.
 - A `comptime if` expression that selects imports or declarations is not
   implemented. Use `@cfg` for target selection.
+
+The `--target` flag accepts a full triple for cross-compilation without a
+cross linker:
+
+```sh
+loi build main.loi --target x86_64-pc-windows-msvc
+loi check main.loi --target aarch64-unknown-linux-gnu
+loi gen main.loi --target wasm32-wasi
+```
+
+Supported triples: `wasm32-wasi` (also `wasm32`, `wasi`), `x86_64-pc-windows-msvc`
+(also `x86_64-windows-msvc`), `x86_64-unknown-linux-gnu` (also `x86_64-linux-gnu`),
+`aarch64-unknown-linux-gnu` (also `aarch64-linux-gnu`), `aarch64-apple-darwin`,
+`x86_64-apple-darwin`. The C backend uses the same `--target` triple when
+invoking clang; the LLVM backend targets the same triple. The cache key includes
+the target so cross-target builds do not interfere.
+
+The C backend `--target` behavior:
+- For native targets, compiles with the host compiler normally.
+- For cross targets, passes `--target=<triple>` to clang. This requires the
+  target's libc headers to be available (e.g., via a sysroot or cross-compiler
+  package). The C backend does **not** run a cross linker; it emits C source
+  and relies on clang to produce the object file. The `loi check` path uses
+  `@cfg` evaluation without any backend, so it works for any declared target
+  without needing a cross toolchain.
 
 The module-interface fingerprint (the build cache) includes the attributes on
 every visible declaration, so changing `@export_name`, `@calling_convention`,
@@ -1198,7 +1248,7 @@ p   <- m::Point { x: 1, y: 2 }
   There is no global search path. Package roots live at `stdlib/<package>.loi` and
   their internal files at `stdlib/<package>/*.loi`, so both broad and narrow imports
   use the same resolver that already handles `module::item`.
-- **Logical imports (FASE 3):** `import std::fmt`, `import std::fmt as format`,
+- **Logical imports:** `import std::fmt`, `import std::fmt as format`,
   `import std::{fmt, vec}` and `import std::{fmt as f, vec as v}` resolve to the
   narrow files `stdlib/std/fmt.loi`, `stdlib/std/vec.loi`, etc. The `stdlib/` directory is
   the nearest one found by walking ancestors of the importing file; after those
@@ -1208,8 +1258,30 @@ p   <- m::Point { x: 1, y: 2 }
   cycles and missing modules are errors. A bare package root is also supported:
   `import std` loads `stdlib/std.loi` and binds `std`, with `as` overriding the
   alias; its `open import` declarations define the exposed surface. No submodule
-  aliases are created, so `std::fmt` still needs its own import. Explicit
-  `import "path.loi"` stays supported with the rules above.
+  aliases are created, so `std::fmt` still needs its own import.
+
+- **Vendor logical imports:** `import vendor::raylib as Raylib`,
+  `import vendor::{xcb, x11}` resolve to the narrow files
+  `vendor/raylib.loi`, `vendor/xcb.loi`, etc. The `vendor/` directory is
+  searched using the same ancestor walk as `stdlib/`. When a name exists in
+  both `stdlib/` and `vendor/` at the same level, `stdlib/` wins (the nearest
+  directory wins; within the same directory, `stdlib/` is preferred over
+  `vendor/`). There are no built-in packages under `vendor/`; tests use temp
+  fixtures. Explicit `import "path.loi"` stays supported with the rules above.
+
+- **`@cfg` on imports:** Only `@cfg` is allowed on import declarations. Other
+  attributes are a parse error. The `@cfg` condition is evaluated **before**
+  resolving the import path. If the condition is inactive (and well-formed),
+  the import is skipped entirely: the file is not read, no resolution happens,
+  and no missing-file error is emitted. If the condition is active, the import
+  resolves normally. If the `@cfg` is malformed (unknown key, wrong shape), it
+  is not silently skipped; the checker reports a clear diagnostic and the
+  import remains for error reporting. This allows mutually exclusive imports
+  to share the same alias (only one is ever active), while two active imports
+  with the same alias remain an error. Relative, absolute, grouped, `open`
+  and aliased imports all work with `@cfg`. The import resolution cache
+  includes the target and features, so changing `--target` or `--feature`
+  correctly re-resolves imports.
 - **Namespaces and scope:** every file is a module, and `import` binds a
   namespace, never bare names. After `import os` the only way to reach the
   package is `os::env("HOME")`; `env("HOME")` is rejected with `'env' is
