@@ -53,6 +53,10 @@ fn format_with_value(value: &WithValue) -> String {
     }
 }
 
+fn format_attribute(attr: &Attribute) -> String {
+    format!("@{}{}", attr.name, format_attribute_args(&attr.args))
+}
+
 fn format_attribute_args(args: &[AttributeArg]) -> String {
     if args.is_empty() {
         return String::new();
@@ -299,6 +303,9 @@ impl PrettyPrinter {
         }
         match item {
             Item::Import(import) => {
+                for attr in &import.attributes {
+                    self.line_at(import.span.line, &format_attribute(attr));
+                }
                 let prefix = if import.public { "open " } else { "" };
                 let rendered = match &import.kind {
                     ImportKind::Path { path, alias, .. } => {

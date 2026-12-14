@@ -451,11 +451,13 @@ fn packed_attribute_emits_packed_layout() {
 }
 
 #[test]
-fn calling_convention_stdcall_is_emitted_for_c() {
-    let c = generated(
+fn calling_convention_stdcall_is_rejected_on_supported_targets() {
+    // stdcall is only meaningful on 32-bit x86 Windows. Supported targets
+    // (x86_64, aarch64, wasm32) reject it with a clear diagnostic.
+    assert_error(
         "@calling_convention(\"stdcall\")\nextern flow platform_call => i32\n\nflow main => i32 {\n    => 0\n}\n",
+        "stdcall",
     );
-    assert!(c.contains("stdcall"), "missing stdcall attribute");
 }
 
 fn has_c_compiler() -> bool {

@@ -19,45 +19,83 @@ use crate::ast::{self, *};
 use crate::types::{self, CallbackSig, Ty};
 
 /// Target for LLVM IR emission / linking.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+///
+/// Derived from the central `attributes::Target`. `Native` means "the host this
+/// compiler is running on" (no explicit triple in emitted IR); other variants
+/// carry the requested target.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LlvmTarget {
     Native,
-    Wasm32Wasi,
+    /// A resolved non-host target (wasm32 or a cross-compilation triple).
+    Target(crate::attributes::Target),
 }
 
 impl LlvmTarget {
-    pub fn is_wasm32(self) -> bool {
-        matches!(self, Self::Wasm32Wasi)
+    pub fn from_target(target: &crate::attributes::Target) -> Self {
+        let host = crate::attributes::Target::host();
+        // Treat an explicit host-equivalent triple as Native so IR stays clean,
+        // but keep real cross targets (including different env/os/arch) distinct.
+        if target.os == host.os && target.arch == host.arch && target.target_env == host.target_env && target.pointer_width == host.pointer_width {
+            // If the user explicitly asked for wasm32, it's not native.
+            if target.is_wasm32() { return Self::Target(target.clone()); }
+            return Self::Native;
+        }
+        if target.is_wasm32() {
+            return Self::Target(target.clone());
+        }
+        // For now native codegen path is used for host; cross targets are
+        // represented explicitly.
+        Self::Target(target.clone())
     }
-    pub fn size_llvm_ty(self) -> &'static str {
-        if self.is_wasm32() { "i32" } else { "i64" }
+
+    pub fn is_wasm32(&self) -> bool {
+        matches!(self, Self::Target(t) if t.is_wasm32())
     }
-    pub fn size_ty(self) -> Ty {
-        if self.is_wasm32() { Ty::U32 } else { Ty::U64 }
+
+    fn pointer_width(&self) -> u32 {
+        match self {
+            Self::Native => if cfg!(target_pointer_width = "32") { 32 } else { 64 },
+            Self::Target(t) => t.pointer_width,
+        }
     }
-    pub fn size_bits(self) -> u32 {
-        if self.is_wasm32() { 32 } else { 64 }
+
+    pub fn size_llvm_ty(&self) -> &'static str {
+        if self.pointer_width() == 32 { "i32" } else { "i64" }
     }
-    pub fn long_llvm_ty(self) -> &'static str {
-        if self.is_wasm32() { "i32" } else { "i64" }
+    pub fn size_ty(&self) -> Ty {
+        if self.pointer_width() == 32 { Ty::U32 } else { Ty::U64 }
     }
-    pub fn ptr_int_llvm_ty(self) -> &'static str {
+    pub fn size_bits(&self) -> u32 {
+        self.pointer_width()
+    }
+    pub fn long_llvm_ty(&self) -> &'static str {
+        if self.pointer_width() == 32 { "i32" } else { "i64" }
+    }
+    pub fn ptr_int_llvm_ty(&self) -> &'static str {
         self.size_llvm_ty()
     }
-    pub fn triple(self) -> Option<&'static str> {
+    pub fn triple(&self) -> Option<String> {
         match self {
             Self::Native => None,
-            Self::Wasm32Wasi => Some("wasm32-unknown-wasi"),
+            Self::Target(t) => t.llvm_triple().map(|s| s.to_string()).or_else(|| {
+                if t.is_wasm32() { Some("wasm32-unknown-wasi".to_string()) } else { None }
+            }),
         }
     }
-    pub fn datalayout(self) -> Option<&'static str> {
+    pub fn datalayout(&self) -> Option<&'static str> {
         match self {
             Self::Native => None,
-            // canonical wasm32 (clang 18+) datalayout
-            Self::Wasm32Wasi => {
-                Some("e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20")
-            }
+            Self::Target(t) => t.llvm_datalayout(),
         }
+    }
+    pub fn arch(&self) -> crate::abi::Arch {
+        match self {
+            Self::Native => crate::abi::native_arch().unwrap_or(crate::abi::Arch::X86_64),
+            Self::Target(t) => t.abi_arch().unwrap_or(crate::abi::Arch::X86_64),
+        }
+    }
+    pub fn is_native(&self) -> bool {
+        matches!(self, Self::Native)
     }
 }
 
@@ -4335,7 +4373,7 @@ impl<'a> Emitter<'a> {
                     .to_string(),
             );
         }
-        crate::abi::native_arch()
+        Ok(self.target.arch())
     }
 
     /// Classify a shape for a by-value extern parameter or return.

@@ -142,8 +142,18 @@ fn main() {
     // and the build cache read it through `attributes::active_cfg`.
     let no_default_features = options.no_default_features || env_flag("LOI_NO_DEFAULT_FEATURES");
     let features = resolve_features(&options, no_default_features);
+    let target = match options.target.as_deref() {
+        Some(value) => match loi::attributes::Target::parse(value) {
+            Some(t) => t,
+            None => {
+                eprintln!("loi: unknown target '{value}' (supported: wasm32-wasi, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin)");
+                process::exit(2);
+            }
+        },
+        None => loi::attributes::Target::host(),
+    };
     loi::attributes::install_cfg(
-        loi::attributes::CfgSet::host().with_features(features.iter().cloned()),
+        loi::attributes::CfgSet::for_target(target.clone()).with_features(features.iter().cloned()),
     );
     // Every child build (`loi make`, `loi test`, `loi bind`) must compile with
     // the same set, so publish it through the environment it inherits.
@@ -232,22 +242,20 @@ fn main() {
                 }
             }
         };
-        let llvm_target = match requested_target.as_deref() {
-            Some("wasm32-wasi") | Some("wasm32") | Some("wasi") => loi::LlvmTarget::Wasm32Wasi,
-            Some(other) => {
-                eprintln!("loi: unknown target '{other}' (supported: wasm32-wasi)");
-                process::exit(2);
-            }
-            None => loi::LlvmTarget::Native,
-        };
+        let cfg_target = loi::attributes::active_cfg().target.clone();
+        let llvm_target = loi::LlvmTarget::from_target(&cfg_target);
         if resolved_backend == "llvm" {
             build_llvm_source(&options, primary_path, &source, diagnostics, llvm_target);
             return;
         }
-        if resolved_backend != "llvm" && llvm_target != loi::LlvmTarget::Native {
-            eprintln!("loi: --target is only supported with --backend llvm/wasm");
+        if resolved_backend != "llvm" && cfg_target.is_wasm32() {
+            eprintln!("loi: --target wasm32 is only supported with --backend llvm/wasm");
             process::exit(2);
         }
+        // Cross-compiling via the C backend: we still emit correct C and honor
+        // @cfg for the requested target, but do not drive a cross linker here.
+        // The user can supply --cc-flag/CC for a cross toolchain.
+        let _ = requested_target;
         if resolved_backend == "tcc" {
             if !command_available("tcc") {
                 eprintln!("loi: 'tcc' not found; falling back to the C backend");
@@ -1302,8 +1310,8 @@ impl Options {
             eprintln!("loi: '--backend' is only supported by 'build'");
             process::exit(2);
         }
-        if target.is_some() && mode != "build" {
-            eprintln!("loi: '--target' is only supported by 'build'");
+        if target.is_some() && !matches!(mode.as_str(), "build" | "check" | "gen") {
+            eprintln!("loi: '--target' is only supported by 'build', 'check' and 'gen'");
             process::exit(2);
         }
         if source_map.is_some() && !matches!(mode.as_str(), "gen" | "build") {
@@ -4654,7 +4662,7 @@ fn build_llvm_source(
         &provided_symbols,
         Some(&source_file),
         options.profile.is_none() || options.profile.map(|p| p.is_debug()).unwrap_or(true),
-        target,
+        target.clone(),
     ) {
         Ok(ir) => ir,
         Err(error) => {
@@ -4674,7 +4682,7 @@ fn build_llvm_source(
     let compiler = Tool::from_env("CC", "clang");
     let mut command = compiler.command();
     command.arg("-Wno-override-module");
-    if target == loi::LlvmTarget::Native {
+    if target.is_native() {
         command.arg("-std=c11");
         command.arg("-D_GNU_SOURCE");
         command.arg("-D_DEFAULT_SOURCE");
@@ -4709,7 +4717,7 @@ fn build_llvm_source(
     let has_sokol = link_sources
         .iter()
         .any(|p| p.to_string_lossy().to_lowercase().contains("sokol"));
-    if has_sokol && target == loi::LlvmTarget::Native {
+    if has_sokol && target.is_native() {
         command.arg("-DSOKOL_IMPL");
         command.arg("-D_POSIX_C_SOURCE=199309L");
         command.arg("-DSOKOL_GLCORE");
@@ -4721,7 +4729,7 @@ fn build_llvm_source(
     for input in &link_inputs {
         command.arg(input);
     }
-    if target == loi::LlvmTarget::Native {
+    if target.is_native() {
         command.arg("-lm");
     }
     let success = run_tool(&compiler, "LLVM compiler", &mut command);
@@ -4905,7 +4913,7 @@ fn build_llvm_multifile(
             Some(&unit_defined),
             Some(&input_path.display().to_string()),
             options.profile != Some(BuildProfile::Release),
-            target,
+            target.clone(),
         ) {
             Ok(ir) => ir,
             Err(error) => {
@@ -4961,11 +4969,12 @@ fn build_llvm_multifile(
             })
             .collect();
         let compiler = compiler.clone();
+        let target = target.clone();
         handles.push(std::thread::spawn(move || {
             for job in chunk {
                 let mut command = compiler.command();
                 command.arg("-Wno-override-module");
-                if target == loi::LlvmTarget::Native {
+                if target.is_native() {
                     command.arg("-std=c11");
                 } else {
                     command.arg("--target=wasm32-wasi");
@@ -5021,7 +5030,7 @@ fn build_llvm_multifile(
     ensure_distinct_output(primary_path, &output_path);
 
     let mut command = compiler.command();
-    if target != loi::LlvmTarget::Native {
+    if !target.is_native() {
         command.arg("--target=wasm32-wasi");
         if let Ok(sysroot) = std::env::var("WASI_SYSROOT") {
             command.arg(format!("--sysroot={sysroot}"));
@@ -5045,7 +5054,7 @@ fn build_llvm_multifile(
         command.arg(input);
     }
     command.arg("-o").arg(&output_path);
-    if target == loi::LlvmTarget::Native {
+    if target.is_native() {
         command.arg("-lm");
     }
     let success = run_tool(&compiler, "LLVM linker", &mut command);
@@ -6301,6 +6310,9 @@ fn collect_extern_flows_from(
         if let loi::Item::Import(import) = &item {
             // Use the same file resolution as the loader so a logical import
             // cannot hide an `extern flow` from the linker diagnostic.
+            if !loi::attributes::cfg_allows(&import.attributes, loi::attributes::active_cfg()) {
+                continue;
+            }
             if let Ok(targets) = loi::imports::resolve_import_with(import, path, lib_dirs) {
                 for target in targets {
                     if let Ok(child_source) = fs::read_to_string(&target.path) {
@@ -7499,6 +7511,16 @@ fn build_config_hash(
         mix_path(&mut hash, path);
     }
     mix(&mut hash, binding_digest.as_bytes());
+    // Target is part of the build identity: cross builds must not reuse cache.
+    let t = loi::attributes::active_cfg().target.clone();
+    mix(&mut hash, t.os.as_bytes());
+    mix(&mut hash, b" ");
+    mix(&mut hash, t.arch.as_bytes());
+    mix(&mut hash, b" ");
+    mix(&mut hash, t.target_env.as_bytes());
+    mix(&mut hash, b" ");
+    mix(&mut hash, &t.pointer_width.to_le_bytes());
+    mix(&mut hash, t.triple.as_bytes());
     format!("{hash:016x}")
 }
 
@@ -8550,6 +8572,16 @@ fn semantic_stage_key(fingerprints: &[ModuleFingerprint]) -> String {
     // A cached semantic result is only valid for the same ABI. Architecture,
     // pointer width and endianness are all part of the interface ABI string.
     mix(&mut hash, loi::modules::interface_abi().as_bytes());
+    // Target/features change @cfg evaluation and therefore the checked program.
+    let cfg = loi::attributes::active_cfg();
+    mix(&mut hash, cfg.target.os.as_bytes());
+    mix(&mut hash, cfg.target.arch.as_bytes());
+    mix(&mut hash, cfg.target.target_env.as_bytes());
+    mix(&mut hash, &cfg.target.pointer_width.to_le_bytes());
+    mix(&mut hash, cfg.target.triple.as_bytes());
+    let mut feats: Vec<_> = cfg.features.iter().cloned().collect();
+    feats.sort();
+    for f in feats { mix(&mut hash, f.as_bytes()); mix(&mut hash, b"\0"); }
     // The enabled `@cfg(feature = "...")` names are part of the checker input:
     // they decide which declarations reach name resolution and typing, so a
     // result cached for another feature set would skip the gating.
@@ -8715,6 +8747,9 @@ fn load_module(
     let mut aliases = HashMap::new();
     aliases.insert(module_name(path), id);
     for import in imports {
+        if !loi::attributes::cfg_allows(&import.attributes, loi::attributes::active_cfg()) {
+            continue;
+        }
         let targets = match loi::imports::resolve_import_with(&import, path, lib_dirs) {
             Ok(targets) => targets,
             Err(error) => {

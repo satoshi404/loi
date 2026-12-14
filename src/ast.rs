@@ -390,6 +390,9 @@ pub struct ImportDecl {
     pub span: Span,
     pub public: bool,
     pub kind: ImportKind,
+    /// Declarative `@attributes` written before the import. Only `@cfg` is
+    /// meaningful on imports (it gates resolution/loading).
+    pub attributes: Vec<Attribute>,
 }
 
 /// A top-level `let`/`var` declaration. Globals are initialized once, before

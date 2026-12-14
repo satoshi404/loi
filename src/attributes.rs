@@ -103,24 +103,133 @@ impl EntryKind {
     }
 }
 
-/// The target facts that `@cfg` conditions are evaluated against.
+/// Canonical target description used by `@cfg`, backends and the build cache.
+///
+/// This is the single representation for target facts (the old `CfgSet` target
+/// fields, `llvm::LlvmTarget` and `abi::Arch` were partial views). `CfgSet`
+/// keeps the enabled feature set on top of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// Canonical OS name (`linux`, `windows`, `macos`, `wasi`, ...).
+    pub os: String,
+    /// Canonical arch name (`x86_64`, `aarch64`, `wasm32`, ...).
+    pub arch: String,
+    /// Target environment/ABI flavor (`gnu`, `msvc`, `musl`, ``, ...).
+    pub target_env: String,
+    /// Pointer width in bits (64 for the supported native targets, 32 for wasm32).
+    pub pointer_width: u32,
+    /// LLVM/target triple when known (empty for the plain host default).
+    pub triple: String,
+}
+
+impl Target {
+    pub fn host() -> Self {
+        let os = std::env::consts::OS.to_string();
+        let arch = normalize_arch(std::env::consts::ARCH);
+        let target_env = default_target_env(&os);
+        let pointer_width = if cfg!(target_pointer_width = "32") { 32 } else { 64 };
+        Self { os, arch, target_env, pointer_width, triple: String::new() }
+    }
+
+    /// Parse a `--target` value. Accepts known triples and the legacy wasm32
+    /// spellings. Returns `None` for unknown targets.
+    pub fn parse(text: &str) -> Option<Self> {
+        let t = text.trim();
+        match t {
+            "wasm32-wasi" | "wasm32" | "wasi" => Some(Self {
+                os: "wasi".to_string(),
+                arch: "wasm32".to_string(),
+                target_env: "p1".to_string(),
+                pointer_width: 32,
+                triple: "wasm32-unknown-wasi".to_string(),
+            }),
+            "x86_64-pc-windows-msvc" | "x86_64-windows-msvc" => Some(Self {
+                os: "windows".to_string(),
+                arch: "x86_64".to_string(),
+                target_env: "msvc".to_string(),
+                pointer_width: 64,
+                triple: "x86_64-pc-windows-msvc".to_string(),
+            }),
+            "x86_64-pc-windows-gnu" | "x86_64-windows-gnu" => Some(Self {
+                os: "windows".to_string(),
+                arch: "x86_64".to_string(),
+                target_env: "gnu".to_string(),
+                pointer_width: 64,
+                triple: "x86_64-pc-windows-gnu".to_string(),
+            }),
+            "x86_64-unknown-linux-gnu" | "x86_64-linux-gnu" => Some(Self {
+                os: "linux".to_string(),
+                arch: "x86_64".to_string(),
+                target_env: "gnu".to_string(),
+                pointer_width: 64,
+                triple: "x86_64-unknown-linux-gnu".to_string(),
+            }),
+            "aarch64-unknown-linux-gnu" | "aarch64-linux-gnu" => Some(Self {
+                os: "linux".to_string(),
+                arch: "aarch64".to_string(),
+                target_env: "gnu".to_string(),
+                pointer_width: 64,
+                triple: "aarch64-unknown-linux-gnu".to_string(),
+            }),
+            "aarch64-apple-darwin" => Some(Self {
+                os: "macos".to_string(),
+                arch: "aarch64".to_string(),
+                target_env: "".to_string(),
+                pointer_width: 64,
+                triple: "aarch64-apple-darwin".to_string(),
+            }),
+            "x86_64-apple-darwin" => Some(Self {
+                os: "macos".to_string(),
+                arch: "x86_64".to_string(),
+                target_env: "".to_string(),
+                pointer_width: 64,
+                triple: "x86_64-apple-darwin".to_string(),
+            }),
+            _ => None,
+        }
+    }
+
+    pub fn is_wasm32(&self) -> bool {
+        self.arch == "wasm32"
+    }
+
+    /// The native C ABI family for by-value records, when one is known.
+    pub fn abi_arch(&self) -> Option<crate::abi::Arch> {
+        match self.arch.as_str() {
+            "x86_64" => Some(crate::abi::Arch::X86_64),
+            "aarch64" => Some(crate::abi::Arch::Aarch64),
+            _ => None,
+        }
+    }
+
+    pub fn llvm_triple(&self) -> Option<&str> {
+        if self.triple.is_empty() { None } else { Some(self.triple.as_str()) }
+    }
+
+    pub fn llvm_datalayout(&self) -> Option<&'static str> {
+        if self.is_wasm32() {
+            Some("e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-i128:128-n32:64-S128-ni:1:10:20")
+        } else {
+            None
+        }
+    }
+}
+
+/// The target facts plus enabled features that `@cfg` conditions are evaluated against.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CfgSet {
-    pub os: String,
-    pub arch: String,
-    pub target_env: String,
+    pub target: Target,
     pub features: HashSet<String>,
 }
 
 impl CfgSet {
     /// The host target with no optional features enabled.
     pub fn host() -> Self {
-        Self {
-            os: std::env::consts::OS.to_string(),
-            arch: normalize_arch(std::env::consts::ARCH),
-            target_env: target_env(std::env::consts::OS),
-            features: HashSet::new(),
-        }
+        Self { target: Target::host(), features: HashSet::new() }
+    }
+
+    pub fn for_target(target: Target) -> Self {
+        Self { target, features: HashSet::new() }
     }
 
     pub fn with_feature(mut self, feature: impl Into<String>) -> Self {
@@ -141,6 +250,11 @@ impl CfgSet {
     pub fn has_feature(&self, feature: &str) -> bool {
         self.features.contains(feature)
     }
+
+    // Convenience accessors kept for existing call sites.
+    pub fn os(&self) -> &str { &self.target.os }
+    pub fn arch(&self) -> &str { &self.target.arch }
+    pub fn target_env(&self) -> &str { &self.target.target_env }
 }
 
 /// The `@cfg` set for this compiler process.
@@ -162,17 +276,26 @@ pub fn active_cfg() -> &'static CfgSet {
 
 fn normalize_arch(arch: &str) -> String {
     match arch {
-        "x86-64" | "x86_64" => "x86_64".to_string(),
+        "x86-64" | "x86_64" | "amd64" => "x86_64".to_string(),
         "aarch64" | "arm64" => "aarch64".to_string(),
+        "wasm32" | "wasm32-wasi" | "wasm32-wasi-p1" | "wasm32-wasi-p2" => "wasm32".to_string(),
         other => other.to_string(),
     }
 }
 
-fn target_env(os: &str) -> String {
+fn normalize_os(os: &str) -> String {
+    match os {
+        "darwin" => "macos".to_string(),
+        other => other.to_string(),
+    }
+}
+
+fn default_target_env(os: &str) -> String {
     match os {
         "windows" => "msvc".to_string(),
         "linux" => "gnu".to_string(),
         "macos" => "".to_string(),
+        "wasi" => "p1".to_string(),
         _ => String::new(),
     }
 }
@@ -322,12 +445,27 @@ pub fn validate(attrs: &[Attribute], target: AttrTarget) -> Vec<AttrIssue> {
             },
             "calling_convention" => match single_string(attr) {
                 Some(name) => {
-                    if Cc::parse(&name).is_none() {
-                        issues.push(AttrIssue::with_help(
+                    match Cc::parse(&name) {
+                        None => issues.push(AttrIssue::with_help(
                             attr.span,
                             format!("unknown calling convention \"{name}\""),
                             "valid conventions: \"C\", \"system\", \"stdcall\"",
-                        ));
+                        )),
+                        Some(Cc::Stdcall) => {
+                            // stdcall is a 32-bit x86 Windows convention. None of the
+                            // currently supported targets (x86_64, aarch64, wasm32)
+                            // use it, so reject it explicitly to avoid silent ABI mismatch.
+                            let t = active_cfg().target.clone();
+                            let supported = matches!(t.arch.as_str(), "x86" | "i686" | "i386");
+                            if !supported {
+                                issues.push(AttrIssue::with_help(
+                                    attr.span,
+                                    format!("'@calling_convention(\"stdcall\")' is not supported on target '{}'", if t.triple.is_empty() { t.arch.clone() } else { t.triple.clone() }),
+                                    "use \"C\" or \"system\"; stdcall is only valid on 32-bit x86 targets",
+                                ));
+                            }
+                        }
+                        Some(_) => {}
                     }
                 }
                 None => issues.push(AttrIssue::new(
@@ -521,7 +659,7 @@ pub fn deprecation(attrs: &[Attribute]) -> Option<Option<String>> {
 /// The attribute list of a program item.
 pub fn item_attributes(item: &Item) -> &[Attribute] {
     match item {
-        Item::Import(_) => &[],
+        Item::Import(decl) => &decl.attributes,
         Item::Interface(decl) => &decl.attributes,
         Item::Mark(decl) => &decl.attributes,
         Item::Choice(decl) => &decl.attributes,
@@ -532,6 +670,11 @@ pub fn item_attributes(item: &Item) -> &[Attribute] {
 }
 
 /// Whether every `@cfg` condition on `attrs` holds for `cfg`.
+///
+/// Keys and values are validated earlier by `validate_cfg`; an unknown key is
+/// treated as "not satisfied" here as a defensive fallback, but the checker
+/// reports it as an error. `os`/`arch`/`target_env` values are compared after
+/// normalizing both sides so `x86-64` and `x86_64` mean the same arch.
 pub fn cfg_allows(attrs: &[Attribute], cfg: &CfgSet) -> bool {
     let Some(attr) = find(attrs, "cfg") else {
         return true;
@@ -544,10 +687,10 @@ pub fn cfg_allows(attrs: &[Attribute], cfg: &CfgSet) -> bool {
             return false;
         };
         match key {
-            "os" => cfg.os == value,
-            "arch" => cfg.arch == value,
+            "os" => normalize_os(cfg.os()) == normalize_os(value),
+            "arch" => normalize_arch(cfg.arch()) == normalize_arch(value),
             "feature" => cfg.has_feature(value),
-            "target_env" => cfg.target_env == value,
+            "target_env" => cfg.target_env() == value,
             _ => false,
         }
     })

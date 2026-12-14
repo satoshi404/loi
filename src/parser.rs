@@ -185,9 +185,17 @@ impl Parser {
                 return Err(self.error_current("imports cannot carry with attributes"));
             }
             if !attributes.is_empty() {
-                return Err(self.error_current("imports cannot carry '@' attributes"));
+                for attr in &attributes {
+                    if attr.name != "cfg" {
+                        return Err(ParseError::new(
+                            format!("'@{}' cannot be applied to import", attr.name),
+                            attr.span.line,
+                            attr.span.column,
+                        ));
+                    }
+                }
             }
-            return self.parse_import(span, false);
+            return self.parse_import(span, false, attributes);
         }
 
         let visibility = self.parse_visibility();
@@ -206,7 +214,7 @@ impl Parser {
                     "only 'open import' is valid; write 'import' for a private dependency",
                 ));
             }
-            return self.parse_import(span, true);
+            return self.parse_import(span, true, attributes);
         }
 
         if self.at(TokenKind::Comptime)
@@ -385,7 +393,7 @@ impl Parser {
         }
     }
 
-    fn parse_import(&mut self, start: Span, public: bool) -> ParseResult<Item> {
+    fn parse_import(&mut self, start: Span, public: bool, attributes: Vec<Attribute>) -> ParseResult<Item> {
         self.expect(TokenKind::Import, "'import'")?;
         let kind = if self.at(TokenKind::String) {
             let path = self.expect(TokenKind::String, "an import path string")?;
@@ -407,6 +415,7 @@ impl Parser {
             span: self.through_last(start),
             public,
             kind,
+            attributes,
         }))
     }
 

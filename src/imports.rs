@@ -456,6 +456,9 @@ fn find_library_root(
     let mut searched = Vec::new();
     let mut dir = absolute_dir(from);
     loop {
+        // Nearest directory wins. Within the same directory prefer stdlib/
+        // over vendor/ so names never silently resolve to vendor when a
+        // stdlib package exists at the same level.
         for subdir in ["stdlib", "vendor"] {
             let lib = dir.join(subdir);
             searched.push(lib.clone());

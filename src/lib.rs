@@ -52,6 +52,7 @@ pub use llvm::{
     LlvmTarget, generate_llvm_ir, generate_llvm_ir_with, generate_llvm_ir_with_source,
     generate_llvm_ir_with_source_target, generate_llvm_ir_with_subset, helper_symbols_in_c_sources,
 };
+pub use attributes::{CfgSet, Target};
 pub use lsp_info::{InfoKind, info_json as lsp_info_json};
 pub use monomorphize::{
     instantiation_name, monomorphize, monomorphize_for_check, monomorphize_with_instances,
