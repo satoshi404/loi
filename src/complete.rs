@@ -246,11 +246,9 @@ pub fn completions(
 
     // Take top 50, but always include all keywords (they're canonical and few)
     let mut result = Vec::new();
-    let mut keyword_count = 0;
     for candidate in candidates {
         if candidate.item.kind == KIND_KEYWORD {
             result.push(candidate.item);
-            keyword_count += 1;
         } else if result.len() < 50 {
             result.push(candidate.item);
         }

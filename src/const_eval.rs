@@ -133,24 +133,10 @@ pub fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstErr
                 .into_iter()
                 .map(|v| const_to_expr(v, span).map(|kind| Expr::new(kind, span)))
                 .collect();
-            // Convert Ty to Type for the slice element type
-            let element_type = match element {
-                Ty::I8 => Type::named("i8"),
-                Ty::I16 => Type::named("i16"),
-                Ty::I32 => Type::named("i32"),
-                Ty::I64 => Type::named("i64"),
-                Ty::U8 => Type::named("u8"),
-                Ty::U16 => Type::named("u16"),
-                Ty::U32 => Type::named("u32"),
-                Ty::U64 => Type::named("u64"),
-                Ty::F32 => Type::named("f32"),
-                Ty::F64 => Type::named("f64"),
-                Ty::Bool => Type::named("bool"),
-                Ty::Named(name) => Type::named(name.clone()),
-                Ty::Mark(mark_name) => Type::named(mark_name.clone()),
-                Ty::Choice(choice_name) => Type::named(choice_name.clone()),
-                _ => Type::named("i32"),
-            };
+            // Convert Ty to Type for the slice element type. Nested slices and
+            // arrays must keep their element type: falling back to `i32` here
+            // would emit `int32_t[]` holding `LoiSlice` values in the C backend.
+            let element_type = const_ty_to_type(&element);
             return elements.map(|els| ExprKind::SliceLiteral {
                 element_type: Some(element_type),
                 elements: els,
@@ -208,6 +194,40 @@ pub fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstErr
         }
     };
     Ok(kind)
+}
+
+/// Reconstruct a surface `Type` from a compile-time `Ty`. This is only used
+/// when materializing a constant as an expression; unknown types fall back to
+/// `i32`, matching the historical conservative behaviour.
+fn const_ty_to_type(ty: &Ty) -> Type {
+    match ty {
+        Ty::I8 => Type::named("i8"),
+        Ty::I16 => Type::named("i16"),
+        Ty::I32 | Ty::IntLiteral => Type::named("i32"),
+        Ty::I64 => Type::named("i64"),
+        Ty::U8 => Type::named("u8"),
+        Ty::U16 => Type::named("u16"),
+        Ty::U32 => Type::named("u32"),
+        Ty::U64 => Type::named("u64"),
+        Ty::F32 => Type::named("f32"),
+        Ty::F64 | Ty::FloatLiteral => Type::named("f64"),
+        Ty::Bool => Type::named("bool"),
+        Ty::Named(name) | Ty::Mark(name) | Ty::Choice(name) | Ty::Opaque(name) => {
+            Type::named(name.clone())
+        }
+        Ty::CStr => Type::named("cstr"),
+        Ty::Slice(element) => Type::slice(const_ty_to_type(element)),
+        Ty::Array(element, size) => Type::array(
+            const_ty_to_type(element),
+            Expr::new(ExprKind::Int(size.to_string()), Span::default()),
+        ),
+        Ty::Ptr(_)
+        | Ty::Callback(_)
+        | Ty::Code
+        | Ty::Void
+        | Ty::Never
+        | Ty::Error => Type::named("i32"),
+    }
 }
 
 /// A failure during constant evaluation.

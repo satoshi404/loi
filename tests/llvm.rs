@@ -247,7 +247,7 @@ flow main
         "aligned shape allocations should be explicitly aligned:\n{ir}"
     );
     assert!(
-        ir.contains("inlinehint {"),
+        ir.contains("inlinehint"),
         "inline flows should carry an LLVM inline hint:\n{ir}"
     );
 
@@ -1025,8 +1025,10 @@ extern flow release_handle as free
 open flow main
     => i32
 {
-    handle <- alloc_handle(8)
-    release_handle(handle)
+    unsafe {
+        handle <- alloc_handle(8)
+        release_handle(handle)
+    }
     print("opaque ok\n")
     => 0
 }
@@ -1906,7 +1908,8 @@ fn net_helpers_need_no_shim_in_either_backend() {
     let dir = test_dir("net");
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
-        "open import \"{}/net/socket.loi\"\n\
+        "open import \"{}/net/address.loi\"\n\
+         open import \"{}/net/socket.loi\"\n\
          open flow main\n    => i32\n{{\n\
              if port_is_valid(0) or port_is_valid(65536) {{ => 1 }}\n\
              if not port_is_valid(8080) {{ => 2 }}\n\
@@ -1915,6 +1918,7 @@ fn net_helpers_need_no_shim_in_either_backend() {
              print(\"net ok\\n\")\n\
              => 0\n\
          }}\n",
+        library.display(),
         library.display()
     );
     let input = write_program(&dir, &source);

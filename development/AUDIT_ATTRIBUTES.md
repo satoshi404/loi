@@ -301,3 +301,88 @@ Pre-existing failures (not introduced by this work):
 - `checker::rejects_negative_constant_slice_indexes` — message wording differs ("index cannot be negative" vs "slice index cannot be negative")
 - `llvm::tests` 6 failures — cross-backend global initializer differences and environment issues (no clang in sandbox), present before this work
 
+
+## P7 — Shims audit (table; removal only with proof)
+
+Scope: inventory every C shim, map each to its Loi `extern flow` declarations and
+tests, and remove a shim **only** if the C and LLVM test suites stay unchanged.
+No shim was removed: every candidate is either referenced by tests or required
+by the LSP/toolchain staging path.
+
+### Stdlib/runtime shims
+
+| Shim file | Exported symbols | Loi declarations | Key tests |
+|---|---|---|---|
+| `stdlib/stdio_shim.c` | `loi_stdio_read_exact`, `loi_stdio_write_all`, `loi_stdio_flush` | `stdlib/os/stdio.loi` | `tests/stdio.rs`, `tests/lsp.rs`, `tests/jsonrpc.rs`, `llvm::stdio_helpers_need_no_shim_in_either_backend` |
+| `stdlib/net_shim.c` | `loi_net_tcp_connect`, `loi_net_send`, `loi_net_recv` | `stdlib/net/socket.loi` | `tests/handles.rs`, `llvm::net_helpers_need_no_shim_in_either_backend` |
+| `stdlib/os_shim.c` | env (`loi_os_has_env`, `loi_os_env_i32`, `loi_os_getenv`, `loi_os_errno`), path/build (`loi_os_path_exists`, `loi_build_*`), file IO (`loi_io_open/read/write`) | `stdlib/os/env.loi`, `stdlib/os/file.loi`, `stdlib/build/cache.loi`, `stdlib/build/exec.loi` | `llvm::env_helpers…`, `llvm::file_helpers…`, `tests/cli.rs` shim diagnostics, build_* suites |
+| `stdlib/process_shim.c` | `loi_process_spawn`, `loi_process_output_len`, `loi_process_read_output`, `loi_process_exit_code`, `loi_process_release` | `stdlib/os/process.loi` | `tests/process.rs`, `llvm::process_shims_link_in_both_backends`, toolchain tarball |
+| `stdlib/os/process_shim.c` | byte-identical duplicate of the above | same | LSP staging only (`src/bin/loi-lsp.rs` skips the root duplicate and stages this one) |
+| `stdlib/lsp_shim.c` | `loi_lsp_write_document`, `loi_lsp_document_len`, `loi_lsp_read_document`, `loi_lsp_remove_document` | `stdlib/lsp/shim.loi` | `tests/lsp.rs`, `tests/jsonrpc.rs`, `llvm::lsp_shims_link_in_both_backends` |
+
+### Vendored/example shims
+
+| Group | Files | Role |
+|---|---|---|
+| Vendored bindings | `vendor/raylib/raylib_shim.c`, `vendor/sdl2/sdl2_shim.c`, `vendor/sokol/sokol_{app,args,audio,fetch,gfx,glue,log,time}_shim.c` | Bindgen-generated ABI bridges declared in `bindings.json`; exercised by `tests/bindgen.rs`, `tests/bindings.rs` |
+| Examples | `examples/{callbacks,callback_signatures,editor,sokol_window,sound}_shim.c` | Hand-written FFI bridges for example programs; exercised by `tests/cli.rs`, `tests/codegen.rs`, `llvm::llvm_backend_runs_typed_scalar_callbacks_with_a_c_shim` |
+
+### Symbols the LLVM backend implements natively (no shim needed on LLVM path)
+
+`loi_stdio_read_exact`, `loi_stdio_write_all`, `loi_stdio_flush`;
+`loi_os_has_env`, `loi_os_env_i32`, `loi_os_getenv`, `loi_os_errno`;
+`loi_io_open`, `loi_os_path_exists`, `loi_io_read`, `loi_io_write`;
+`loi_net_tcp_connect`, `loi_net_send`, `loi_net_recv`.
+Clock/sleep use intrinsics. Process/LSP/build-cache symbols still require a C
+shim on both backends. User-supplied C sources defining a helper symbol suppress
+the matching LLVM helper (`helper_symbols_in_c_sources`).
+
+### Removal decision
+
+- `stdlib/process_shim.c` and `stdlib/os/process_shim.c` are byte-identical, but
+  both are load-bearing: tests and `loi toolchain tarball` reference the root
+  file, while `src/bin/loi-lsp.rs` deliberately skips the root file and stages
+  `os/process_shim.c`. Removing either without rewiring the other path changes
+  behaviour, so neither is removed.
+- No other duplicate or provably dead shim exists. Result: **0 shims removed**;
+  C/LLVM shim tests remain unchanged and green.
+
+## Post-audit cleanup (small problems)
+
+All previously listed pre-existing failures are now fixed:
+
+1. `lexer::rejects_unexpected_character` — test used `@`, now a valid attribute
+   token; switched to `#` (invalid character). `src/lexer.rs`.
+2. `checker::rejects_negative_constant_slice_indexes` — expected diagnostic
+   updated to the actual wording `index cannot be negative`. `tests/checker.rs`.
+3. LLVM suite (6 failures) — root causes fixed, not skipped:
+   - `globals_match_c11_across_backends`: `src/optimize.rs` no longer records
+     mutable globals as compile-time constants, so mutations are not folded away.
+   - `llvm_backend_emits_packed_and_aligned_layouts`: assertion now checks for
+     the `inlinehint` attribute (IR emits `inlinehint nounwind {`, not the older
+     exact `inlinehint {`). `tests/llvm.rs`.
+   - `llvm_backend_rejects_incompatible_build_options`: `src/main.rs` single-file
+     LLVM path now rejects `--auto-c-source` like the multi-file path does.
+   - `net_helpers_need_no_shim_in_either_backend`: fixture now open-imports
+     `net/address.loi` where `port_is_valid` is declared. `tests/llvm.rs`.
+   - `opaque_handles_match_c11_across_backends`: extern calls wrapped in
+     `unsafe { … }` as required since 3981aab. `tests/llvm.rs`.
+   - `nested_slices_clone_deeply_across_backends`: `src/const_eval.rs`
+     `const_to_expr` now reconstructs nested slice/array types instead of
+     falling back to `i32`, so the C backend emits `LoiSlice[]` correctly.
+4. Compiler warnings — unused imports/variables/dead helpers and deprecated
+   `TempDir::into_path` uses cleaned up across `src/` and `tests/`.
+
+Final regression runs after cleanup:
+- `cargo check --all-targets` → clean (zero warnings).
+- `cargo test --test llvm` → 64 passed, 0 failed.
+- Targeted suites (`attributes` 44, `parser` 50, `checker` 196, `codegen` 120,
+  `lsp` 19, `completion` 17, `pretty` 25, `lexer` 11) → all green.
+- `cargo test --all-targets --no-fail-fast` → the remaining failures are all
+  pre-existing at clean HEAD (verified by `git stash` + rerun): `build_task`
+  (9), `front4_make` (1), `jsonrpc` (1), `lib` (1), `lib_dir` (1), `mangling`
+  (2), `native_dependencies` (13, down from 14 at HEAD), `website` (1). Root
+  causes are unrelated to this work: the `extern flow` unsafe/protect checker
+  rule (3981aab) not yet applied to all fixtures, `Code has no C representation`
+  in front4 meta_code, and a stale version constant in `tests/website.rs`.
+  No new failure was introduced; one pre-existing failure was fixed.

@@ -241,14 +241,6 @@ fn parse_lockfile(content: &str) -> Result<Lockfile> {
     })
 }
 
-fn escape_string(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
-}
-
 fn is_stdlib_package(name: &str) -> bool {
     matches!(
         name,

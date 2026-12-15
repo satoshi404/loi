@@ -14,7 +14,13 @@ pub fn optimize_program(program: &mut crate::ast::Program) {
     let mut evaluator = ConstEvaluator::new(&original);
     for item in &original.items {
         if let Item::Global(decl) = item {
-            let _ = evaluator.eval_global(decl);
+            // Mutable globals are initialized at runtime and can change between
+            // statements. Treating their initializer as a compile-time constant
+            // would let dead-branch elimination fold conditions that depend on
+            // mutations (e.g. `counter += 1; if counter != 1 { ... }`).
+            if !decl.mutable {
+                let _ = evaluator.eval_global(decl);
+            }
         }
     }
 

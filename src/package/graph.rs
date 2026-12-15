@@ -40,7 +40,7 @@ impl PackageGraph {
         }
 
         // Target-specific dependencies
-        for (target, target_deps) in &manifest.target {
+        for (_target, target_deps) in &manifest.target {
             for (name, spec) in &target_deps.dependencies {
                 graph.add_dependency(name, spec.clone(), false)?;
             }
@@ -122,7 +122,7 @@ impl PackageGraph {
     }
 
     /// Get direct dependencies of a package (from its manifest).
-    pub fn direct_dependencies(&self, name: &str) -> Vec<String> {
+    pub fn direct_dependencies(&self, _name: &str) -> Vec<String> {
         // This would be populated during resolution
         Vec::new()
     }
@@ -173,7 +173,7 @@ impl PackageGraph {
         visited: &mut HashSet<String>,
         rec_stack: &mut HashSet<String>,
         path: &mut Vec<String>,
-        cycles: &mut Vec<Vec<String>>,
+        _cycles: &mut Vec<Vec<String>>,
     ) {
         visited.insert(node.to_string());
         rec_stack.insert(node.to_string());

@@ -179,7 +179,7 @@ pub fn generate_llvm_ir_with_subset(
     checked_arithmetic: bool,
     target: LlvmTarget,
 ) -> Result<String, String> {
-    let mut expanded = crate::expand::expand_program(program).map_err(|errors| {
+    let expanded = crate::expand::expand_program(program).map_err(|errors| {
         let error = &errors[0];
         format!(
             "{}:{}: {}",
@@ -454,10 +454,6 @@ impl<'a> Emitter<'a> {
     fn size_ty(&self) -> Ty {
         self.target.size_ty()
     }
-    fn size_i(&self, value: i64) -> String {
-        format!("{} {value}", self.size_llvm())
-    }
-
     // --------------------------------------------------------------
     // Collection and validation
     // --------------------------------------------------------------

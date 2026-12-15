@@ -482,16 +482,11 @@ fn hash_dir(path: &Path, hasher: &mut impl Digest) -> Result<()> {
 pub struct RegistrySource {
     name: String,
     version: String,
-    registry_url: Option<String>,
 }
 
 impl RegistrySource {
     pub fn new(name: String, version: String) -> Self {
-        Self {
-            name,
-            version,
-            registry_url: None,
-        }
+        Self { name, version }
     }
 }
 

@@ -4,7 +4,6 @@
 //! taking/returning them by value, then builds the same Loi program with
 //! both backends and asserts identical output.
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -133,15 +132,14 @@ fn test_shape(
     c_funcs: &str,
     loi_externs: &str,
     loi_main: &str,
-    c_main: &str,
+    _c_main: &str,
 ) {
     if !has_tool("cc") || !has_tool("clang") {
         eprintln!("skipping {name}: cc/clang not available");
         return;
     }
 
-    let dir = tempfile::tempdir().unwrap().into_path();
-    let loi_bin = loi();
+    let dir = tempfile::tempdir().unwrap().keep();
 
     // Write C fixture
     let fixture_c = write_fixture(
@@ -493,7 +491,7 @@ fn ptr_return() {
         eprintln!("skipping ptr_return: cc/clang not available");
         return;
     }
-    let dir = tempfile::tempdir().unwrap().into_path();
+    let dir = tempfile::tempdir().unwrap().keep();
     let loi_bin = loi();
 
     let fixture_c = write_fixture(

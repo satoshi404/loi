@@ -82,13 +82,12 @@ fn is_float_literal(prefix: &str) -> bool {
 /// Check if we're in a type annotation context.
 fn type_annotation_context(
     tokens: &[Token],
-    source: &str,
+    _source: &str,
     line: usize,
     column: usize,
 ) -> Option<CompletionContext> {
     // Find the token at the cursor
     let token_idx = token_at(tokens, line, column)?;
-    let token = &tokens[token_idx];
 
     // Look backwards for a colon that's not part of `::`
     let mut idx = token_idx;

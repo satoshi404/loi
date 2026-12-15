@@ -11,9 +11,7 @@ use std::time::{Duration, Instant};
 use std::collections::{HashMap, HashSet};
 
 use loi::modules::{ItemBinding, ModuleExport, ModuleView, ResolutionContext};
-use loi::package::{
-    Lockfile, Manifest, PackageBuildConfig, PackageGraph, PackageManager, resolver::resolve,
-};
+use loi::package::{Lockfile, PackageGraph, resolver::resolve};
 use loi::{ColorChoice, ErrorFormat};
 
 mod help;
@@ -1933,7 +1931,6 @@ fn run_tests(paths: &[PathBuf]) {
         let _ = fs::remove_dir_all(&dir);
         let _ = fs::create_dir_all(&dir);
         let harness = dir.join("harness.loi");
-        let abs = file.canonicalize().unwrap_or_else(|_| file.clone());
         let mut content = String::new();
         // Built-in assertion helpers available to every test_ flow without imports.
         content.push_str("open flow assert\n    <- condition: bool\n    => i32\n{\n    if not condition {\n        print(\"assertion failed\\n\")\n        => 1\n    }\n    => 0\n}\n\n");
@@ -3723,7 +3720,6 @@ fn build_unity(
 
     let compiler = Tool::from_env("CC", "cc");
     let archiver = (kind == BuildKind::Library).then(|| Tool::from_env("AR", "ar"));
-    let profile_flag = profile.map(|p| p.cc_flag());
     let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
 
     // Write C source
@@ -4617,6 +4613,9 @@ fn build_llvm_source(
     if options.source_map.is_some() {
         reject("does not support '--source-map'");
     }
+    if options.auto_c_source {
+        reject("does not support '--auto-c-source'");
+    }
     // The LLVM backend shares the same persistent module interfaces as the C11
     // backend: the frontend stages are backend-independent.
     let (lib_dirs, package_build_config) =
@@ -5128,7 +5127,6 @@ fn build_source(
 
     let compiler = Tool::from_env("CC", "cc");
     let archiver = (kind == BuildKind::Library).then(|| Tool::from_env("AR", "ar"));
-    let profile_flag = profile.map(|p| p.cc_flag());
     let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
 
     // Unity build: emit single C file for all inputs (fast clean builds, no incremental)
