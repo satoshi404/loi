@@ -109,6 +109,64 @@ flow digit
 }
 
 #[test]
+fn fixed_arrays_are_first_class_values_in_c11() {
+    let source = r#"
+comptime flow pair
+    => [i32; 2]
+{
+    => [i32; 2: 8, 9]
+}
+
+P: [i32; 2] <- comptime pair()
+
+shape Pair [
+    items: [i32; 2]
+    total: i32
+]
+
+flow sum
+    <- xs: [i32; 3]
+    => i32
+{
+    => xs[0] + xs[1] + xs[2]
+}
+
+flow make
+    => [i32; 2]
+{
+    mut a: [i32; 2] <- [i32; 2: 1, 2]
+    a = [i32; 2: 3, 4]
+    => a
+}
+
+open flow main
+    => i32
+{
+    mut a: [i32; 2] <- [i32; 2: 1, 2]
+    a = [i32; 2: 3, 4]
+    a[1] = a[0] + 10
+    b <- make()
+    repeated <- [7; 3]
+    mut p <- Pair[ items: [i32; 2: 5, 6], total: 11 ]
+    p.items[0] = 9
+    printf("%d %d %d %d %d %d %d %d %d\n",
+        a[0], a[1], b[0], b[1], sum(repeated), p.items[0], len(a), P[0], P[1])
+    => 0
+}
+"#;
+    assert_eq!(
+        build_and_run(source, "fixed-arrays"),
+        "3 13 3 4 21 9 2 8 9\n"
+    );
+    let c = generated_c(source, "fixed-arrays-gen");
+    assert!(
+        c.contains("typedef struct { int32_t data[2]; } loi_arr_"),
+        "missing fixed-array value type:\n{c}"
+    );
+    assert_strict_c11(source, "fixed-arrays-strict");
+}
+
+#[test]
 fn mark_and_choice_constants_match_runtime_values() {
     let source = format!(
         r#"{}

@@ -4,7 +4,7 @@ use std::fmt;
 /// Evaluate a constant integer expression. Returns None if not a constant.
 fn const_int(expr: &crate::ast::Expr) -> Option<i128> {
     match &expr.kind {
-        crate::ast::ExprKind::Int(text) => parse_integer_literal(text),
+        crate::ast::ExprKind::Int(text) => crate::ast::parse_integer_literal(text),
         crate::ast::ExprKind::Unary {
             op: crate::ast::UnaryOp::Neg,
             operand,
@@ -77,20 +77,6 @@ fn const_int(expr: &crate::ast::Expr) -> Option<i128> {
         }
         _ => None,
     }
-}
-
-/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
-/// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
-fn parse_integer_literal(text: &str) -> Option<i128> {
-    let text = text.replace('_', "");
-    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-        (16, rest)
-    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-        (2, rest)
-    } else {
-        (10, text.as_str())
-    };
-    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

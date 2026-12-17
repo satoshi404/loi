@@ -8,7 +8,7 @@
 //! unsupported language features are rejected with a diagnostic instead of
 //! being lowered incorrectly.
 //!
-//! Slices use the C ABI layout `{ ptr, i64 }` (`void* data`, `size_t len`) and
+//! Slices use the C ABI layout `{ ptr, size_t }` (`void* data`, `size_t len`) and
 //! the same runtime contract as the C11 backend: a bump arena whose offset is
 //! saved and restored by `protect`, checked indexing and byte-wise printing.
 
@@ -52,6 +52,13 @@ impl LlvmTarget {
         matches!(self, Self::Target(t) if t.is_wasm32())
     }
 
+    pub fn is_windows(&self) -> bool {
+        match self {
+            Self::Native => cfg!(target_os = "windows"),
+            Self::Target(t) => t.os == "windows",
+        }
+    }
+
     fn pointer_width(&self) -> u32 {
         match self {
             Self::Native => if cfg!(target_pointer_width = "32") { 32 } else { 64 },
@@ -69,7 +76,8 @@ impl LlvmTarget {
         self.pointer_width()
     }
     pub fn long_llvm_ty(&self) -> &'static str {
-        if self.pointer_width() == 32 { "i32" } else { "i64" }
+        // C `long` is 32-bit on Windows (LLP64), even on x86_64.
+        if self.is_windows() { "i32" } else if self.pointer_width() == 32 { "i32" } else { "i64" }
     }
     pub fn ptr_int_llvm_ty(&self) -> &'static str {
         self.size_llvm_ty()
@@ -2278,7 +2286,7 @@ impl<'a> Emitter<'a> {
                 let element_size = self.element_size(&element)?;
                 let count = elements.len() as i64;
                 if count == 0 {
-                    return Ok("{ ptr null, i64 0 }".to_string());
+                    return Ok(format!("{{ ptr null, {} 0 }}", self.size_llvm()));
                 }
                 let slice = self.fresh("%slice.literal");
                 {
@@ -2387,7 +2395,12 @@ impl<'a> Emitter<'a> {
                     let length = self.fresh("%len");
                     self.current
                         .line(format!("{length} = extractvalue %LoiSlice {base_code}, 1"));
-                    return Ok(length);
+                    return Ok(self.widen_size_to_u64(&length));
+                }
+                if field == "len"
+                    && let Ty::Array(_, size) = base_ty
+                {
+                    return Ok(size.to_string());
                 }
                 let Ty::Named(name) = &base_ty else {
                     return Err("LLVM backend does not support field access".to_string());
@@ -2403,45 +2416,102 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Index { base, index } => {
                 let base_ty = self.infer(base, None)?;
-                let Ty::Slice(ref element) = base_ty else {
-                    return Err("LLVM backend: indexing requires a slice".to_string());
-                };
-                let base_code = self.gen_expr(base, Some(&base_ty))?;
-                let inferred = self.infer(index, Some(&self.size_ty()))?;
-                let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
-                let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
-                let element_size = self.element_size(element)?;
-                let pointer = self.fresh("%index.ptr");
-                {
-                    let sz = self.size_llvm();
-                    self.current.line(format!(
-                        "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, {sz} {index_code}, {sz} {element_size}, i64 {}, i64 {})",
-                        expr.span.line, expr.span.column
-                    ));
+                match &base_ty {
+                    Ty::Slice(element) => {
+                        let base_code = self.gen_expr(base, Some(&base_ty))?;
+                        let inferred = self.infer(index, Some(&self.size_ty()))?;
+                        let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
+                        let index_code =
+                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let element_size = self.element_size(element)?;
+                        let pointer = self.fresh("%index.ptr");
+                        {
+                            let sz = self.size_llvm();
+                            self.current.line(format!(
+                                "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, {sz} {index_code}, {sz} {element_size}, i64 {}, i64 {})",
+                                expr.span.line, expr.span.column
+                            ));
+                        }
+                        let llvm_element = self.llvm_type(element)?;
+                        let result = self.fresh("%index.load");
+                        self.current
+                            .line(format!("{result} = load {llvm_element}, ptr {pointer}"));
+                        Ok(result)
+                    }
+                    Ty::Array(element, size) => {
+                        let base_code = self.gen_expr(base, Some(&base_ty))?;
+                        let llvm = self.llvm_type(&base_ty)?;
+                        let array_ptr = self.fresh("%array.ptr");
+                        self.current.line(format!("{array_ptr} = alloca {llvm}"));
+                        self.current
+                            .line(format!("store {llvm} {base_code}, ptr {array_ptr}"));
+                        let inferred = self.infer(index, Some(&self.size_ty()))?;
+                        let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
+                        let index_code =
+                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let sz = self.size_llvm();
+                        let out_of_bounds = self.fresh("%array.oob");
+                        self.current.line(format!(
+                            "{out_of_bounds} = icmp uge {sz} {index_code}, {size}"
+                        ));
+                        self.checked_fail(&out_of_bounds, "array index out of bounds", expr.span);
+                        let pointer = self.fresh("%index.ptr");
+                        self.current.line(format!(
+                            "{pointer} = getelementptr {llvm}, ptr {array_ptr}, i64 0, {sz} {index_code}"
+                        ));
+                        let llvm_element = self.llvm_type(element)?;
+                        let result = self.fresh("%index.load");
+                        self.current
+                            .line(format!("{result} = load {llvm_element}, ptr {pointer}"));
+                        Ok(result)
+                    }
+                    other => Err(format!(
+                        "LLVM backend: indexing requires a slice or array, found '{other}'"
+                    )),
                 }
-                let llvm_element = self.llvm_type(element)?;
-                let result = self.fresh("%index.load");
-                self.current
-                    .line(format!("{result} = load {llvm_element}, ptr {pointer}"));
-                Ok(result)
             }
             ExprKind::Comptime(inner) => {
                 let value = self.const_expr_value(inner)?;
                 self.const_value_code(&value, expr.span)
             }
             ExprKind::ArrayLiteral { kind, .. } => {
+                let ty = self.infer(expr, expected)?.concretize();
+                let Ty::Array(element, size) = &ty else {
+                    return Err(format!(
+                        "LLVM backend expected an array literal type, found '{ty}'"
+                    ));
+                };
+                let llvm = self.llvm_type(&ty)?;
+                let element_ty = (**element).clone();
+                let element_llvm = self.llvm_type(&element_ty)?;
+                let mut value = "undef".to_string();
                 match kind {
-                    ArrayLiteralKind::Repeated(value, _) => self.gen_expr(value, expected),
+                    ArrayLiteralKind::Repeated(expr_value, _) => {
+                        let inferred = self.infer(expr_value, Some(&element_ty))?;
+                        let code = self.gen_expr(expr_value, Some(&element_ty))?;
+                        let code = self.coerce(&code, &inferred, &element_ty)?;
+                        for index in 0..*size {
+                            let next = self.fresh("%array");
+                            self.current.line(format!(
+                                "{next} = insertvalue {llvm} {value}, {element_llvm} {code}, {index}"
+                            ));
+                            value = next;
+                        }
+                    }
                     ArrayLiteralKind::Explicit(elements) => {
-                        // For array literals, we'd need to allocate and initialize
-                        // For now, just evaluate the first element as a placeholder
-                        if let Some(first) = elements.first() {
-                            self.gen_expr(first, expected)
-                        } else {
-                            Ok("/* empty array literal */ 0".to_string())
+                        for (index, item) in elements.iter().enumerate() {
+                            let inferred = self.infer(item, Some(&element_ty))?;
+                            let code = self.gen_expr(item, Some(&element_ty))?;
+                            let code = self.coerce(&code, &inferred, &element_ty)?;
+                            let next = self.fresh("%array");
+                            self.current.line(format!(
+                                "{next} = insertvalue {llvm} {value}, {element_llvm} {code}, {index}"
+                            ));
+                            value = next;
                         }
                     }
                 }
+                Ok(value)
             }
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 Err("quote/unquote must be expanded before LLVM generation".to_string())
@@ -2535,6 +2605,7 @@ impl<'a> Emitter<'a> {
                 }
                 Ok(slice)
             }
+            ConstValue::Array { .. } => self.const_scalar(value, &value.ty()),
             ConstValue::Slice { .. } => Err(format!(
                 "LLVM backend: compile-time slice value not supported at {span:?}"
             )),
@@ -2864,11 +2935,15 @@ impl<'a> Emitter<'a> {
                 let arg = args
                     .first()
                     .ok_or_else(|| "LLVM backend: 'len' requires a slice".to_string())?;
+                let arg_ty = self.infer(&arg.value, None)?;
+                if let Ty::Array(_, size) = arg_ty {
+                    return Ok(size.to_string());
+                }
                 let slice = self.gen_expr(&arg.value, None)?;
                 let length = self.fresh("%len");
                 self.current
                     .line(format!("{length} = extractvalue %LoiSlice {slice}, 1"));
-                Ok(length)
+                Ok(self.widen_size_to_u64(&length))
             }
             "view" => {
                 let source = args
@@ -3390,6 +3465,9 @@ impl<'a> Emitter<'a> {
             Ty::Named(name) if self.shapes.contains_key(name) => Ok(llvm_type_name(name)),
             Ty::Choice(name) => Ok(llvm_type_name(name)),
             Ty::Slice(_) => Ok("%LoiSlice".to_string()),
+            Ty::Array(element, size) => {
+                Ok(format!("[{size} x {}]", self.llvm_type(element)?))
+            }
             // Callback signatures are checked separately; the LLVM ABI is the
             // same opaque function pointer used by the C11 backend.
             Ty::Callback(_) => Ok("ptr".to_string()),
@@ -3415,6 +3493,9 @@ impl<'a> Emitter<'a> {
             Some(ConstValue::String(_)) => Ty::Slice(Box::new(Ty::U8)),
             Some(ConstValue::CStr(_)) => Ty::CStr,
             Some(ConstValue::Slice { element, .. }) => Ty::Slice(Box::new(element.clone())),
+            Some(ConstValue::Array { element, values }) => {
+                Ty::Array(Box::new(element.clone()), values.len() as u64)
+            }
             Some(ConstValue::Mark { name, .. }) => Ty::Mark(name.clone()),
             Some(ConstValue::Shape { name, .. }) => Ty::Named(name.clone()),
             Some(ConstValue::Choice { name, .. }) => Ty::Choice(name.clone()),
@@ -3654,6 +3735,7 @@ impl<'a> Emitter<'a> {
                 );
                 Ok((format!("ptr {array}"), vec![definition]))
             }
+            ConstValue::Array { .. } => Ok((self.const_scalar(value, ty)?, Vec::new())),
             ConstValue::Slice {
                 element,
                 values: items,
@@ -3814,6 +3896,19 @@ impl<'a> Emitter<'a> {
                 Ok(index.to_string())
             }
             ConstValue::Choice { .. } => self.const_choice(value, ty),
+            ConstValue::Array { element, values } => {
+                let element_llvm = self.llvm_type(element)?;
+                let items = values
+                    .iter()
+                    .map(|item| self.typed_const(item, element))
+                    .collect::<Result<Vec<_>, _>>()?;
+                if items.is_empty() {
+                    Ok("zeroinitializer".to_string())
+                } else {
+                    let _ = element_llvm;
+                    Ok(format!("[{}]", items.join(", ")))
+                }
+            }
             _ => Err("LLVM backend does not support this global initializer".to_string()),
         }
     }
@@ -3879,7 +3974,7 @@ impl<'a> Emitter<'a> {
     /// Evaluate a constant integer expression. Returns None if not a constant.
     fn const_int(expr: &crate::ast::Expr) -> Option<i128> {
         match &expr.kind {
-            crate::ast::ExprKind::Int(text) => Self::parse_integer_literal(text),
+            crate::ast::ExprKind::Int(text) => crate::ast::parse_integer_literal(text),
             crate::ast::ExprKind::Unary {
                 op: crate::ast::UnaryOp::Neg,
                 operand,
@@ -3954,21 +4049,6 @@ impl<'a> Emitter<'a> {
         }
     }
 
-    /// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
-    /// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
-    fn parse_integer_literal(text: &str) -> Option<i128> {
-        let text = text.replace('_', "");
-        let (radix, digits) =
-            if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-                (16, rest)
-            } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-                (2, rest)
-            } else {
-                (10, text.as_str())
-            };
-        i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
-    }
-
     fn shape_field(&self, name: &str, field: &str) -> Result<(usize, Ty), String> {
         let fields = self
             .shapes
@@ -3985,7 +4065,8 @@ impl<'a> Emitter<'a> {
         match ty {
             Ty::Bool => Ok("false".to_string()),
             Ty::F32 | Ty::F64 | Ty::FloatLiteral => Ok("0.0".to_string()),
-            Ty::Slice(_) => Ok("{ ptr null, i64 0 }".to_string()),
+            Ty::Slice(_) => Ok(format!("{{ ptr null, {} 0 }}", self.size_llvm())),
+            Ty::Array(_, _) => Ok("zeroinitializer".to_string()),
             Ty::Callback(_) | Ty::CStr | Ty::Opaque(_) | Ty::Ptr(_) => Ok("null".to_string()),
             Ty::Mark(_) => Ok("0".to_string()),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok("zeroinitializer".to_string()),
@@ -4012,11 +4093,18 @@ impl<'a> Emitter<'a> {
             Ty::I16 | Ty::U16 => (2, 2),
             Ty::I32 | Ty::U32 | Ty::IntLiteral | Ty::F32 | Ty::Mark(_) => (4, 4),
             Ty::I64 | Ty::U64 | Ty::F64 | Ty::FloatLiteral => (8, 8),
-            Ty::Opaque(_) => (8, 8),
-            Ty::CStr => (8, 8),
-            Ty::Callback(_) => (8, 8),
-            Ty::Ptr(_) => (8, 8),
-            Ty::Slice(_) => (16, 8),
+            Ty::Opaque(_) | Ty::CStr | Ty::Callback(_) | Ty::Ptr(_) => {
+                let pointer = (self.target.size_bits() / 8) as i64;
+                (pointer, pointer)
+            }
+            Ty::Slice(_) => {
+                let pointer = (self.target.size_bits() / 8) as i64;
+                (pointer * 2, pointer)
+            }
+            Ty::Array(element, size) => {
+                let (element_size, element_alignment) = self.value_layout(element, seen)?;
+                (element_size * *size as i64, element_alignment)
+            }
             Ty::Named(name) if self.shapes.contains_key(name) => {
                 if seen.iter().any(|entry| entry == name) {
                     return Err(format!(
@@ -4127,6 +4215,7 @@ impl<'a> Emitter<'a> {
     fn ty_contains_slice_seen(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
             Ty::Slice(_) => true,
+            Ty::Array(element, _) => self.ty_contains_slice_seen(element, seen),
             Ty::Named(name) if self.shapes.contains_key(name) && !seen.contains(name) => {
                 seen.push(name.clone());
                 let found = self.shapes.get(name).is_some_and(|fields| {
@@ -4155,6 +4244,7 @@ impl<'a> Emitter<'a> {
         out.push(ty.clone());
         match ty {
             Ty::Slice(element) => self.collect_clone_types(element, out),
+            Ty::Array(element, _) => self.collect_clone_types(element, out),
             Ty::Named(name) => {
                 if let Some(fields) = self.shapes.get(name) {
                     for (_, field) in fields {
@@ -4174,6 +4264,10 @@ impl<'a> Emitter<'a> {
             )),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok((
                 llvm_type_name(name),
+                "ptr %src, i64 %line, i64 %column".to_string(),
+            )),
+            Ty::Array(_, _) => Ok((
+                self.llvm_type(ty)?,
                 "ptr %src, i64 %line, i64 %column".to_string(),
             )),
             other => Err(format!(
@@ -4216,12 +4310,53 @@ impl<'a> Emitter<'a> {
             Ty::Slice(element) => {
                 let element_llvm = self.llvm_type(element)?;
                 let element_size = self.element_size(element)?;
+                let sz = self.size_llvm();
                 lines.push("%len = extractvalue %LoiSlice %src, 1".to_string());
                 lines.push(format!(
-                    "%result = call %LoiSlice @loi_alloc_slice(i64 %len, i64 {element_size}, i64 %line, i64 %column)"
+                    "%result = call %LoiSlice @loi_alloc_slice({sz} %len, {sz} {element_size}, i64 %line, i64 %column)"
                 ));
                 lines.push("%out = extractvalue %LoiSlice %result, 0".to_string());
                 lines.push("%in = extractvalue %LoiSlice %src, 0".to_string());
+                if self.ty_contains_slice(element) {
+                    let helper = self.clone_helper_name(element);
+                    lines.push(format!("%i = alloca {sz}"));
+                    lines.push(format!("store {sz} 0, ptr %i"));
+                    lines.push("br label %clone.cond".to_string());
+                    lines.push("clone.cond:".to_string());
+                    lines.push(format!("%at = load {sz}, ptr %i"));
+                    lines.push(format!("%more = icmp ult {sz} %at, %len"));
+                    lines.push("br i1 %more, label %clone.body, label %clone.end".to_string());
+                    lines.push("clone.body:".to_string());
+                    lines.push(format!(
+                        "%src.elem = getelementptr {element_llvm}, ptr %in, {sz} %at"
+                    ));
+                    lines.push(format!(
+                        "%dst.elem = getelementptr {element_llvm}, ptr %out, {sz} %at"
+                    ));
+                    let argument = if matches!(&**element, Ty::Slice(_)) {
+                        lines.push(format!("%value = load {element_llvm}, ptr %src.elem"));
+                        format!("{element_llvm} %value")
+                    } else {
+                        "ptr %src.elem".to_string()
+                    };
+                    lines.push(format!(
+                        "%cloned = call {element_llvm} @{helper}({argument}, i64 %line, i64 %column)"
+                    ));
+                    lines.push(format!("store {element_llvm} %cloned, ptr %dst.elem"));
+                    lines.push(format!("%next = add {sz} %at, 1"));
+                    lines.push(format!("store {sz} %next, ptr %i"));
+                    lines.push("br label %clone.cond".to_string());
+                    lines.push("clone.end:".to_string());
+                } else {
+                    lines.push(format!("%bytes = mul {sz} %len, {element_size}"));
+                    lines.push(format!("call ptr @memcpy(ptr %out, ptr %in, {sz} %bytes)"));
+                }
+                lines.push("ret %LoiSlice %result".to_string());
+            }
+            Ty::Array(element, size) => {
+                let llvm = self.llvm_type(ty)?;
+                let element_llvm = self.llvm_type(element)?;
+                lines.push(format!("%result = alloca {llvm}"));
                 if self.ty_contains_slice(element) {
                     let helper = self.clone_helper_name(element);
                     lines.push("%i = alloca i64".to_string());
@@ -4229,14 +4364,14 @@ impl<'a> Emitter<'a> {
                     lines.push("br label %clone.cond".to_string());
                     lines.push("clone.cond:".to_string());
                     lines.push("%at = load i64, ptr %i".to_string());
-                    lines.push("%more = icmp ult i64 %at, %len".to_string());
+                    lines.push(format!("%more = icmp ult i64 %at, {size}"));
                     lines.push("br i1 %more, label %clone.body, label %clone.end".to_string());
                     lines.push("clone.body:".to_string());
                     lines.push(format!(
-                        "%src.elem = getelementptr {element_llvm}, ptr %in, i64 %at"
+                        "%src.elem = getelementptr {element_llvm}, ptr %src, i64 %at"
                     ));
                     lines.push(format!(
-                        "%dst.elem = getelementptr {element_llvm}, ptr %out, i64 %at"
+                        "%dst.elem = getelementptr {element_llvm}, ptr %result, i64 %at"
                     ));
                     let argument = if matches!(&**element, Ty::Slice(_)) {
                         lines.push(format!("%value = load {element_llvm}, ptr %src.elem"));
@@ -4253,10 +4388,11 @@ impl<'a> Emitter<'a> {
                     lines.push("br label %clone.cond".to_string());
                     lines.push("clone.end:".to_string());
                 } else {
-                    lines.push("%bytes = mul i64 %len, ".to_string() + &element_size.to_string());
-                    lines.push("call ptr @memcpy(ptr %out, ptr %in, i64 %bytes)".to_string());
+                    lines.push(format!("%value = load {llvm}, ptr %src"));
+                    lines.push(format!("store {llvm} %value, ptr %result"));
                 }
-                lines.push("ret %LoiSlice %result".to_string());
+                lines.push(format!("%done = load {llvm}, ptr %result"));
+                lines.push(format!("ret {llvm} %done"));
             }
             Ty::Named(name) => {
                 let llvm = self.llvm_type(ty)?;
@@ -4880,6 +5016,7 @@ impl<'a> Emitter<'a> {
         out.push(ty.clone());
         match ty {
             Ty::Slice(element) => self.collect_cmp_types(element, ord, out),
+            Ty::Array(element, _) => self.collect_cmp_types(element, ord, out),
             Ty::Named(name) => {
                 if let Some(fields) = self.shapes.get(name) {
                     for (_, field) in fields {
@@ -5007,6 +5144,9 @@ impl<'a> Emitter<'a> {
             Ty::Slice(element) => {
                 self.cmp_slice_definition(&mut out, &mut counter, element, ord)?
             }
+            Ty::Array(element, size) => {
+                self.cmp_array_definition(&mut out, &mut counter, &llvm, element, *size, ord)?
+            }
             Ty::Named(shape) => {
                 let fields = self
                     .shapes
@@ -5070,6 +5210,56 @@ impl<'a> Emitter<'a> {
         Ok(out.join("\n"))
     }
 
+    fn cmp_array_definition(
+        &self,
+        out: &mut Vec<String>,
+        counter: &mut usize,
+        llvm: &str,
+        element: &Ty,
+        size: u64,
+        ord: bool,
+    ) -> Result<String, String> {
+        if ord {
+            for index in 0..size {
+                let left = Self::cmp_fresh(counter, "%cmp.a");
+                let right = Self::cmp_fresh(counter, "%cmp.b");
+                out.push(format!("{left} = extractvalue {llvm} %loi_a, {index}"));
+                out.push(format!("{right} = extractvalue {llvm} %loi_b, {index}"));
+                let value = self.cmp_value(out, counter, element, true, &left, &right)?;
+                let different = Self::cmp_fresh(counter, "%cmp.different");
+                let return_label = Self::cmp_label(counter, "cmp.array.return");
+                let next_label = Self::cmp_label(counter, "cmp.array.next");
+                out.push(format!("{different} = icmp ne i32 {value}, 0"));
+                out.push(format!(
+                    "br i1 {different}, label %{return_label}, label %{next_label}"
+                ));
+                out.push(format!("{return_label}:"));
+                out.push(format!("ret i32 {value}"));
+                out.push(format!("{next_label}:"));
+            }
+            Ok("0".to_string())
+        } else {
+            let mut accumulated: Option<String> = None;
+            for index in 0..size {
+                let left = Self::cmp_fresh(counter, "%cmp.a");
+                let right = Self::cmp_fresh(counter, "%cmp.b");
+                out.push(format!("{left} = extractvalue {llvm} %loi_a, {index}"));
+                out.push(format!("{right} = extractvalue {llvm} %loi_b, {index}"));
+                let equal =
+                    self.cmp_value(out, counter, element, false, &left, &right)?;
+                accumulated = Some(match accumulated {
+                    None => equal,
+                    Some(previous) => {
+                        let combined = Self::cmp_fresh(counter, "%cmp.and");
+                        out.push(format!("{combined} = and i1 {previous}, {equal}"));
+                        combined
+                    }
+                });
+            }
+            Ok(accumulated.unwrap_or_else(|| "true".to_string()))
+        }
+    }
+
     fn cmp_slice_definition(
         &self,
         out: &mut Vec<String>,
@@ -5078,6 +5268,7 @@ impl<'a> Emitter<'a> {
         ord: bool,
     ) -> Result<String, String> {
         let element_llvm = self.llvm_type(element)?;
+        let sz = self.size_llvm();
         let left_data = Self::cmp_fresh(counter, "%cmp.left.data");
         let right_data = Self::cmp_fresh(counter, "%cmp.right.data");
         let left_len = Self::cmp_fresh(counter, "%cmp.left.len");
@@ -5089,15 +5280,15 @@ impl<'a> Emitter<'a> {
         let false_label = Self::cmp_label(counter, "cmp.slice.false");
         let count = if ord {
             let less = Self::cmp_fresh(counter, "%cmp.shorter");
-            out.push(format!("{less} = icmp ult i64 {left_len}, {right_len}"));
+            out.push(format!("{less} = icmp ult {sz} {left_len}, {right_len}"));
             let select = Self::cmp_fresh(counter, "%cmp.count");
             out.push(format!(
-                "{select} = select i1 {less}, i64 {left_len}, i64 {right_len}"
+                "{select} = select i1 {less}, {sz} {left_len}, {sz} {right_len}"
             ));
             select
         } else {
             let same = Self::cmp_fresh(counter, "%cmp.same.len");
-            out.push(format!("{same} = icmp eq i64 {left_len}, {right_len}"));
+            out.push(format!("{same} = icmp eq {sz} {left_len}, {right_len}"));
             let loop_label = Self::cmp_label(counter, "cmp.slice.loop");
             out.push(format!(
                 "br i1 {same}, label %{loop_label}, label %{false_label}"
@@ -5108,8 +5299,8 @@ impl<'a> Emitter<'a> {
             left_len.clone()
         };
         let index_ptr = Self::cmp_fresh(counter, "%cmp.index");
-        out.push(format!("{index_ptr} = alloca i64"));
-        out.push(format!("store i64 0, ptr {index_ptr}"));
+        out.push(format!("{index_ptr} = alloca {sz}"));
+        out.push(format!("store {sz} 0, ptr {index_ptr}"));
         let cond_label = Self::cmp_label(counter, "cmp.slice.cond");
         out.push(format!("br label %{cond_label}"));
         out.push(format!("{cond_label}:"));
@@ -5117,8 +5308,8 @@ impl<'a> Emitter<'a> {
         let more = Self::cmp_fresh(counter, "%cmp.more");
         let body_label = Self::cmp_label(counter, "cmp.slice.body");
         let done_label = Self::cmp_label(counter, "cmp.slice.done");
-        out.push(format!("{at} = load i64, ptr {index_ptr}"));
-        out.push(format!("{more} = icmp ult i64 {at}, {count}"));
+        out.push(format!("{at} = load {sz}, ptr {index_ptr}"));
+        out.push(format!("{more} = icmp ult {sz} {at}, {count}"));
         out.push(format!(
             "br i1 {more}, label %{body_label}, label %{done_label}"
         ));
@@ -5128,10 +5319,10 @@ impl<'a> Emitter<'a> {
         let left_element = Self::cmp_fresh(counter, "%cmp.left.value");
         let right_element = Self::cmp_fresh(counter, "%cmp.right.value");
         out.push(format!(
-            "{left_element_ptr} = getelementptr {element_llvm}, ptr {left_data}, i64 {at}"
+            "{left_element_ptr} = getelementptr {element_llvm}, ptr {left_data}, {sz} {at}"
         ));
         out.push(format!(
-            "{right_element_ptr} = getelementptr {element_llvm}, ptr {right_data}, i64 {at}"
+            "{right_element_ptr} = getelementptr {element_llvm}, ptr {right_data}, {sz} {at}"
         ));
         out.push(format!(
             "{left_element} = load {element_llvm}, ptr {left_element_ptr}"
@@ -5154,12 +5345,20 @@ impl<'a> Emitter<'a> {
         }
         out.push(format!("{next_label}:"));
         let next = Self::cmp_fresh(counter, "%cmp.next");
-        out.push(format!("{next} = add i64 {at}, 1"));
-        out.push(format!("store i64 {next}, ptr {index_ptr}"));
+        out.push(format!("{next} = add {sz} {at}, 1"));
+        out.push(format!("store {sz} {next}, ptr {index_ptr}"));
         out.push(format!("br label %{cond_label}"));
         out.push(format!("{done_label}:"));
         if ord {
-            self.native_cmp_value(out, counter, &Ty::U64, true, &left_len, &right_len)
+            if sz == "i64" {
+                self.native_cmp_value(out, counter, &Ty::U64, true, &left_len, &right_len)
+            } else {
+                let left64 = Self::cmp_fresh(counter, "%cmp.left.len64");
+                let right64 = Self::cmp_fresh(counter, "%cmp.right.len64");
+                out.push(format!("{left64} = zext {sz} {left_len} to i64"));
+                out.push(format!("{right64} = zext {sz} {right_len} to i64"));
+                self.native_cmp_value(out, counter, &Ty::U64, true, &left64, &right64)
+            }
         } else {
             Ok("true".to_string())
         }
@@ -5647,12 +5846,13 @@ impl<'a> Emitter<'a> {
         let len = args.len();
         let slice_data = self.fresh("%varargs.slice.data");
         let slice = self.fresh("%varargs.slice");
-        if len == 0 {
+                        if len == 0 {
+            let sz = self.size_llvm();
             self.current.line(format!(
                 "{slice_data} = insertvalue %LoiSlice undef, ptr null, 0"
             ));
             self.current.line(format!(
-                "{slice} = insertvalue %LoiSlice {slice_data}, i64 0, 1"
+                "{slice} = insertvalue %LoiSlice {slice_data}, {sz} 0, 1"
             ));
             return Ok(slice);
         }
@@ -5673,8 +5873,9 @@ impl<'a> Emitter<'a> {
         self.current.line(format!(
             "{slice_data} = insertvalue %LoiSlice undef, ptr {array}, 0"
         ));
+        let sz = self.size_llvm();
         self.current.line(format!(
-            "{slice} = insertvalue %LoiSlice {slice_data}, i64 {len}, 1"
+            "{slice} = insertvalue %LoiSlice {slice_data}, {sz} {len}, 1"
         ));
         Ok(slice)
     }
@@ -5689,9 +5890,10 @@ impl<'a> Emitter<'a> {
         let left = self.gen_expr(left, None)?;
         let right = self.gen_expr(right, None)?;
         let element_size = self.element_size_of(&elem_ty)? as i64;
+        let sz = self.size_llvm();
         let result = self.fresh("%slice.concat");
         self.current.line(format!(
-            "{result} = call %LoiSlice @loi_slice_concat(%LoiSlice {left}, %LoiSlice {right}, i64 {element_size}, i64 {}, i64 {})",
+            "{result} = call %LoiSlice @loi_slice_concat(%LoiSlice {left}, %LoiSlice {right}, {sz} {element_size}, i64 {}, i64 {})",
             span.line, span.column
         ));
         Ok(result)
@@ -5705,11 +5907,14 @@ impl<'a> Emitter<'a> {
         span: Span,
     ) -> Result<String, String> {
         let slice = self.gen_expr(slice, None)?;
-        let count = self.gen_expr(count, None)?;
+        let count_ty = self.infer(count, Some(&self.size_ty()))?;
+        let count_code = self.gen_expr(count, Some(&self.size_ty()))?;
+        let count_code = self.coerce(&count_code, &count_ty, &self.size_ty())?;
         let element_size = self.element_size_of(&elem_ty)? as i64;
+        let sz = self.size_llvm();
         let result = self.fresh("%slice.repeat");
         self.current.line(format!(
-            "{result} = call %LoiSlice @loi_slice_repeat(%LoiSlice {slice}, i64 {count}, i64 {element_size}, i64 {}, i64 {})",
+            "{result} = call %LoiSlice @loi_slice_repeat(%LoiSlice {slice}, {sz} {count_code}, {sz} {element_size}, i64 {}, i64 {})",
             span.line, span.column
         ));
         Ok(result)
@@ -5933,7 +6138,7 @@ impl<'a> Emitter<'a> {
                     return Ok(Ty::Choice(name.to_string()));
                 }
                 let base_ty = self.infer(base, None)?.concretize();
-                if field == "len" && matches!(base_ty, Ty::Slice(_)) {
+                if field == "len" && matches!(base_ty, Ty::Slice(_) | Ty::Array(_, _)) {
                     return Ok(Ty::U64);
                 }
                 if let Ty::Choice(choice) = &base_ty {
@@ -5955,19 +6160,29 @@ impl<'a> Emitter<'a> {
                 Ok(self.shape_field(&name, field)?.1)
             }
             ExprKind::Index { base, .. } => match self.infer(base, None)? {
-                Ty::Slice(element) => Ok(*element),
-                _ => Err("LLVM backend: indexing requires a slice".to_string()),
+                Ty::Slice(element) | Ty::Array(element, _) => Ok(*element),
+                _ => Err("LLVM backend: indexing requires a slice or array".to_string()),
             },
             ExprKind::Comptime(inner) => Ok(self.infer(inner, None)?.concretize()),
-            ExprKind::ArrayLiteral { kind, .. } => match kind {
-                ArrayLiteralKind::Repeated(value, _) => self.infer(value, expected),
-                ArrayLiteralKind::Explicit(elements) => {
-                    if let Some(first) = elements.first() {
-                        self.infer(first, expected)
-                    } else {
-                        Ok(Ty::Error)
-                    }
+            ExprKind::ArrayLiteral { element_type, kind } => match kind {
+                ArrayLiteralKind::Repeated(value, size) => {
+                    let element = match expected {
+                        Some(Ty::Array(element, _)) => (**element).clone(),
+                        _ => self.infer(value, expected)?.concretize(),
+                    };
+                    let size = Self::const_int(size).unwrap_or(0) as u64;
+                    Ok(Ty::Array(Box::new(element), size))
                 }
+                ArrayLiteralKind::Explicit(elements) => match element_type {
+                    Some(ty) => self.ast_type(ty),
+                    None => {
+                        let element = match elements.first() {
+                            Some(first) => self.infer(first, expected)?.concretize(),
+                            None => Ty::I32,
+                        };
+                        Ok(Ty::Array(Box::new(element), elements.len() as u64))
+                    }
+                },
             },
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 Err("quote/unquote must be expanded before LLVM inference".to_string())
@@ -6030,23 +6245,47 @@ impl<'a> Emitter<'a> {
             }
             ExprKind::Index { base, index } => {
                 let base_ty = self.infer(base, None)?;
-                let Ty::Slice(ref element) = base_ty else {
-                    return Err("LLVM backend: indexing requires a slice".to_string());
-                };
-                let base_code = self.gen_expr(base, Some(&base_ty))?;
-                let inferred = self.infer(index, Some(&self.size_ty()))?;
-                let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
-                let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
-                let element_size = self.element_size(element)?;
-                let pointer = self.fresh("%place.ptr");
-                {
-                    let sz = self.size_llvm();
-                    self.current.line(format!(
-                        "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, {sz} {index_code}, {sz} {element_size}, i64 {}, i64 {})",
-                        expr.span.line, expr.span.column
-                    ));
+                match &base_ty {
+                    Ty::Slice(element) => {
+                        let base_code = self.gen_expr(base, Some(&base_ty))?;
+                        let inferred = self.infer(index, Some(&self.size_ty()))?;
+                        let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
+                        let index_code =
+                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let element_size = self.element_size(element)?;
+                        let pointer = self.fresh("%place.ptr");
+                        {
+                            let sz = self.size_llvm();
+                            self.current.line(format!(
+                                "{pointer} = call ptr @loi_index(%LoiSlice {base_code}, {sz} {index_code}, {sz} {element_size}, i64 {}, i64 {})",
+                                expr.span.line, expr.span.column
+                            ));
+                        }
+                        Ok((pointer, element.as_ref().clone()))
+                    }
+                    Ty::Array(element, size) => {
+                        let (base_ptr, _) = self.gen_place(base)?;
+                        let inferred = self.infer(index, Some(&self.size_ty()))?;
+                        let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
+                        let index_code =
+                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let sz = self.size_llvm();
+                        let out_of_bounds = self.fresh("%array.oob");
+                        self.current.line(format!(
+                            "{out_of_bounds} = icmp uge {sz} {index_code}, {size}"
+                        ));
+                        self.checked_fail(&out_of_bounds, "array index out of bounds", expr.span);
+                        let pointer = self.fresh("%place.ptr");
+                        let llvm = self.llvm_type(&base_ty)?;
+                        self.current.line(format!(
+                            "{pointer} = getelementptr {llvm}, ptr {base_ptr}, i64 0, {sz} {index_code}"
+                        ));
+                        Ok((pointer, element.as_ref().clone()))
+                    }
+                    other => Err(format!(
+                        "LLVM backend: indexing requires a slice or array, found '{other}'"
+                    )),
                 }
-                Ok((pointer, element.as_ref().clone()))
             }
             ExprKind::Member { base, field } => {
                 let base_ty = self.infer(base, None)?.concretize();
@@ -6144,6 +6383,19 @@ impl<'a> Emitter<'a> {
         self.current
             .line(format!("{result} = load {value}, ptr {pointer}"));
         result
+    }
+
+    /// Slice lengths are pointer-sized in the IR, while the Loi surface type of
+    /// `len(x)` / `x.len` is `u64`. Widen on 32-bit targets.
+    fn widen_size_to_u64(&mut self, value: &str) -> String {
+        if self.size_llvm() == "i32" {
+            let widened = self.fresh("%len64");
+            self.current
+                .line(format!("{widened} = zext i32 {value} to i64"));
+            widened
+        } else {
+            value.to_string()
+        }
     }
 
     fn push_block(&mut self, label: String) {
@@ -6450,7 +6702,7 @@ declare double @strtod(ptr, ptr)
 fn loi_sleep_ms_helper(sz: &str, lg: &str) -> String {
     let mut s = String::from(
         r#"
-%LoiTimespec = type { i64, i64 }
+%LoiTimespec = type { i64, __LG__ }
 
 declare i32 @nanosleep(ptr, ptr)
 
@@ -6463,13 +6715,14 @@ setup:
   %ms64 = sext i32 %millis to i64
   %seconds = sdiv i64 %ms64, 1000
   %remainder = srem i64 %ms64, 1000
-  %nanos = mul i64 %remainder, 1000000
+  %nanos64 = mul i64 %remainder, 1000000
+__NANOS_CONVERT__
   %request = alloca %LoiTimespec, align 8
   %remaining = alloca %LoiTimespec, align 8
   %sec_ptr = getelementptr %LoiTimespec, ptr %request, i32 0, i32 0
   store i64 %seconds, ptr %sec_ptr, align 8
   %nsec_ptr = getelementptr %LoiTimespec, ptr %request, i32 0, i32 1
-  store i64 %nanos, ptr %nsec_ptr, align 8
+  store __LG__ %nanos, ptr %nsec_ptr
   br label %loop
 
 loop:
@@ -6481,9 +6734,9 @@ resume:
   %rest_sec_ptr = getelementptr %LoiTimespec, ptr %remaining, i32 0, i32 0
   %rest_sec = load i64, ptr %rest_sec_ptr, align 8
   %rest_nsec_ptr = getelementptr %LoiTimespec, ptr %remaining, i32 0, i32 1
-  %rest_nsec = load i64, ptr %rest_nsec_ptr, align 8
+  %rest_nsec = load __LG__, ptr %rest_nsec_ptr
   store i64 %rest_sec, ptr %sec_ptr, align 8
-  store i64 %rest_nsec, ptr %nsec_ptr, align 8
+  store __LG__ %rest_nsec, ptr %nsec_ptr
   br label %loop
 
 done:
@@ -6491,7 +6744,15 @@ done:
 }
 "#,
     );
-    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    s = s.replace("__SZ__", sz).replace("__LG__", lg);
+    if lg == "i32" {
+        s = s.replace(
+            "__NANOS_CONVERT__",
+            "  %nanos = trunc i64 %nanos64 to i32",
+        );
+    } else {
+        s = s.replace("__NANOS_CONVERT__", "  %nanos = add i64 %nanos64, 0");
+    }
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
@@ -6513,7 +6774,7 @@ const LLVM_STDIO_HELPERS: &[&str] = &[
 fn loi_stdio_helpers(sz: &str, lg: &str) -> String {
     let mut s = String::from(
         r#"
-declare i64 @fread(ptr, i64, i64, ptr)
+declare __SZ__ @fread(ptr, __SZ__, __SZ__, ptr)
 declare i32 @fflush(ptr)
 
 define __SZ__ @loi_stdio_read_exact(ptr %data_ptr) {
@@ -6691,27 +6952,27 @@ entry:
   %name_data = extractvalue %LoiSlice %name, 0
   %data_len = extractvalue %LoiSlice %data, 1
   %data_data = extractvalue %LoiSlice %data, 0
-  %name_nonempty = icmp ne i64 %name_len, 0
+  %name_nonempty = icmp ne __SZ__ %name_len, 0
   %name_missing = icmp eq ptr %name_data, null
   %bad_name = and i1 %name_nonempty, %name_missing
   br i1 %bad_name, label %invalid, label %allocate
 
 allocate:
-  %key_size = add i64 %name_len, 1
-  %key = call ptr @malloc(i64 %key_size)
+  %key_size = add __SZ__ %name_len, 1
+  %key = call ptr @malloc(__SZ__ %key_size)
   %alloc_failed = icmp eq ptr %key, null
   br i1 %alloc_failed, label %invalid, label %copy_key
 
 copy_key:
-  %nonempty = icmp ne i64 %name_len, 0
+  %nonempty = icmp ne __SZ__ %name_len, 0
   br i1 %nonempty, label %copy_bytes, label %terminate
 
 copy_bytes:
-  %copied = call ptr @memcpy(ptr %key, ptr %name_data, i64 %name_len)
+  %copied = call ptr @memcpy(ptr %key, ptr %name_data, __SZ__ %name_len)
   br label %terminate
 
 terminate:
-  %end = getelementptr i8, ptr %key, i64 %name_len
+  %end = getelementptr i8, ptr %key, __SZ__ %name_len
   store i8 0, ptr %end
   %value = call ptr @getenv(ptr %key)
   call void @free(ptr %key)
@@ -6720,8 +6981,8 @@ terminate:
 
 length:
   %full = call __SZ__ @strlen(ptr %value)
-  %fits = icmp ult i64 %full, %data_len
-  %count = select i1 %fits, i64 %full, i64 %data_len
+  %fits = icmp ult __SZ__ %full, %data_len
+  %count = select i1 %fits, __SZ__ %full, __SZ__ %data_len
   %has_bytes = icmp ne __SZ__ %count, 0
   br i1 %has_bytes, label %check_data, label %done
 
@@ -6734,7 +6995,7 @@ copy_value:
   br label %done
 
 done:
-  ret i64 %full
+__ENV_DONE_RETURN__
 
 invalid:
   ret i64 -1
@@ -6761,6 +7022,12 @@ bionic_call:
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+        s = s.replace(
+            "__ENV_DONE_RETURN__",
+            "  %full64 = zext i32 %full to i64\n  ret i64 %full64",
+        );
+    } else {
+        s = s.replace("__ENV_DONE_RETURN__", "  ret i64 %full");
     }
     s
 }
@@ -6781,8 +7048,8 @@ fn loi_file_helpers(sz: &str, lg: &str) -> String {
         r#"
 declare i32 @open(ptr, i32, ...)
 declare i32 @access(ptr, i32)
-declare i64 @read(i32, ptr, i64)
-declare i64 @write(i32, ptr, i64)
+declare __SZ__ @read(i32, ptr, __SZ__)
+declare __SZ__ @write(i32, ptr, __SZ__)
 
 define i32 @loi_io_open(ptr %path, i32 %write) {
 entry:
@@ -6807,7 +7074,7 @@ define i1 @loi_os_path_exists(%LoiSlice %path) {
 entry:
   %len = extractvalue %LoiSlice %path, 1
   %data = extractvalue %LoiSlice %path, 0
-  %empty = icmp eq i64 %len, 0
+  %empty = icmp eq __SZ__ %len, 0
   br i1 %empty, label %absent, label %check_data
 
 check_data:
@@ -6815,14 +7082,14 @@ check_data:
   br i1 %missing, label %absent, label %copy
 
 copy:
-  %size = add i64 %len, 1
-  %buffer = call ptr @malloc(i64 %size)
+  %size = add __SZ__ %len, 1
+  %buffer = call ptr @malloc(__SZ__ %size)
   %alloc_failed = icmp eq ptr %buffer, null
   br i1 %alloc_failed, label %absent, label %memcpy
 
 memcpy:
-  %copied = call ptr @memcpy(ptr %buffer, ptr %data, i64 %len)
-  %end = getelementptr i8, ptr %buffer, i64 %len
+  %copied = call ptr @memcpy(ptr %buffer, ptr %data, __SZ__ %len)
+  %end = getelementptr i8, ptr %buffer, __SZ__ %len
   store i8 0, ptr %end
   %status = call i32 @access(ptr %buffer, i32 0)
   call void @free(ptr %buffer)
@@ -6845,7 +7112,7 @@ entry:
 check_data:
   %len = extractvalue %LoiSlice %data, 1
   %buffer = extractvalue %LoiSlice %data, 0
-  %has_data = icmp ne i64 %len, 0
+  %has_data = icmp ne __SZ__ %len, 0
   %missing = icmp eq ptr %buffer, null
   %invalid_buffer = and i1 %has_data, %missing
   br i1 %invalid_buffer, label %invalid, label %loop
@@ -6854,28 +7121,28 @@ invalid:
   ret i64 -1
 
 loop:
-  %total = phi i64 [ 0, %check_data ], [ %next, %got ]
-  %remaining = sub i64 %len, %total
-  %complete = icmp eq i64 %remaining, 0
+  %total = phi __SZ__ [ 0, %check_data ], [ %next, %got ]
+  %remaining = sub __SZ__ %len, %total
+  %complete = icmp eq __SZ__ %remaining, 0
   br i1 %complete, label %done, label %read
 
 read:
-  %dest = getelementptr i8, ptr %buffer, i64 %total
-  %got_bytes = call i64 @read(i32 %fd, ptr %dest, i64 %remaining)
-  %stalled = icmp slt i64 %got_bytes, 1
+  %dest = getelementptr i8, ptr %buffer, __SZ__ %total
+  %got_bytes = call __SZ__ @read(i32 %fd, ptr %dest, __SZ__ %remaining)
+  %stalled = icmp slt __SZ__ %got_bytes, 1
   br i1 %stalled, label %check_error, label %got
 
 check_error:
-  %negative = icmp slt i64 %got_bytes, 0
+  %negative = icmp slt __SZ__ %got_bytes, 0
   br i1 %negative, label %invalid, label %done
 
 got:
-  %next = add i64 %total, %got_bytes
+  %next = add __SZ__ %total, %got_bytes
   br label %loop
 
 done:
-  %result = phi i64 [ %total, %loop ], [ %total, %check_error ]
-  ret i64 %result
+  %result = phi __SZ__ [ %total, %loop ], [ %total, %check_error ]
+__IO_READ_DONE_RETURN__
 }
 
 define i64 @loi_io_write(i32 %fd, %LoiSlice %data) {
@@ -6886,7 +7153,7 @@ entry:
 check_data:
   %len = extractvalue %LoiSlice %data, 1
   %buffer = extractvalue %LoiSlice %data, 0
-  %has_data = icmp ne i64 %len, 0
+  %has_data = icmp ne __SZ__ %len, 0
   %missing = icmp eq ptr %buffer, null
   %invalid_buffer = and i1 %has_data, %missing
   br i1 %invalid_buffer, label %invalid, label %loop
@@ -6895,35 +7162,51 @@ invalid:
   ret i64 -1
 
 loop:
-  %total = phi i64 [ 0, %check_data ], [ %next, %got ]
-  %remaining = sub i64 %len, %total
-  %complete = icmp eq i64 %remaining, 0
+  %total = phi __SZ__ [ 0, %check_data ], [ %next, %got ]
+  %remaining = sub __SZ__ %len, %total
+  %complete = icmp eq __SZ__ %remaining, 0
   br i1 %complete, label %done, label %write
 
 write:
-  %source = getelementptr i8, ptr %buffer, i64 %total
-  %put_bytes = call i64 @write(i32 %fd, ptr %source, i64 %remaining)
-  %stalled = icmp slt i64 %put_bytes, 1
+  %source = getelementptr i8, ptr %buffer, __SZ__ %total
+  %put_bytes = call __SZ__ @write(i32 %fd, ptr %source, __SZ__ %remaining)
+  %stalled = icmp slt __SZ__ %put_bytes, 1
   br i1 %stalled, label %check_error_write, label %got
 
 check_error_write:
-  %negative = icmp slt i64 %put_bytes, 0
+  %negative = icmp slt __SZ__ %put_bytes, 0
   br i1 %negative, label %invalid, label %done
 
 got:
-  %next = add i64 %total, %put_bytes
+  %next = add __SZ__ %total, %put_bytes
   br label %loop
 
 done:
-  %result = phi i64 [ %total, %loop ], [ %total, %check_error_write ]
-  ret i64 %result
+  %result = phi __SZ__ [ %total, %loop ], [ %total, %check_error_write ]
+__IO_WRITE_DONE_RETURN__
 }
 "#,
     );
-    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    s = s.replace("__SZ__", sz).replace("__LG__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+        s = s.replace(
+            "__ENV_DONE_RETURN__",
+            "  %full64 = zext i32 %full to i64\n  ret i64 %full64",
+        );
+        s = s.replace(
+            "__IO_READ_DONE_RETURN__",
+            "  %result64 = zext i32 %result to i64\n  ret i64 %result64",
+        );
+        s = s.replace(
+            "__IO_WRITE_DONE_RETURN__",
+            "  %result64 = zext i32 %result to i64\n  ret i64 %result64",
+        );
+    } else {
+        s = s.replace("__ENV_DONE_RETURN__", "  ret i64 %full");
+        s = s.replace("__IO_READ_DONE_RETURN__", "  ret i64 %result");
+        s = s.replace("__IO_WRITE_DONE_RETURN__", "  ret i64 %result");
     }
     s
 }
@@ -6957,8 +7240,8 @@ declare i32 @socket(i32, i32, i32)
 declare i32 @connect(ptr, ptr, i32)
 declare i32 @htons(i32)
 declare i32 @inet_addr(ptr)
-declare i64 @send(i32, ptr, i64, i32)
-declare i64 @recv(i32, ptr, i64, i32)
+declare __SZ__ @send(i32, ptr, __SZ__, i32)
+declare __SZ__ @recv(i32, ptr, __SZ__, i32)
 
 define i32 @loi_net_tcp_connect(ptr %host, i32 %port) {
 entry:
@@ -7020,8 +7303,8 @@ check_data:
   br i1 %bad_buffer, label %fail, label %send
 
 send:
-  %written = call i64 @send(i32 %fd, ptr %buffer, __SZ__ %len, i32 0)
-  ret i64 %written
+  %written = call __SZ__ @send(i32 %fd, ptr %buffer, __SZ__ %len, i32 0)
+__NET_SEND_RETURN__
 
 fail:
   ret i64 -1
@@ -7042,8 +7325,8 @@ check_data:
   br i1 %bad_buffer, label %fail, label %recv
 
 recv:
-  %received = call i64 @recv(i32 %fd, ptr %buffer, __SZ__ %len, i32 0)
-  ret i64 %received
+  %received = call __SZ__ @recv(i32 %fd, ptr %buffer, __SZ__ %len, i32 0)
+__NET_RECV_RETURN__
 
 fail:
   ret i64 -1
@@ -7054,6 +7337,17 @@ fail:
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+        s = s.replace(
+            "__NET_SEND_RETURN__",
+            "  %written64 = sext i32 %written to i64\n  ret i64 %written64",
+        );
+        s = s.replace(
+            "__NET_RECV_RETURN__",
+            "  %received64 = sext i32 %received to i64\n  ret i64 %received64",
+        );
+    } else {
+        s = s.replace("__NET_SEND_RETURN__", "  ret i64 %written");
+        s = s.replace("__NET_RECV_RETURN__", "  ret i64 %received");
     }
     s
 }
@@ -7119,7 +7413,7 @@ grown_ok:
 append:
   %append_buf = load ptr, ptr %buf
   %append_len = load __SZ__, ptr %len
-  %slot = getelementptr inbounds i8, ptr %append_buf, i64 %append_len
+  %slot = getelementptr inbounds i8, ptr %append_buf, __SZ__ %append_len
   %byte = trunc i32 %ch to i8
   store i8 %byte, ptr %slot
   %next_len = add __SZ__ %append_len, 1
@@ -7140,7 +7434,7 @@ strip_cr:
 last_byte:
   %final_buf = load ptr, ptr %buf
   %last_index = sub __SZ__ %final_len, 1
-  %last_ptr = getelementptr inbounds i8, ptr %final_buf, i64 %last_index
+  %last_ptr = getelementptr inbounds i8, ptr %final_buf, __SZ__ %last_index
   %last = load i8, ptr %last_ptr
   %is_cr = icmp eq i8 %last, 13
   br i1 %is_cr, label %shorten, label %copy
@@ -7189,6 +7483,10 @@ fail_error:
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+        s = s.replace(
+            "icmp ugt i32 %cur_cap, 9223372036854775807",
+            "icmp ugt i32 %cur_cap, 2147483647",
+        );
     }
     s
 }
@@ -7260,8 +7558,8 @@ seek_end:
   br i1 %seek_failed, label %fail_read, label %tell
 
 tell:
-  %end = call i64 @ftell(ptr %file)
-  %invalid = icmp slt i64 %end, 0
+  %end = call __SZ__ @ftell(ptr %file)
+  %invalid = icmp slt __SZ__ %end, 0
   br i1 %invalid, label %fail_read, label %rewind
 
 rewind:
@@ -7270,14 +7568,14 @@ rewind:
   br i1 %reset_failed, label %fail_read, label %allocate
 
 allocate:
-  %memory = call ptr @loi_alloc(i64 %end, i64 %line, i64 %column)
+  %memory = call ptr @loi_alloc(__SZ__ %end, i64 %line, i64 %column)
   %with_data = insertvalue %LoiSlice undef, ptr %memory, 0
-  %slice = insertvalue %LoiSlice %with_data, i64 %end, 1
+  %slice = insertvalue %LoiSlice %with_data, __SZ__ %end, 1
   %nonempty = icmp ne __SZ__ %end, 0
   br i1 %nonempty, label %read, label %close
 
 read:
-  %got = call __SZ__ @fread(ptr %memory, __SZ__ 1, i64 %end, ptr %file)
+  %got = call __SZ__ @fread(ptr %memory, __SZ__ 1, __SZ__ %end, ptr %file)
   %short = icmp ne __SZ__ %got, %end
   br i1 %short, label %fail_read, label %close
 
@@ -7436,6 +7734,10 @@ fail_error:
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+        s = s.replace(
+            "icmp ugt i32 %cur_cap, 9223372036854775807",
+            "icmp ugt i32 %cur_cap, 2147483647",
+        );
     }
     s
 }
@@ -7921,6 +8223,7 @@ ok:
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
+        s = s.replace("mul i32 %next.capacity, 24", "mul i32 %next.capacity, 12");
     }
     s
 }

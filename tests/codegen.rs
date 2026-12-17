@@ -624,6 +624,39 @@ fn generated_source_map_contains_entries() {
 }
 
 #[test]
+fn generated_source_map_lines_match_their_annotations() {
+    let source = "flow sum\n    <- xs: [i32; 2]\n    => i32\n{\n    mut total: i32 <- 0\n    total = xs[0] + xs[1]\n    => total\n}\n\nopen flow main\n    => i32\n{\n    a <- [i32; 2: 1, 2]\n    => sum(<- a)\n}\n";
+    let tokens = tokenize(source, "<test>").expect("source should lex");
+    let program = parse(tokens).expect("source should parse");
+    let dir = std::env::temp_dir().join(format!("loi-test-map-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir should be creatable");
+    let map_path = dir.join("test.map");
+    let c = generate_c(&program, Some(map_path.as_path())).expect("source should generate C");
+    let map_content = std::fs::read_to_string(&map_path).expect("source map should exist");
+    let c_lines: Vec<&str> = c.lines().collect();
+    let field = |line: &str, key: &str| -> usize {
+        let marker = format!("\"{key}\":");
+        let start = line.find(&marker).unwrap_or_else(|| panic!("missing {key}: {line}"))
+            + marker.len();
+        let rest = &line[start..];
+        let end = rest.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(rest.len());
+        rest[..end].parse().expect("numeric source map field")
+    };
+    for line in map_content.lines().filter(|line| !line.is_empty()) {
+        let c_line = field(line, "c_line");
+        let loi_line = field(line, "loi_line");
+        let text = c_lines
+            .get(c_line - 1)
+            .unwrap_or_else(|| panic!("c_line {c_line} is outside generated C"));
+        assert!(
+            text.contains(&format!("// loi:{loi_line}:")),
+            "source map c_line {c_line} points to `{text}`, expected loi line {loi_line}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn generated_strings_slices_len_and_globals() {
     let c = generated(
         "GREETING: [u8] <- \"hi\"\n\nLIMIT: i32 <- 3\n\nflow greet\n    => u64\n{\n    => GREETING.len\n}\n\nflow same\n    <- a: [u8]\n    <- b: [u8]\n    => bool\n{\n    => a == b\n}\n\nflow values\n    => i32\n{\n    xs <- [1, 2, 3]\n    => len(xs) as i32 + xs.len as i32\n}\n",
@@ -1028,6 +1061,21 @@ int main(void) {
 }
 "#;
     compile_and_run("zeroed", &c, harness);
+}
+
+#[test]
+fn compiled_pointers_cover_addr_of_deref_offset_and_casts() {
+    let source = "shape Point [\n    x: i32\n    y: i32\n]\n\nflow exercise\n    => i32\n{\n    mut a: [i32; 3] <- [i32; 3: 10, 20, 30]\n    mut pt: Point <- zeroed<Point>()\n    mut total: i32 <- 0\n    unsafe {\n        mut p: ptr<i32> <- ptr_null<i32>()\n        p = addr_of(a[1])\n        total = total + deref(p)\n        deref(p) = 25\n        total = total + a[1]\n        p = ptr_offset(p, 1)\n        total = total + deref(p)\n        p = ptr_offset(p, -2)\n        total = total + deref(p)\n        if ptr_is_null(ptr_null<i32>()) {\n            total = total + 100\n        }\n        if ptr_is_null(p) == false {\n            total = total + 1\n        }\n        q <- addr_of(pt)\n        deref(q).x = 7\n        p = ptr_offset(addr_of(a[0]), 2)\n        total = total + deref(p) + deref(q).x\n        s <- \"hi\"\n        c <- s as cstr\n        r <- c as ptr<u8>\n        total = total + (deref(r) as i32)\n    }\n    => total\n}\n";
+    let c = generated(source);
+    assert_strict_c11("pointers", &c);
+    assert_sanitizers_compile("pointers", &c);
+    let harness = r#"
+int main(void) {
+    if (loi_fn_exercise() != 327) return 70;
+    return 0;
+}
+"#;
+    compile_and_run("pointers", &c, harness);
 }
 
 #[test]

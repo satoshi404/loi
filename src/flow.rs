@@ -453,6 +453,9 @@ pub struct FlowSummary {
     /// The function itself, or a function it calls, declares `protect flow`
     /// (or `comptime protect flow`) and therefore needs a protected region.
     pub requires_protect: bool,
+    /// The function itself, or a function it calls, declares
+    /// `comptime protect flow` and therefore needs the comptime arena.
+    pub requires_comptime_protect: bool,
     /// The function itself, or a function it calls, declares `unsafe flow`.
     /// This is independent from `requires_protect`.
     pub requires_unsafe: bool,

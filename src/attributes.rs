@@ -196,6 +196,7 @@ impl Target {
     /// The native C ABI family for by-value records, when one is known.
     pub fn abi_arch(&self) -> Option<crate::abi::Arch> {
         match self.arch.as_str() {
+            "x86_64" if self.os == "windows" => Some(crate::abi::Arch::X86_64Windows),
             "x86_64" => Some(crate::abi::Arch::X86_64),
             "aarch64" => Some(crate::abi::Arch::Aarch64),
             _ => None,

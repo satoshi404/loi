@@ -1530,7 +1530,7 @@ fn parses_modifier_combinations_in_any_order() {
     let both_reversed = function(&program, "both_reversed");
     assert!(both_reversed.protect && both_reversed.unsafe_);
     let generate = function(&program, "generate");
-    assert!(generate.comptime_protect && !generate.comptime);
+    assert!(generate.comptime_protect && generate.comptime);
     let generate_unsafe = function(&program, "generate_unsafe");
     assert!(generate_unsafe.comptime_protect && generate_unsafe.unsafe_);
 }

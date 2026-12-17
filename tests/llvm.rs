@@ -58,6 +58,311 @@ fn write_program(dir: &Path, source: &str) -> PathBuf {
 }
 
 #[test]
+fn llvm_lowers_fixed_arrays_as_values() {
+    let source = r#"flow sum
+    <- xs: [i32; 2]
+    => i32
+{
+    => xs[0] + xs[1]
+}
+
+flow make
+    => [i32; 2]
+{
+    mut a: [i32; 2] <- [i32; 2: 3, 4]
+    => a
+}
+
+open flow main
+    => i32
+{
+    mut a: [i32; 2] <- [i32; 2: 1, 2]
+    a = make()
+    a[1] = a[0] + 10
+    b <- [7; 2]
+    printf("%d %d %d %d %d\n", a[0], a[1], sum(b), len(a), make()[0])
+    => 0
+}
+"#;
+    let dir = test_dir("fixed-arrays");
+    let input = write_program(&dir, source);
+    let ir_path = dir.join("program.ll");
+    let c_path = dir.join("program.c");
+
+    let output = Command::new(loi())
+        .arg("gen")
+        .arg(&input)
+        .arg("-o")
+        .arg(&c_path)
+        .arg("--emit-llvm-ir")
+        .arg(&ir_path)
+        .output()
+        .expect("loi should run");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(
+        output.status.success(),
+        "loi gen --emit-llvm-ir failed for fixed arrays: {stderr}"
+    );
+    let ir = fs::read_to_string(&ir_path).expect("LLVM IR file should be written");
+    assert!(
+        ir.contains("[2 x i32]"),
+        "missing first-class fixed array type:\n{ir}"
+    );
+    assert!(
+        ir.contains("insertvalue [2 x i32]"),
+        "fixed array literal was not built as a value:\n{ir}"
+    );
+    assert!(
+        ir.contains("icmp uge"),
+        "fixed array indexing has no bounds check:\n{ir}"
+    );
+
+    if has_tool("clang") {
+        let exe = dir.join("program");
+        let build = Command::new(loi())
+            .arg("build")
+            .arg(&input)
+            .arg("--backend")
+            .arg("llvm")
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("loi should run");
+        assert!(
+            build.status.success(),
+            "LLVM build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = Command::new(&exe).output().expect("program should run");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "3 13 14 2 3\n");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn llvm_lowers_raw_pointer_operations() {
+    let source = r#"shape Point [
+    x: i32
+    y: i32
+]
+
+open flow main
+    => i32
+{
+    mut a: [i32; 3] <- [i32; 3: 10, 20, 30]
+    mut pt: Point <- zeroed<Point>()
+    mut total: i32 <- 0
+    unsafe {
+        mut p: ptr<i32> <- ptr_null<i32>()
+        p = addr_of(a[1])
+        total = total + deref(p)
+        deref(p) = 25
+        p = ptr_offset(p, -1)
+        total = total + a[0]
+        q <- addr_of(pt)
+        deref(q).x = 7
+        n <- p as u64
+        r <- n as ptr<i32>
+        printf("%d %d %d\n", total, deref(r), deref(q).x)
+        => 0
+    }
+}
+"#;
+    let dir = test_dir("pointers");
+    let input = write_program(&dir, source);
+    let ir_path = dir.join("program.ll");
+    let c_path = dir.join("program.c");
+
+    let output = Command::new(loi())
+        .arg("gen")
+        .arg(&input)
+        .arg("-o")
+        .arg(&c_path)
+        .arg("--emit-llvm-ir")
+        .arg(&ir_path)
+        .output()
+        .expect("loi should run");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(
+        output.status.success(),
+        "loi gen --emit-llvm-ir failed for pointers: {stderr}"
+    );
+    let ir = fs::read_to_string(&ir_path).expect("LLVM IR file should be written");
+    for needle in [
+        "ptrtoint ptr",
+        "inttoptr i64",
+        "icmp eq ptr",
+        "getelementptr i32",
+        "load i32, ptr",
+        "store i32",
+    ] {
+        assert!(ir.contains(needle), "missing pointer lowering `{needle}`:\n{ir}");
+    }
+    if has_tool("clang") {
+        let exe = dir.join("program");
+        let build = Command::new(loi())
+            .arg("build")
+            .arg(&input)
+            .arg("--backend")
+            .arg("llvm")
+            .arg("-o")
+            .arg(&exe)
+            .output()
+            .expect("loi should run");
+        assert!(
+            build.status.success(),
+            "LLVM build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+        let run = Command::new(&exe).output().expect("program should run");
+        assert_eq!(String::from_utf8_lossy(&run.stdout), "30 10 7\n");
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn llvm_gen_honors_an_explicit_target() {
+    let source = r#"open flow main
+    => i32
+{
+    protect {
+        xs: [i32] <- [1, 2, 3]
+        mut total: i32 <- 0
+        for <- value in xs {
+            total = total + value
+        }
+        unsafe {
+            p <- addr_of(total)
+            n <- p as u64
+            q <- n as ptr<i32>
+            printf("%d\n", deref(q))
+        }
+    }
+    => 0
+}
+"#;
+    let dir = test_dir("target-wasm32");
+    let input = write_program(&dir, source);
+    let ir_path = dir.join("program.ll");
+    let c_path = dir.join("program.c");
+    let output = Command::new(loi())
+        .arg("gen")
+        .arg(&input)
+        .arg("-o")
+        .arg(&c_path)
+        .arg("--emit-llvm-ir")
+        .arg(&ir_path)
+        .arg("--target")
+        .arg("wasm32-wasi")
+        .output()
+        .expect("loi should run");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(output.status.success(), "loi gen --target failed: {stderr}");
+    let ir = fs::read_to_string(&ir_path).expect("LLVM IR file should be written");
+    assert!(
+        ir.contains("target triple = \"wasm32-unknown-wasi\""),
+        "gen ignored the requested target triple:\n{ir}"
+    );
+    assert!(
+        ir.contains("%LoiSlice = type { ptr, i32 }"),
+        "wasm32 slice length must be pointer-sized:\n{ir}"
+    );
+    assert!(
+        !ir.contains("{ ptr null, i64 0 }"),
+        "wasm32 slice constants must use an i32 length:\n{ir}"
+    );
+    if has_tool("clang") {
+        let object = dir.join("program.o");
+        let compile = Command::new("clang")
+            .arg("--target=wasm32")
+            .arg("-c")
+            .arg(&ir_path)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .expect("clang should run");
+        assert!(
+            compile.status.success(),
+            "wasm32 IR failed clang verification: {}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn llvm_wasm32_slice_and_io_helpers_use_32bit_sizes() {
+    let source = r#"import os
+
+open flow main => i32 {
+    protect {
+        a: [i32] <- [1, 2]
+        b: [i32] <- [1, 2]
+        if a == b {
+            print("eq\n")
+        }
+        c <- a + b
+        d <- [7; 3]
+        e <- clone(c)
+        line <- read_line()
+        data <- read_file("missing.txt")
+        values <- os::env("PATH")
+        sleep_ms(1)
+        print_int(len(d) as i32 + len(e) as i32 + len(line) as i32 + len(data) as i32 + len(values) as i32)
+        print("\n")
+    }
+    => 0
+}
+"#;
+    let dir = test_dir("target-wasm32-helpers");
+    let input = write_program(&dir, source);
+    let ir_path = dir.join("program.ll");
+    let c_path = dir.join("program.c");
+    let stdlib = Path::new(env!("CARGO_MANIFEST_DIR")).join("stdlib");
+    let output = Command::new(loi())
+        .arg("gen")
+        .arg(&input)
+        .arg("-o")
+        .arg(&c_path)
+        .arg("--emit-llvm-ir")
+        .arg(&ir_path)
+        .arg("--target")
+        .arg("wasm32-wasi")
+        .arg("--stdlib-dir")
+        .arg(&stdlib)
+        .output()
+        .expect("loi should run");
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    assert!(output.status.success(), "loi gen --target failed: {stderr}");
+    let ir = fs::read_to_string(&ir_path).expect("LLVM IR file should be written");
+    assert!(
+        ir.contains("%LoiSlice = type { ptr, i32 }"),
+        "wasm32 slice length must be pointer-sized:\n{ir}"
+    );
+    assert!(
+        !ir.contains("i64 %append_len") && !ir.contains("i64 %last_index"),
+        "read_line GEP indices must use the target size type:\n{ir}"
+    );
+    if has_tool("clang") {
+        let object = dir.join("program.o");
+        let compile = Command::new("clang")
+            .arg("--target=wasm32")
+            .arg("-c")
+            .arg(&ir_path)
+            .arg("-o")
+            .arg(&object)
+            .output()
+            .expect("clang should run");
+        assert!(
+            compile.status.success(),
+            "wasm32 helper IR failed clang verification: {}",
+            String::from_utf8_lossy(&compile.stderr)
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn emit_llvm_ir_writes_valid_llvm_text() {
     let dir = test_dir("emit-ir");
     let input = write_program(&dir, PROGRAM);
@@ -2953,6 +3258,12 @@ fn llvm_backend_rejects_incompatible_build_options() {
         );
     }
 
+    if !has_tool("clang") {
+        eprintln!("skipping LLVM multi-file build: clang is not installed");
+        let _ = fs::remove_dir_all(&dir);
+        return;
+    }
+
     // Multi-file builds are now supported; test with distinct files that
     // reference each other to ensure they are compiled and linked correctly.
     let helper_path = dir.join("helper.loi");
@@ -3120,6 +3431,10 @@ fn llvm_matches_c11_arithmetic_traps() {
 // AUD-015: LLVM must match C11 for the i64 boundary literal.
 #[test]
 fn llvm_matches_c11_for_large_negative_i64_literal() {
+    if !has_tool("clang") {
+        eprintln!("skipping LLVM differential test: clang is not installed");
+        return;
+    }
     let source = "flow main {\n    x: i64 <- -9223372036854775808\n    print_int(x)\n}\n";
     let dir = test_dir("negative-i64-min");
     let input = write_program(&dir, source);
@@ -3184,6 +3499,10 @@ fn llvm_matches_c11_for_large_negative_i64_literal() {
 // identical results in both backends.
 #[test]
 fn comptime_expressions_match_c11_across_backends() {
+    if !has_tool("clang") {
+        eprintln!("skipping LLVM differential test: clang is not installed");
+        return;
+    }
     let source = "comptime flow double\n    <- x: i32\n    => i32\n{\n    => x * 2\n}\n\ncomptime flow triple\n    <- x: f64\n    => f64\n{\n    => x * 3.0\n}\n\nopen flow main\n    => i32\n{\n    print_int(double(21))\n    print_int(triple(7.0) as i32)\n    print_int(double(0))\n    => 0\n}\n";
     let dir = test_dir("comptime-expressions");
     let input = write_program(&dir, source);

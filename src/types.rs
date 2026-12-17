@@ -10,7 +10,7 @@
 use std::fmt;
 
 /// A resolved Loi type.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Ty {
     I8,
     I16,
@@ -69,7 +69,7 @@ pub enum Ty {
 /// The fixed `(i32, i32) => i32` signature keeps the historical spelling
 /// `callback` in diagnostics and the historical C typedef `LoiCallback`. Other
 /// signatures get a structural display and a distinct, guarded C typedef.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CallbackSig {
     pub params: Vec<Ty>,
     pub result: Box<Ty>,

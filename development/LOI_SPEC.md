@@ -763,19 +763,20 @@ identifiers, not keywords, and an unknown name is a parse error.
 
 **Status:** implemented. The parser, AST, pretty-printer and type system accept the three forms; `src/expand.rs` validates placement and expands splices through the pure const evaluator. The C11 backend and the preferred LLVM backend lower the expanded program. Positive and negative tests cover parsing, formatting, expansion, placement errors and value-kind errors; `examples/code_as_value.loi` is the realistic two-caller template. Remaining limitations are recorded in `FRICTION.md`.
 
-### 5.2 Pointers — none (question 2)
+### 5.2 Pointers — raw `ptr<T>` with an authorization boundary (question 2)
 
-**Decision:** Loi has no general-purpose pointers, no address-of (`&expr`), no dereference (`*p`), no `*T` and no `nil`. `&` exists only as the bitwise AND operator.
+**Decision:** Loi has a raw, nullable, typed pointer `ptr<T>` for FFI and low-level code. Pointer memory operations require `unsafe` or `protect`; the compiler checks that boundary and the pointer type, and adds no hidden runtime checks inside it.
 
-- The core invariant is one owner and one live name; an address-of operator creates a second name for the same address and would either violate that invariant or require a lifetime system the language does not have.
-- Read-only access is already expressed by `<-`, by a slice `[T]`, or by reading a local. These are checked, scoped views, not storable addresses.
-- Cyclic and shared structures use handles/indices (5.5).
-- Absent values are explicit: a `present`/`valid` flag inside a shape, or a documented sentinel index such as `NO_NODE`. There is no null.
-- Foreign pointers are represented only at the FFI boundary, as `opaque` handles (`void *`) or `cstr` (`const char *`); they never enter ordinary Loi values and cannot be dereferenced.
+- `addr_of(place)`, `deref(p)` (read/write place), `ptr_offset(p, n)`, `ptr_null<T>()`, `zeroed<ptr<T>>()` (and `zeroed` of a composite that contains a pointer) and casts to `ptr<T>` require `unsafe` or `protect`, and are rejected in `pure flow`. `ptr_is_null(p)` is safe; casts from a pointer to an integer, `opaque` or `cstr` are safe observation.
+- **Policy inside `unsafe`/`protect`:** there are no null, bounds, offset-range, alignment or lifetime checks. Null dereference, out-of-range pointer arithmetic, misaligned access and use after free are C undefined behavior and LLVM undefined behavior; the programmer owns these invariants.
+- Ownership, moves and bounds checks do not follow pointers. A write through `deref` can bypass the ownership and mutability rules for that memory; keep pointer use short and local, and use slices, `<-` views or handles for ordinary storage.
+- `&` remains only bitwise AND; address-of is `addr_of`, not `&expr`. There is no `*T` type syntax and no `nil` literal; null pointers come from `ptr_null<T>()`, `zeroed`, casts or FFI, and are inspected with `ptr_is_null`.
+- Cyclic and shared structures use handles/indices (5.5). Absent values use an explicit `present`/`valid` flag or a documented sentinel index such as `NO_NODE`.
+- Foreign pointers with no element type use `opaque` (`void *`) or `cstr` (`const char *`). Typed foreign pointers can use `ptr<T>` across `extern flow` boundaries, subject to the same authorization rules.
 
-**Why:** adding pointers would give Loi two competing memory models. The features that need them (graphs, optional values, foreign calls) have simpler representations that preserve single ownership.
+**Why:** low-level interop and pointer algorithms need direct addresses, but Loi's safe model keeps one owner and one live name. Restricting raw pointers to an explicit authorization boundary keeps the safe language free of alias and lifetime reasoning without pretending that `unsafe` code is checked.
 
-**Status:** general pointers remain absent. The FFI surface (`opaque`, `cstr`, `extern flow`, generated shims) is implemented; see 4.9.
+**Status:** implemented in parser, checker, C11 and LLVM; the policy above was fixed in the Phase 2 audit (2026-12-17, `development/DECISIONS.md`). The FFI surface (`opaque`, `cstr`, `extern flow`, generated shims) is implemented; see 4.9.
 
 ### 5.3 Default visibility — `sealed` (question 3)
 

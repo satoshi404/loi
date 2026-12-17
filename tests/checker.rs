@@ -1993,6 +1993,33 @@ fn comptime_flows_are_pure() {
 }
 
 #[test]
+fn comptime_protect_flows_reject_escaping_allocations() {
+    assert_message(
+        "comptime protect flow generate\n    => [i32]\n{\n    mut xs: [i32] <- [i32: 0, 0]\n    alloc(-> xs, i32, 2)\n    => xs\n}\n\nflow main\n    => i32\n{\n    mut out: [i32] <- [i32: 0, 0]\n    protect {\n        out = generate()\n    }\n    => out[0]\n}\n",
+        "value allocated inside 'protect' escapes the block",
+    );
+}
+
+#[test]
+fn comptime_protect_arena_has_a_memory_limit() {
+    assert_message(
+        "comptime protect flow generate\n    <- n: i32\n    => i32\n{\n    mut xs: [i32] <- [i32: 0]\n    alloc(-> xs, i32, n)\n    => 0\n}\n\nG: i32 <- comptime generate(1000001)\n",
+        "comptime protect arena exceeded its memory limit",
+    );
+}
+
+#[test]
+fn comptime_protect_flows_allow_a_temporary_arena() {
+    assert_clean(
+        "comptime protect flow generate\n    <- n: i32\n    => i32\n{\n    mut r: i32 <- 0\n    protect {\n        mut xs: [i32] <- [i32: 0, 0, 0, 0]\n        alloc(-> xs, i32, n)\n        r = 7\n    }\n    unsafe {\n    }\n    => r\n}\n\nG: i32 <- comptime generate(4)\n",
+    );
+    assert_message(
+        "comptime flow bad\n    => i32\n{\n    mut xs: [i32] <- [i32: 0, 0]\n    alloc(-> xs, i32, 2)\n    => 0\n}\n",
+        "'alloc' is not allowed in a comptime flow",
+    );
+}
+
+#[test]
 fn comptime_expressions_must_be_constant() {
     assert_message(
         "G: i32 <- comptime read_file(\"x\")\n",
@@ -2797,6 +2824,41 @@ fn protect_unsafe_flow_requires_both_contexts() {
 }
 
 #[test]
+fn unsafe_requirement_propagates_transitively_to_callers() {
+    assert_message(
+        "unsafe flow operation_c {}\n\nflow operation_b {\n    unsafe {\n        operation_c()\n    }\n}\n\nflow operation_a {\n    operation_b()\n}\n\nflow main {\n    operation_a()\n}\n",
+        "flow 'operation_b' requires an explicit 'unsafe' block",
+    );
+    assert_message(
+        "unsafe flow operation_c {}\n\nflow operation_b {\n    unsafe {\n        operation_c()\n    }\n}\n\nflow operation_a {\n    operation_b()\n}\n\nflow main {\n    operation_a()\n}\n",
+        "flow 'operation_a' requires an explicit 'unsafe' block",
+    );
+    assert_message(
+        "unsafe flow operation_b {}\n\nflow operation_a {\n    operation_b()\n}\n\nflow main {\n    unsafe {\n        operation_a()\n    }\n}\n",
+        "flow 'operation_b' requires an explicit 'unsafe' block",
+    );
+    // A caller that opens the unsafe block itself satisfies the whole chain.
+    assert_clean(
+        "unsafe flow operation_c {}\n\nflow operation_b {\n    unsafe {\n        operation_c()\n    }\n}\n\nflow operation_a {\n    unsafe {\n        operation_b()\n    }\n}\n\nflow main {\n    unsafe {\n        operation_a()\n    }\n}\n",
+    );
+}
+
+#[test]
+fn protect_requirement_propagates_transitively_to_callers() {
+    assert_message(
+        "protect flow allocate {}\n\nflow helper {\n    protect {\n        allocate()\n    }\n}\n\nflow main {\n    helper()\n}\n",
+        "flow 'helper' requires a 'protect' context",
+    );
+    assert_message(
+        "protect flow allocate {}\n\nflow helper {\n    protect {\n        allocate()\n    }\n}\n\nflow main {\n    unsafe {\n        helper()\n    }\n}\n",
+        "flow 'helper' requires a 'protect' context",
+    );
+    assert_clean(
+        "protect flow allocate {}\n\nflow helper {\n    protect {\n        allocate()\n    }\n}\n\nflow main {\n    protect {\n        helper()\n    }\n}\n",
+    );
+}
+
+#[test]
 fn a_plain_flow_requires_no_extra_authorization() {
     assert_clean(
         "flow plain {}\n\nflow main {\n    plain()\n    protect {\n        plain()\n    }\n    unsafe {\n        plain()\n    }\n}\n",
@@ -2824,6 +2886,125 @@ fn zeroed_is_a_typed_zero_value_intrinsic() {
     assert_message(
         "flow main => i32 {\n    p <- zeroed<ptr<i32>>()\n    => 0\n}\n",
         "zeroed of a pointer requires an 'unsafe' or 'protect' block",
+    );
+    // A composite that owns a raw-pointer field is also pointer-creating.
+    assert_message(
+        "shape Holder [\n    p: ptr<i32>\n]\n\nflow main => i32 {\n    h <- zeroed<Holder>()\n    => 0\n}\n",
+        "zeroed of a pointer requires an 'unsafe' or 'protect' block",
+    );
+    assert_clean(
+        "shape Holder [\n    p: ptr<i32>\n]\n\nflow main => i32 {\n    unsafe {\n        h <- zeroed<Holder>()\n        if ptr_is_null(h.p) {\n            => 1\n        }\n    }\n    => 0\n}\n",
+    );
+}
+
+#[test]
+fn casting_a_pointer_from_an_address_or_integer_requires_authorization() {
+    assert_message(
+        "flow main => i32 {\n    s <- \"hi\"\n    p <- s as cstr\n    q <- p as ptr<u8>\n    => 0\n}\n",
+        "converting to a pointer requires an 'unsafe' or 'protect' block",
+    );
+    assert_message(
+        "flow main => i32 {\n    n <- 5 as u64\n    q <- n as ptr<i32>\n    => 0\n}\n",
+        "converting to a pointer requires an 'unsafe' or 'protect' block",
+    );
+    assert_message(
+        "opaque Handle\n\nflow main => i32 {\n    h <- zeroed<Handle>()\n    q <- h as ptr<i32>\n    => 0\n}\n",
+        "converting to a pointer requires an 'unsafe' or 'protect' block",
+    );
+    assert_clean(
+        "flow main => i32 {\n    s <- \"hi\"\n    p <- s as cstr\n    unsafe {\n        q <- p as ptr<u8>\n        => deref(q) as i32\n    }\n}\n",
+    );
+    assert_clean(
+        "flow main => i32 {\n    n <- 5 as u64\n    unsafe {\n        q <- n as ptr<i32>\n        => 0\n    }\n}\n",
+    );
+}
+
+#[test]
+fn raw_pointer_policy_requires_authorization_except_null_inspection() {
+    for (source, name) in [
+        (
+            "flow main => i32 {\n    mut x <- 1\n    p <- addr_of(x)\n    => 0\n}\n",
+            "addr_of",
+        ),
+        (
+            "flow main => i32 {\n    p <- ptr_null<i32>()\n    => 0\n}\n",
+            "ptr_null",
+        ),
+        (
+            "flow main <- p: ptr<i32> => i32 {\n    q <- ptr_offset(p, 1)\n    => 0\n}\n",
+            "ptr_offset",
+        ),
+        (
+            "flow main <- p: ptr<i32> => i32 {\n    => deref(p)\n}\n",
+            "deref",
+        ),
+    ] {
+        assert_message(
+            source,
+            &format!("{name} requires an 'unsafe' or 'protect' block"),
+        );
+    }
+    // Observing null does not touch memory and is safe.
+    assert_clean("flow is_null <- p: ptr<i32> => bool {\n    => ptr_is_null(p)\n}\n");
+    assert_clean(
+        "flow main => i32 {\n    unsafe {\n        p <- ptr_null<i32>()\n        if ptr_is_null(p) {\n            => 0\n        }\n    }\n    => 0\n}\n",
+    );
+}
+
+#[test]
+fn ownership_audit_rejects_moves_across_branches_and_loops() {
+    let take = "flow take <- xs: [i32; 2] => i32 { => xs[0] }\n";
+    // Move in one if branch: the value is conservatively moved after the join.
+    assert_message(
+        &format!(
+            "{take}open flow main => i32 {{\n    c <- 1 > 0\n    xs <- [i32; 2: 1, 2]\n    mut n <- 0\n    if c {{\n        n = take(give(xs))\n    }}\n    => xs[1] + n\n}}\n"
+        ),
+        "use of moved value 'xs'",
+    );
+    // Move in a loop body: loops may run and leave the value moved.
+    assert_message(
+        &format!(
+            "{take}open flow main => i32 {{\n    mut xs: [i32; 2] <- [i32; 2: 1, 2]\n    mut i <- 0\n    mut n <- 0\n    while i < 2 {{\n        n = n + take(give(xs))\n        i = i + 1\n    }}\n    => xs[1] + n\n}}\n"
+        ),
+        "use of moved value 'xs'",
+    );
+}
+
+#[test]
+fn ownership_audit_reassignment_after_move_and_shadowing_are_independent() {
+    // A whole assignment reinitializes a moved local.
+    assert_clean(
+        "open flow main => i32 {\n    mut a <- 5\n    b <- give(a)\n    a = 7\n    c <- give(a)\n    => b + c\n}\n",
+    );
+    // An inner binding with the same name does not move the outer one.
+    assert_clean(
+        "flow take <- xs: [i32; 2] => i32 { => xs[0] }\nopen flow main => i32 {\n    xs <- [i32; 2: 1, 2]\n    if 1 > 0 {\n        xs <- [i32; 2: 3, 4]\n        mut n <- take(give(xs))\n    }\n    => take(give(xs))\n}\n",
+    );
+}
+
+#[test]
+fn ownership_audit_early_return_is_path_sensitive() {
+    // Moving `xs` on a path that returns does not move it on the continuing path.
+    assert_clean(
+        "flow take <- xs: [i32; 2] => i32 { => xs[0] }\nopen flow main => i32 {\n    c <- 1 > 0\n    xs <- [i32; 2: 1, 2]\n    if c {\n        n <- take(give(xs))\n        => n\n    }\n    => xs[1]\n}\n",
+    );
+}
+
+#[test]
+fn ownership_audit_fixed_arrays_follow_composite_rules() {
+    // Implicit copy of an array place is rejected; give moves it.
+    assert_message(
+        "open flow main => i32 {\n    a <- [i32; 2: 1, 2]\n    b <- a\n    => b[0]\n}\n",
+        "cannot copy [i32; 2] implicitly; use give(...) or clone(...)",
+    );
+    assert_message(
+        "open flow main => i32 {\n    a <- [i32; 2: 1, 2]\n    b <- give(a)\n    c <- give(a)\n    => b[0] + c[0]\n}\n",
+        "use of moved value 'a'",
+    );
+    // Returning a borrowed array is rejected like any other composite.
+    assert_message(
+        "flow bad <- xs: [i32; 2] => [i32; 2] {\n    => xs\n}\n",
+        "cannot return a value borrowed from '<-' parameter 'xs'",
     );
 }
 

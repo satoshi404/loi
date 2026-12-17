@@ -710,10 +710,10 @@ comptime protect unsafe flow generate_with_unsafe {}
   `protect` does **not** grant `unsafe`: a `protect { raw_operation() }` where
   `raw_operation` is `unsafe flow` is rejected, and `unsafe { }` alone does not
   provide a protected region.
-- `comptime protect flow` is accepted by the parser and the contract checker.
-  Compile-time evaluation with a real temporary arena is **not implemented**
-  yet: `const_eval` still rejects `alloc`, `protect` and `unsafe` in comptime
-  bodies. See `AUDIT.md`.
+- `comptime protect flow` is accepted by the parser and the contract checker, and
+  compile-time evaluation now runs with a tracked temporary arena: `alloc`,
+  `protect` and `unsafe` are allowed in its body. Regular `comptime flow`
+  bodies remain pure and still reject them. See `AUDIT.md` (BUG-004 fixed).
 
 ### 5.5c Fixed-size arrays
 

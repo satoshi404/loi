@@ -3131,11 +3131,13 @@ fn gen_source(
     if let Some(ir_path) = emit_llvm_ir {
         ensure_distinct_output(path, ir_path);
         let source_file = path.display().to_string();
-        match loi::generate_llvm_ir_with_source(
+        let target = loi::LlvmTarget::from_target(&loi::attributes::active_cfg().target);
+        match loi::generate_llvm_ir_with_source_target(
             &program,
             &std::collections::HashSet::new(),
             Some(&source_file),
             true,
+            target,
         ) {
             Ok(ir) => {
                 if let Err(error) = fs::write(ir_path, ir) {

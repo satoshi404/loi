@@ -346,7 +346,9 @@ impl Parser {
                 return Err(self.error_current("expected 'flow' after effect modifier"));
             }
             let mut decl = self.parse_function(visibility, span, attributes, with_attrs)?;
-            decl.comptime = comptime;
+            // `comptime protect` is a comptime-evaluable flow whose allocations
+            // use a temporary arena, so it implies `comptime`.
+            decl.comptime = comptime || comptime_protect;
             decl.comptime_protect = comptime_protect;
             decl.pure = pure;
             decl.io = io;
@@ -2515,17 +2517,3 @@ fn const_int(expr: &Expr) -> Option<i128> {
     }
 }
 
-/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
-/// and binary (`0b`/`0B`) prefixes. Underscores are ignored. Returns `i128::MAX`
-/// on parse failure so the value is out of range of every supported type.
-fn parse_integer_literal(text: &str) -> Option<i128> {
-    let text = text.replace('_', "");
-    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-        (16, rest)
-    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-        (2, rest)
-    } else {
-        (10, text.as_str())
-    };
-    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
-}

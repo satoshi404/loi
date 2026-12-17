@@ -1821,6 +1821,7 @@ impl Checker {
                     .unwrap_or_else(|| FlowSummary::with_params(param_list.len()));
                 if let Some(signature) = signature {
                     next.requires_protect |= signature.protect || signature.comptime_protect;
+                    next.requires_comptime_protect |= signature.comptime_protect;
                     next.requires_unsafe |= signature.unsafe_;
                 }
 
@@ -1939,6 +1940,8 @@ impl Checker {
                         // Contracts are transitive: a helper cannot hide the
                         // `protect`/`unsafe` requirements of what it calls.
                         next.requires_protect |= callee_summary.requires_protect;
+                        next.requires_comptime_protect |=
+                            callee_summary.requires_comptime_protect;
                         next.requires_unsafe |= callee_summary.requires_unsafe;
                     }
                 }
@@ -2941,8 +2944,12 @@ impl Checker {
     /// Reject an integer constant that cannot be represented by the expected
     /// integer type. Non-constant expressions are handled by `assignable`.
     fn check_literal_range(&mut self, expr: &Expr, expected: &Ty) {
-        let Some(value) = const_int(expr) else {
-            return;
+        let value = match const_int(expr) {
+            Some(value) => value,
+            // An integer literal that cannot be parsed as i128 (for example
+            // because it overflows) is out of range of every supported type.
+            None if matches!(expr.kind, ExprKind::Int(_)) => i128::MAX,
+            None => return,
         };
         let (min, max) = match expected {
             Ty::I8 => (i8::MIN as i128, i8::MAX as i128),
@@ -3375,6 +3382,18 @@ impl Checker {
             ExprKind::Cast { expr: inner, ty } => {
                 let target = self.resolve_type(ty);
                 let source = self.check_expr(inner);
+                // Forming a typed pointer from an address or an integer is a
+                // memory operation; the reverse observation is safe. This must
+                // run for allowed casts too, before the reject branch below.
+                if target.is_ptr()
+                    && (source.is_numeric() || source.is_opaque() || source.is_cstr())
+                    && self.unsafe_depth == 0
+                {
+                    self.error(
+                        ty.span(),
+                        "converting to a pointer requires an 'unsafe' or 'protect' block",
+                    );
+                }
                 if !(source.is_error()
                     || target.is_error()
                     || source.is_numeric() && target.is_numeric()
@@ -3395,17 +3414,6 @@ impl Checker {
                     || (source.is_cstr() && target.is_ptr())
                     || (source.is_ptr() && target.is_cstr()))
                 {
-                    // Forming a typed pointer from an address or an integer is
-                    // a memory operation; the reverse observation is safe.
-                    if target.is_ptr()
-                        && (source.is_numeric() || source.is_opaque())
-                        && self.unsafe_depth == 0
-                    {
-                        self.error(
-                            ty.span(),
-                            "converting to a pointer requires an 'unsafe' or 'protect' block",
-                        );
-                    }
                     let suggestion = match (&source, &target) {
                         (
                             Ty::I8 | Ty::U8 | Ty::I16 | Ty::U16 | Ty::I32 | Ty::U32,
@@ -3491,7 +3499,16 @@ impl Checker {
             } => self.check_alloc(target, element_type, count, expr.span),
             ExprKind::Move(value) => self.check_move(value),
             ExprKind::Copy(value) => self.check_copy(value),
-            ExprKind::Comptime(inner) => self.check_expr(inner),
+            ExprKind::Comptime(inner) => {
+                // A comptime expression evaluates with a temporary protect arena,
+                // so comptime-protect (and comptime-protect-unsafe) flows may be
+                // called inside it without an enclosing runtime protect block.
+                let saved_protect = self.protect_grant_depth;
+                self.protect_grant_depth += 1;
+                let ty = self.check_expr(inner);
+                self.protect_grant_depth = saved_protect;
+                ty
+            }
             ExprKind::Member { base, field } => {
                 // `Name.Variant` is a variant reference, not a field access.
                 // Marks use it as a value; choice variants are only valid as
@@ -4082,7 +4099,7 @@ impl Checker {
             }
             let arg = &args[0];
             let ty = self.check_expr(&arg.value);
-            if !matches!(ty, Ty::Slice(_) | Ty::Error) {
+            if !matches!(ty, Ty::Slice(_) | Ty::Array(_, _) | Ty::Error) {
                 self.error(arg.value.span, format!("len expects a slice, found {ty}"));
             }
             return Ty::U64;
@@ -4192,18 +4209,28 @@ impl Checker {
         // Declared memory contracts are checked at the call site. The two
         // authorizations are independent: a `protect` block does not grant
         // `unsafe`, and an `unsafe` block does not provide a protected region.
-        if (signature.protect || signature.comptime_protect)
+        // The call also inherits the transitive requirements of its callees,
+        // so a wrapper cannot hide a downstream `protect` or `unsafe flow`.
+        let summary = self.flow_summaries.get(name);
+        let requires_protect = signature.protect
+            || signature.comptime_protect
+            || summary.is_some_and(|summary| summary.requires_protect);
+        let requires_comptime_protect = signature.comptime_protect
+            || summary.is_some_and(|summary| summary.requires_comptime_protect);
+        let requires_unsafe = signature.unsafe_
+            || summary.is_some_and(|summary| summary.requires_unsafe);
+        if requires_protect
             && self.current_protect_region().is_none()
             && self.protect_grant_depth == 0
         {
-            let requirement = if signature.comptime_protect {
+            let requirement = if requires_comptime_protect {
                 "a 'protect' context with a temporary comptime arena"
             } else {
                 "a 'protect' context"
             };
             self.error(span, format!("flow '{name}' requires {requirement}"));
         }
-        if signature.unsafe_ && self.unsafe_block_depth == 0 {
+        if requires_unsafe && self.unsafe_block_depth == 0 {
             self.error(
                 span,
                 format!("flow '{name}' requires an explicit 'unsafe' block"),
@@ -4522,8 +4549,9 @@ impl Checker {
             return Ty::Error;
         }
         // A zeroed raw pointer is a null pointer, so it needs the same
-        // authorization as `ptr_null` even though no memory is touched.
-        if matches!(ty, Ty::Ptr(_)) {
+        // authorization as `ptr_null` even though no memory is touched. A
+        // composite with a raw-pointer field also zero-initializes that field.
+        if self.type_contains_pointer(&ty) {
             if self.pure_function {
                 self.error(span, "pure flow cannot use raw pointers ('zeroed')");
             }
@@ -4535,6 +4563,42 @@ impl Checker {
             }
         }
         ty
+    }
+
+    fn type_contains_pointer(&self, ty: &Ty) -> bool {
+        self.type_contains_pointer_inner(ty, &mut HashSet::new())
+    }
+
+    fn type_contains_pointer_inner(&self, ty: &Ty, visited: &mut HashSet<String>) -> bool {
+        match ty {
+            Ty::Ptr(_) => true,
+            Ty::Array(element, _) => self.type_contains_pointer_inner(element, visited),
+            Ty::Named(name) => {
+                if !visited.insert(name.clone()) {
+                    return false;
+                }
+                match self.interfaces.get(name) {
+                    Some(info) => info
+                        .fields
+                        .iter()
+                        .any(|field| self.type_contains_pointer_inner(&field.ty, visited)),
+                    None => false,
+                }
+            }
+            Ty::Choice(name) => {
+                if !visited.insert(name.clone()) {
+                    return false;
+                }
+                match self.choices.get(name) {
+                    Some(info) => info
+                        .variants
+                        .values()
+                        .any(|variant| self.type_contains_pointer_inner(&variant.ty, visited)),
+                    None => false,
+                }
+            }
+            _ => false,
+        }
     }
 
     /// Types whose zero value both backends can represent. Arrays, `Code`,
@@ -5372,12 +5436,12 @@ impl Checker {
                     Ty::Choice(name) => self.choices.get(name).and_then(|info| {
                         info.variants.get(field).map(|variant| variant.ty.clone())
                     }),
-                    Ty::Slice(_) if field == "len" => Some(Ty::U64),
+                    Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Some(Ty::U64),
                     _ => None,
                 }
             }
             ExprKind::Index { base, .. } => match self.static_place_ty(base)? {
-                Ty::Slice(element) => Some(*element),
+                Ty::Slice(element) | Ty::Array(element, _) => Some(*element),
                 _ => None,
             },
             ExprKind::Call { callee, args, .. } => match &callee.kind {
@@ -5426,11 +5490,11 @@ impl Checker {
                     .get(&name)
                     .and_then(|info| info.variants.get(field).map(|variant| variant.ty.clone()))
                     .unwrap_or(Ty::Error),
-                Ty::Slice(_) if field == "len" => Ty::U64,
+                Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Ty::U64,
                 _ => Ty::Error,
             },
             ExprKind::Index { base, .. } => match self.scan_expr_ty(base, locals) {
-                Ty::Slice(element) => *element,
+                Ty::Slice(element) | Ty::Array(element, _) => *element,
                 _ => Ty::Error,
             },
             ExprKind::Call {
@@ -5607,7 +5671,7 @@ impl Checker {
 
     fn member_type(&mut self, base: &Ty, field: &str, span: Span) -> Ty {
         match base {
-            Ty::Slice(_) if field == "len" => Ty::U64,
+            Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Ty::U64,
             Ty::Named(name) => match self.interfaces.get(name) {
                 Some(info) => match info.field_index.get(field) {
                     Some(&index) => info.fields[index].ty.clone(),
@@ -6452,7 +6516,7 @@ impl Checker {
                     _ => return None,
                 },
                 PathSegment::Index(_) | PathSegment::UnknownTail => match current {
-                    Ty::Slice(element) => *element,
+                    Ty::Slice(element) | Ty::Array(element, _) => *element,
                     _ => return None,
                 },
             };
@@ -7427,21 +7491,6 @@ fn const_int(expr: &Expr) -> Option<i128> {
     }
 }
 
-/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
-/// and binary (`0b`/`0B`) prefixes. Underscores are ignored. Returns `i128::MAX`
-/// on parse failure so the value is out of range of every supported type.
-fn parse_integer_literal(text: &str) -> Option<i128> {
-    let text = text.replace('_', "");
-    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-        (16, rest)
-    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-        (2, rest)
-    } else {
-        (10, text.as_str())
-    };
-    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
-}
-
 fn is_concrete_integer(ty: &Ty) -> bool {
     ty.is_integer() && !matches!(ty, Ty::IntLiteral | Ty::Error)
 }
@@ -7509,7 +7558,10 @@ fn index_data_path(index: &Expr) -> DataPath {
 }
 
 fn is_composite(ty: &Ty) -> bool {
-    matches!(ty, Ty::Named(_) | Ty::Choice(_) | Ty::Slice(_))
+    matches!(
+        ty,
+        Ty::Named(_) | Ty::Choice(_) | Ty::Slice(_) | Ty::Array(_, _)
+    )
 }
 
 /// Collect the places read by an expression as `(root variable, relative path)`.

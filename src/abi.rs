@@ -17,6 +17,9 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Arch {
     X86_64,
+    /// Windows x64 uses the Microsoft x64 calling convention, distinct from
+    /// the System V rules used on Linux/macOS.
+    X86_64Windows,
     Aarch64,
 }
 
@@ -136,6 +139,7 @@ pub fn classify(
     }
     match arch {
         Arch::X86_64 => classify_x86_64(size, align, fields),
+        Arch::X86_64Windows => classify_windows_x64(size, align, fields),
         Arch::Aarch64 => classify_aarch64(size, align, fields),
     }
 }
@@ -221,6 +225,36 @@ fn classify_x86_64(size: u32, align: u32, fields: &[Field]) -> Result<AggregateA
         align,
         param: Param::Direct(pieces),
         ret,
+    })
+}
+
+/// Microsoft x64 ABI: aggregates of at most 8 bytes are passed/returned in a
+/// single integer register; larger aggregates go by reference (caller copy,
+/// no `byval`). No vector registers are used for aggregates.
+fn classify_windows_x64(size: u32, align: u32, _fields: &[Field]) -> Result<AggregateAbi, String> {
+    if size == 0 {
+        return Err("zero-sized records have no C ABI".to_string());
+    }
+    if size <= 8 {
+        let width = size * 8;
+        let piece = Piece {
+            offset: 0,
+            size,
+            load: Load::Int(size),
+            call: format!("i{width}"),
+        };
+        return Ok(AggregateAbi {
+            size,
+            align,
+            param: Param::Direct(vec![piece.clone()]),
+            ret: Ret::Piece(piece),
+        });
+    }
+    Ok(AggregateAbi {
+        size,
+        align,
+        param: Param::Indirect { byval: false },
+        ret: Ret::Indirect,
     })
 }
 
@@ -415,6 +449,25 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn windows_x64_small_aggregates_use_a_single_integer_register() {
+        let abi = classify(Arch::X86_64Windows, 8, 8, &[int(0, 4), int(4, 4)]).unwrap();
+        assert_eq!(abi.param, Param::Direct(vec![Piece {
+            offset: 0,
+            size: 8,
+            load: Load::Int(8),
+            call: "i64".to_string(),
+        }]));
+        assert!(matches!(abi.ret, Ret::Piece(_)));
+    }
+
+    #[test]
+    fn windows_x64_large_aggregates_go_by_reference() {
+        let abi = classify(Arch::X86_64Windows, 12, 4, &[int(0, 4), int(4, 4), int(8, 4)]).unwrap();
+        assert_eq!(abi.param, Param::Indirect { byval: false });
+        assert_eq!(abi.ret, Ret::Indirect);
+    }
+
     fn aarch64_large_records_are_passed_by_plain_pointer() {
         let abi = classify(Arch::Aarch64, 24, 8, &[int(0, 8), int(8, 8), int(16, 8)]).unwrap();
         assert_eq!(abi.param, Param::Indirect { byval: false });

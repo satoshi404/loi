@@ -29,6 +29,12 @@ pub enum ConstValue {
         element: Ty,
         values: Vec<ConstValue>,
     },
+    /// A fixed-size array value. It stays distinct from a slice so the length
+    /// and value layout survive compile-time evaluation.
+    Array {
+        element: Ty,
+        values: Vec<ConstValue>,
+    },
     Shape {
         name: String,
         fields: Vec<(String, ConstValue)>,
@@ -95,6 +101,9 @@ impl ConstValue {
             ConstValue::String(_) => Ty::Slice(Box::new(Ty::U8)),
             ConstValue::CStr(_) => Ty::CStr,
             ConstValue::Slice { element, .. } => Ty::Slice(Box::new(element.clone())),
+            ConstValue::Array { element, values } => {
+                Ty::Array(Box::new(element.clone()), values.len() as u64)
+            }
             ConstValue::Shape { name, .. } => Ty::Named(name.clone()),
             ConstValue::Mark { name, .. } => Ty::Mark(name.clone()),
             ConstValue::Choice { name, .. } => Ty::Choice(name.clone()),
@@ -140,6 +149,22 @@ pub fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstErr
             return elements.map(|els| ExprKind::SliceLiteral {
                 element_type: Some(element_type),
                 elements: els,
+            });
+        }
+        ConstValue::Array { element, values } => {
+            let size = values.len() as u64;
+            let elements: Result<Vec<_>, _> = values
+                .into_iter()
+                .map(|v| const_to_expr(v, span).map(|kind| Expr::new(kind, span)))
+                .collect();
+            let array_type = Type::Array(ArrayType {
+                element: Box::new(const_ty_to_type(&element)),
+                size: Box::new(Expr::new(ExprKind::Int(size.to_string()), span)),
+                span,
+            });
+            return elements.map(|els| ExprKind::ArrayLiteral {
+                element_type: Some(array_type),
+                kind: ArrayLiteralKind::Explicit(els),
             });
         }
         ConstValue::Shape { name, fields } => {
@@ -267,6 +292,13 @@ pub struct ConstEvaluator<'a> {
     max_steps: usize,
     call_depth: usize,
     max_call_depth: usize,
+    /// Whether the flow currently being evaluated may use the temporary
+    /// comptime protect arena (`alloc`, `protect`, `unsafe`).
+    comptime_protect: bool,
+    /// Number of values currently allocated in the temporary comptime arena.
+    arena_values: usize,
+    /// Upper bound on the number of values the temporary arena may hold.
+    max_arena_values: usize,
     /// Expected type of the `return` currently being evaluated, used to catch
     /// overflow with the same width the runtime would use.
     current_return: Option<Ty>,
@@ -305,7 +337,47 @@ impl<'a> ConstEvaluator<'a> {
             max_steps: 1_000_000,
             call_depth: 0,
             max_call_depth: 64,
+            comptime_protect: false,
+            arena_values: 0,
+            max_arena_values: 1_000_000,
             current_return: None,
+        }
+    }
+
+    fn default_const_value(&self, ty: &Ty) -> ConstValue {
+        match ty {
+            Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64 => ConstValue::Int(0),
+            Ty::U8 | Ty::U16 | Ty::U32 | Ty::U64 => ConstValue::UInt(0),
+            Ty::F32 | Ty::F64 => ConstValue::Float(0.0),
+            Ty::Bool => ConstValue::Bool(false),
+            Ty::Slice(elem) => ConstValue::Slice {
+                element: *elem.clone(),
+                values: Vec::new(),
+            },
+            Ty::Array(elem, size) => {
+                let default_elem = self.default_const_value(elem);
+                ConstValue::Array {
+                    element: *elem.clone(),
+                    values: vec![default_elem; *size as usize],
+                }
+            }
+            Ty::Named(name) => {
+                if let Some(iface) = self.interfaces.get(name.as_str()) {
+                    let mut fields = Vec::new();
+                    for field in &iface.fields {
+                        if let Some(field_ty) = self.resolve_type(&field.ty) {
+                            fields.push((field.name.clone(), self.default_const_value(&field_ty)));
+                        }
+                    }
+                    ConstValue::Shape {
+                        name: name.clone(),
+                        fields,
+                    }
+                } else {
+                    ConstValue::Void
+                }
+            }
+            _ => ConstValue::Void,
         }
     }
 
@@ -825,10 +897,100 @@ impl<'a> ConstEvaluator<'a> {
                 expr.span,
                 "'unquote' is only valid inside 'quote'",
             )),
-            ExprKind::Alloc { .. } => Err(ConstError::new(
-                expr.span,
-                "'alloc' is not allowed in a comptime expression",
-            )),
+            ExprKind::Alloc {
+                target,
+                element_type,
+                count,
+            } => {
+                if !self.comptime_protect {
+                    return Err(ConstError::new(
+                        expr.span,
+                        "'alloc' is not allowed in a comptime flow",
+                    ));
+                }
+                let elem_ty = self.resolve_type(element_type).unwrap_or(Ty::Error);
+                let count_value = self.eval_expr_env(count, None, env)?;
+                let n = match count_value {
+                    ConstValue::Int(v) if v >= 0 => v as usize,
+                    ConstValue::UInt(v) => v as usize,
+                    _ => {
+                        return Err(ConstError::new(
+                            count.span,
+                            "alloc count must be an integer",
+                        ))
+                    }
+                };
+                if self.arena_values + n > self.max_arena_values {
+                    return Err(ConstError::new(
+                        expr.span,
+                        "comptime protect arena exceeded its memory limit",
+                    ));
+                }
+                self.arena_values += n;
+                let default_elem = self.default_const_value(&elem_ty);
+                let values = vec![default_elem; n];
+                let slice = ConstValue::Slice {
+                    element: elem_ty.clone(),
+                    values,
+                };
+                match &target.kind {
+                    ExprKind::Ident(name) => {
+                        let binding = env.get_mut(name).ok_or_else(|| {
+                            ConstError::new(
+                                target.span,
+                                format!("alloc target '{name}' is not a local binding"),
+                            )
+                        })?;
+                        binding.value = slice;
+                    }
+                    ExprKind::Member { base, field } => {
+                        if let ExprKind::Ident(base_name) = &base.kind {
+                            let binding = env.get_mut(base_name).ok_or_else(|| {
+                                ConstError::new(
+                                    base.span,
+                                    format!("alloc target '{base_name}' is not a local binding"),
+                                )
+                            })?;
+                            let ConstValue::Shape {
+                                name: shape_name,
+                                fields,
+                            } = &mut binding.value
+                            else {
+                                return Err(ConstError::new(
+                                    base.span,
+                                    format!("alloc target '{base_name}' is not a shape"),
+                                ));
+                            };
+                            let mut found = false;
+                            for (fname, fval) in fields.iter_mut() {
+                                if *fname == *field {
+                                    *fval = slice.clone();
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if !found {
+                                return Err(ConstError::new(
+                                    target.span,
+                                    format!("shape '{shape_name}' has no field '{field}'"),
+                                ));
+                            }
+                        } else {
+                            return Err(ConstError::new(
+                                target.span,
+                                "alloc target must be a local binding or field",
+                            ));
+                        }
+                    }
+                    _ => {
+                        return Err(ConstError::new(
+                            target.span,
+                            "alloc target must be a local binding or field",
+                        ))
+                    }
+                }
+                Ok(ConstValue::Void)
+            }
             ExprKind::Move(value) | ExprKind::Copy(value) | ExprKind::Comptime(value) => {
                 self.eval_expr_env(value, expected, env)
             }
@@ -896,6 +1058,10 @@ impl<'a> ConstEvaluator<'a> {
                         .get(index)
                         .cloned()
                         .ok_or_else(|| ConstError::new(expr.span, "slice index out of bounds")),
+                    ConstValue::Array { values, .. } => values
+                        .get(index)
+                        .cloned()
+                        .ok_or_else(|| ConstError::new(expr.span, "array index out of bounds")),
                     ConstValue::String(text) => {
                         let byte = text.as_bytes().get(index).copied().ok_or_else(|| {
                             ConstError::new(expr.span, "string index out of bounds")
@@ -908,37 +1074,73 @@ impl<'a> ConstEvaluator<'a> {
                     )),
                 }
             }
-            ExprKind::ArrayLiteral { kind, .. } => match kind {
-                ArrayLiteralKind::Repeated(value, size) => {
-                    let value = self.eval_expr_env(value, expected, env)?;
-                    let size = const_int(size).ok_or_else(|| {
-                        ConstError::new(size.span, "array size must be a compile-time integer")
-                    })? as usize;
-                    let element_ty = expected
-                        .and_then(|ty| match ty {
-                            Ty::Array(elem, _) => Some(elem.clone()),
-                            _ => None,
-                        })
-                        .unwrap_or_else(|| Box::new(value.ty()));
-                    let values = vec![value; size];
-                    Ok(ConstValue::Slice {
-                        element: *element_ty,
-                        values,
-                    })
-                }
-                ArrayLiteralKind::Explicit(elements) => {
-                    let mut values = Vec::new();
-                    for element in elements {
-                        let value = self.eval_expr_env(element, expected, env)?;
-                        values.push(value);
+            ExprKind::ArrayLiteral {
+                element_type,
+                kind,
+            } => {
+                let literal_element = match element_type {
+                    Some(Type::Array(array)) => self.resolve_type(&array.element),
+                    _ => None,
+                };
+                let expected_element = literal_element.clone().or_else(|| match expected {
+                    Some(Ty::Array(element, _)) => Some((**element).clone()),
+                    _ => None,
+                });
+                match kind {
+                    ArrayLiteralKind::Repeated(value, size) => {
+                        let bytes = const_int(size).ok_or_else(|| {
+                            ConstError::new(size.span, "array size must be a compile-time integer")
+                        })?;
+                        if bytes <= 0 {
+                            return Err(ConstError::new(
+                                size.span,
+                                "array size must be positive",
+                            ));
+                        }
+                        let mut value =
+                            self.eval_expr_env(value, expected_element.as_ref(), env)?;
+                        let element = match expected_element {
+                            Some(element) => {
+                                value = coerce_to(value, &element, size.span)?;
+                                element
+                            }
+                            None => value.ty().concretize(),
+                        };
+                        let values = vec![value; bytes as usize];
+                        Ok(ConstValue::Array { element, values })
                     }
-                    let element_ty = values.first().map(|v| v.ty()).unwrap_or(Ty::Error);
-                    Ok(ConstValue::Slice {
-                        element: element_ty,
-                        values,
-                    })
+                    ArrayLiteralKind::Explicit(elements) => {
+                        let mut values = Vec::with_capacity(elements.len());
+                        let mut element = expected_element;
+                        for item in elements {
+                            let mut value = self.eval_expr_env(item, element.as_ref(), env)?;
+                            match &element {
+                                Some(expected) => {
+                                    value = coerce_to(value, expected, item.span)?;
+                                }
+                                None => {
+                                    element = Some(value.ty().concretize());
+                                }
+                            }
+                            values.push(value);
+                        }
+                        let element = element.unwrap_or(Ty::Error);
+                        if let Some(Ty::Array(_, expected_size)) = expected
+                            && *expected_size != values.len() as u64
+                        {
+                            return Err(ConstError::new(
+                                expr.span,
+                                format!(
+                                    "array literal has {} elements, but array type requires {}",
+                                    values.len(),
+                                    expected_size
+                                ),
+                            ));
+                        }
+                        Ok(ConstValue::Array { element, values })
+                    }
                 }
-            },
+            }
         }
     }
 
@@ -956,7 +1158,10 @@ impl<'a> ConstEvaluator<'a> {
                 }
                 let value = self.eval_expr_env(&args[0].value, None, env)?;
                 match value {
-                    ConstValue::Slice { values, .. } => Ok(ConstValue::UInt(values.len() as u128)),
+                    ConstValue::Slice { values, .. }
+                    | ConstValue::Array { values, .. } => {
+                        Ok(ConstValue::UInt(values.len() as u128))
+                    }
                     ConstValue::String(text) => Ok(ConstValue::UInt(text.len() as u128)),
                     _ => Err(ConstError::new(span, "len expects a slice at compile time")),
                 }
@@ -1061,25 +1266,37 @@ impl<'a> ConstEvaluator<'a> {
             );
         }
 
+        let saved_comptime_protect = self.comptime_protect;
+        let saved_arena_values = self.arena_values;
+        self.comptime_protect = function.comptime_protect;
         self.call_depth += 1;
         if self.call_depth > self.max_call_depth {
             self.call_depth -= 1;
+            self.comptime_protect = saved_comptime_protect;
+            self.arena_values = saved_arena_values;
             return Err(ConstError::new(
                 span,
                 "comptime call depth exceeded; is the flow recursive?",
             ));
         }
         let return_expected = match &function.return_type {
-            Some(ty) => Some(
-                self.resolve_type(ty)
-                    .ok_or_else(|| ConstError::new(span, "unknown return type in comptime flow"))?,
-            ),
+            Some(ty) => match self.resolve_type(ty) {
+                Some(ty) => Some(ty),
+                None => {
+                    self.comptime_protect = saved_comptime_protect;
+                    self.arena_values = saved_arena_values;
+                    self.call_depth -= 1;
+                    return Err(ConstError::new(span, "unknown return type in comptime flow"));
+                }
+            },
             None => None,
         };
         let saved_return = std::mem::replace(&mut self.current_return, return_expected.clone());
         let result = self.exec_block(&function.body, &mut env);
         self.current_return = saved_return;
         self.call_depth -= 1;
+        self.comptime_protect = saved_comptime_protect;
+        self.arena_values = saved_arena_values;
         match result? {
             Flow::Return(value) => {
                 let value = match &return_expected {
@@ -1389,18 +1606,28 @@ impl<'a> ConstEvaluator<'a> {
                 }
                 Ok(Flow::Normal)
             }
-            StmtKind::Protect(_) => Err(ConstError::new(
-                statement.span,
-                "'protect' is not allowed in a comptime flow",
-            )),
+            StmtKind::Protect(body) => {
+                if !self.comptime_protect {
+                    return Err(ConstError::new(
+                        statement.span,
+                        "'protect' is not allowed in a comptime flow",
+                    ));
+                }
+                self.exec_block(body, env)
+            }
             StmtKind::Region(_) => Err(ConstError::new(
                 statement.span,
                 "'region' is not allowed in a comptime flow",
             )),
-            StmtKind::Unsafe(_) => Err(ConstError::new(
-                statement.span,
-                "'unsafe' is not allowed in a comptime flow",
-            )),
+            StmtKind::Unsafe(body) => {
+                if !self.comptime_protect {
+                    return Err(ConstError::new(
+                        statement.span,
+                        "'unsafe' is not allowed in a comptime flow",
+                    ));
+                }
+                self.exec_block(body, env)
+            }
             StmtKind::Guard { .. } => Err(ConstError::new(
                 statement.span,
                 "'guard' is not allowed in a comptime flow",
@@ -1758,7 +1985,8 @@ fn values_equal(left: &ConstValue, right: &ConstValue) -> bool {
         | (ConstValue::CStr(a), ConstValue::CStr(b))
         | (ConstValue::String(a), ConstValue::CStr(b))
         | (ConstValue::CStr(a), ConstValue::String(b)) => a == b,
-        (ConstValue::Slice { values: a, .. }, ConstValue::Slice { values: b, .. }) => {
+        (ConstValue::Slice { values: a, .. }, ConstValue::Slice { values: b, .. })
+        | (ConstValue::Array { values: a, .. }, ConstValue::Array { values: b, .. }) => {
             a.len() == b.len()
                 && a.iter()
                     .zip(b.iter())
@@ -1936,6 +2164,32 @@ fn compare_values<'a>(
             }
         }
         return Ok(fa.len().cmp(&fb.len()));
+    }
+    // Arrays: element-by-element, fixed length.
+    if let (
+        ConstValue::Array {
+            element: ea,
+            values: va,
+        },
+        ConstValue::Array {
+            element: eb,
+            values: vb,
+        },
+    ) = (left, right)
+    {
+        if ea != eb {
+            return Err(ConstError::new(
+                span,
+                "comparison requires values of the same type",
+            ));
+        }
+        for (a, b) in va.iter().zip(vb.iter()) {
+            let ord = compare_values(eval, a, b, span)?;
+            if ord != std::cmp::Ordering::Equal {
+                return Ok(ord);
+            }
+        }
+        return Ok(va.len().cmp(&vb.len()));
     }
     // Slices: length first, then elements.
     if let (
@@ -2119,6 +2373,30 @@ fn convert_impl(
             ConstValue::Code(block) => Ok(ConstValue::Code(block)),
             _ => Err(ConstError::new(span, "expected a compile-time Code value")),
         },
+        Ty::Array(expected_element, expected_size) => match &value {
+            ConstValue::Array { values, .. } => {
+                if values.len() as u64 != *expected_size {
+                    return Err(ConstError::new(
+                        span,
+                        format!(
+                            "array value has {} elements, but array type requires {}",
+                            values.len(),
+                            expected_size
+                        ),
+                    ));
+                }
+                let values = values
+                    .clone()
+                    .into_iter()
+                    .map(|item| convert_impl(item, expected_element, span, checked))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok(ConstValue::Array {
+                    element: (**expected_element).clone(),
+                    values,
+                })
+            }
+            _ => Err(ConstError::new(span, "expected an array value")),
+        },
         Ty::Slice(_) => Ok(value),
         Ty::Named(_) => Ok(value),
         _ => Err(ConstError::new(span, "unsupported compile-time conversion")),
@@ -2199,6 +2477,7 @@ pub fn validate_comptime_functions(program: &Program) -> Vec<ConstError> {
             &choices,
             &comptime_functions,
             &all_functions,
+            decl.comptime_protect,
             &mut errors,
         );
     }
@@ -2226,7 +2505,9 @@ pub fn check_comptime_expressions(program: &Program) -> Vec<ConstError> {
                 }
             }
             Item::Function(decl) => {
+                evaluator.comptime_protect = decl.comptime_protect;
                 check_block_comptime(&decl.body, &mut evaluator, &mut errors);
+                evaluator.comptime_protect = false;
             }
             _ => {}
         }
@@ -2251,6 +2532,7 @@ fn validate_block(
     choices: &HashSet<&str>,
     comptime_functions: &HashSet<&str>,
     all_functions: &HashSet<&str>,
+    allow_arena: bool,
     errors: &mut Vec<ConstError>,
 ) {
     for statement in &block.statements {
@@ -2260,6 +2542,7 @@ fn validate_block(
             choices,
             comptime_functions,
             all_functions,
+            allow_arena,
             errors,
         );
     }
@@ -2271,6 +2554,7 @@ fn validate_statement(
     choices: &HashSet<&str>,
     comptime_functions: &HashSet<&str>,
     all_functions: &HashSet<&str>,
+    allow_arena: bool,
     errors: &mut Vec<ConstError>,
 ) {
     match &statement.kind {
@@ -2282,6 +2566,7 @@ fn validate_statement(
                     choices,
                     comptime_functions,
                     all_functions,
+                    allow_arena,
                     errors,
                 );
             }
@@ -2301,6 +2586,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_expr(
@@ -2309,6 +2595,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
         }
@@ -2319,6 +2606,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
         }
@@ -2333,6 +2621,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_block(
@@ -2341,6 +2630,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             match else_branch {
@@ -2350,6 +2640,7 @@ fn validate_statement(
                     choices,
                     comptime_functions,
                     all_functions,
+                    allow_arena,
                     errors,
                 ),
                 Some(ElseBranch::If(inner)) => validate_statement(
@@ -2358,6 +2649,7 @@ fn validate_statement(
                     choices,
                     comptime_functions,
                     all_functions,
+                    allow_arena,
                     errors,
                 ),
                 None => {}
@@ -2370,6 +2662,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_block(
@@ -2378,6 +2671,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
         }
@@ -2390,6 +2684,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_expr(
@@ -2398,6 +2693,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_block(
@@ -2406,6 +2702,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
         }
@@ -2427,6 +2724,7 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_block(
@@ -2435,21 +2733,50 @@ fn validate_statement(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
         }
-        StmtKind::Protect(_) => errors.push(ConstError::new(
-            statement.span,
-            "'protect' is not allowed in a comptime flow",
-        )),
+        StmtKind::Protect(block) => {
+            if !allow_arena {
+                errors.push(ConstError::new(
+                    statement.span,
+                    "'protect' is not allowed in a comptime flow",
+                ));
+            } else {
+                validate_block(
+                    block,
+                    globals,
+                    choices,
+                    comptime_functions,
+                    all_functions,
+                    allow_arena,
+                    errors,
+                );
+            }
+        }
         StmtKind::Region(_) => errors.push(ConstError::new(
             statement.span,
             "'region' is not allowed in a comptime flow",
         )),
-        StmtKind::Unsafe(_) => errors.push(ConstError::new(
-            statement.span,
-            "'unsafe' is not allowed in a comptime flow",
-        )),
+        StmtKind::Unsafe(block) => {
+            if !allow_arena {
+                errors.push(ConstError::new(
+                    statement.span,
+                    "'unsafe' is not allowed in a comptime flow",
+                ));
+            } else {
+                validate_block(
+                    block,
+                    globals,
+                    choices,
+                    comptime_functions,
+                    all_functions,
+                    allow_arena,
+                    errors,
+                );
+            }
+        }
         StmtKind::Guard { .. } => errors.push(ConstError::new(
             statement.span,
             "'guard' is not allowed in a comptime flow",
@@ -2460,6 +2787,7 @@ fn validate_statement(
             choices,
             comptime_functions,
             all_functions,
+            allow_arena,
             errors,
         ),
         StmtKind::Return(value) => {
@@ -2470,6 +2798,7 @@ fn validate_statement(
                     choices,
                     comptime_functions,
                     all_functions,
+                    allow_arena,
                     errors,
                 );
             }
@@ -2485,13 +2814,39 @@ fn validate_expr(
     choices: &HashSet<&str>,
     comptime_functions: &HashSet<&str>,
     all_functions: &HashSet<&str>,
+    allow_arena: bool,
     errors: &mut Vec<ConstError>,
 ) {
     match &expr.kind {
-        ExprKind::Alloc { .. } => errors.push(ConstError::new(
-            expr.span,
-            "'alloc' is not allowed in a comptime flow",
-        )),
+        ExprKind::Alloc {
+            target, count, ..
+        } => {
+            if !allow_arena {
+                errors.push(ConstError::new(
+                    expr.span,
+                    "'alloc' is not allowed in a comptime flow",
+                ));
+            } else {
+                validate_expr(
+                    target,
+                    globals,
+                    choices,
+                    comptime_functions,
+                    all_functions,
+                    allow_arena,
+                    errors,
+                );
+                validate_expr(
+                    count,
+                    globals,
+                    choices,
+                    comptime_functions,
+                    all_functions,
+                    allow_arena,
+                    errors,
+                );
+            }
+        }
         ExprKind::Call { callee, args, .. } => {
             let constructor = match &callee.kind {
                 ExprKind::Member { base, .. } => matches!(
@@ -2526,6 +2881,7 @@ fn validate_expr(
                     choices,
                     comptime_functions,
                     all_functions,
+                    allow_arena,
                     errors,
                 );
             }
@@ -2536,6 +2892,7 @@ fn validate_expr(
             choices,
             comptime_functions,
             all_functions,
+            allow_arena,
             errors,
         ),
         ExprKind::Binary { left, right, .. } => {
@@ -2545,6 +2902,7 @@ fn validate_expr(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_expr(
@@ -2553,6 +2911,7 @@ fn validate_expr(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
         }
@@ -2562,6 +2921,7 @@ fn validate_expr(
             choices,
             comptime_functions,
             all_functions,
+            allow_arena,
             errors,
         ),
         ExprKind::Comptime(inner) => validate_expr(
@@ -2570,6 +2930,7 @@ fn validate_expr(
             choices,
             comptime_functions,
             all_functions,
+            allow_arena,
             errors,
         ),
         ExprKind::SliceLiteral { elements, .. } => {
@@ -2580,6 +2941,7 @@ fn validate_expr(
                     choices,
                     comptime_functions,
                     all_functions,
+                    allow_arena,
                     errors,
                 );
             }
@@ -2592,6 +2954,7 @@ fn validate_expr(
                     choices,
                     comptime_functions,
                     all_functions,
+                    allow_arena,
                     errors,
                 );
             }
@@ -2602,6 +2965,7 @@ fn validate_expr(
             choices,
             comptime_functions,
             all_functions,
+            allow_arena,
             errors,
         ),
         ExprKind::Index { base, index } => {
@@ -2611,6 +2975,7 @@ fn validate_expr(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
             validate_expr(
@@ -2619,6 +2984,7 @@ fn validate_expr(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             );
         }
@@ -2629,6 +2995,7 @@ fn validate_expr(
                 choices,
                 comptime_functions,
                 all_functions,
+                allow_arena,
                 errors,
             ),
             ArrayLiteralKind::Explicit(elements) => {
@@ -2639,6 +3006,7 @@ fn validate_expr(
                         choices,
                         comptime_functions,
                         all_functions,
+                        allow_arena,
                         errors,
                     );
                 }
@@ -2652,6 +3020,7 @@ fn validate_expr(
             choices,
             comptime_functions,
             all_functions,
+            allow_arena,
             errors,
         ),
         ExprKind::Int(_)
@@ -2880,20 +3249,6 @@ fn const_int(expr: &Expr) -> Option<i128> {
         }
         _ => None,
     }
-}
-
-/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
-/// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
-fn parse_integer_literal(text: &str) -> Option<i128> {
-    let text = text.replace('_', "");
-    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-        (16, rest)
-    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-        (2, rest)
-    } else {
-        (10, text.as_str())
-    };
-    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
 }
 
 fn place_root(expr: &Expr) -> Option<String> {

@@ -17,6 +17,7 @@
 //!   Allocations made by callees use the nearest caller arena because the arena
 //!   is global.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::path::Path;
@@ -1154,13 +1155,6 @@ static inline void* loi_index(LoiSlice slice, size_t index, size_t element_size,
     return (unsigned char*)slice.data + index * element_size;
 }
 
-static inline void* loi_array_index(const void* data, size_t index, size_t length, size_t element_size, size_t line, size_t column) {
-    if (index >= length) {
-        loi_runtime_fail("array index out of bounds", line, column);
-    }
-    return (unsigned char*)data + index * element_size;
-}
-
 static inline LoiSlice loi_view(LoiSlice source, uint64_t start, uint64_t end, size_t element_size, size_t line, size_t column) {
     if (start > end || end > source.len) {
         loi_runtime_fail("view range out of bounds", line, column);
@@ -1169,6 +1163,17 @@ static inline LoiSlice loi_view(LoiSlice source, uint64_t start, uint64_t end, s
     out.data = (unsigned char*)source.data + (size_t)start * element_size;
     out.len = (size_t)(end - start);
     return out;
+}
+"#;
+
+/// Bounds-checked fixed-array indexing helper. Emitted only when the
+/// translation unit uses a fixed array, so programs without arrays keep the
+/// stable ABI golden output.
+const ARRAY_INDEX_HELPER: &str = r#"static inline void* loi_array_index(const void* data, size_t index, size_t length, size_t element_size, size_t line, size_t column) {
+    if (index >= length) {
+        loi_runtime_fail("array index out of bounds", line, column);
+    }
+    return (unsigned char*)data + index * element_size;
 }
 "#;
 
@@ -1186,12 +1191,16 @@ enum Repr {
 enum TypeDecl {
     Shape(String),
     Choice(String),
+    /// A fixed-size array value type. It is a distinct C struct typedef so the
+    /// array stays a first-class value (assignable, returnable, passable).
+    Array(Ty),
 }
 
 impl TypeDecl {
-    fn name(&self) -> &str {
+    fn name(&self) -> String {
         match self {
-            TypeDecl::Shape(name) | TypeDecl::Choice(name) => name,
+            TypeDecl::Shape(name) | TypeDecl::Choice(name) => name.clone(),
+            TypeDecl::Array(ty) => ty.to_string(),
         }
     }
 }
@@ -1258,8 +1267,11 @@ struct Generator<'a> {
     interface_order: Vec<String>,
     mark_order: Vec<String>,
     choice_order: Vec<String>,
-    /// Shapes and choices in dependency order.
+    /// Shapes, choices and array typedefs in dependency order.
     type_order: Vec<TypeDecl>,
+    /// Array value types used anywhere in the translation unit. `c_type` can
+    /// run on a shared reference, so registration uses interior mutability.
+    array_types: RefCell<Vec<Ty>>,
     function_order: Vec<String>,
     /// Deep-clone helpers emitted on demand and inserted before function
     /// definitions. Each helper allocates fresh arena storage for every slice
@@ -1439,6 +1451,7 @@ impl<'a> Generator<'a> {
             mark_order,
             choice_order,
             type_order: Vec::new(),
+            array_types: RefCell::new(Vec::new()),
             function_order,
             clone_helpers: String::with_capacity(64 * 1024),
             clone_helpers_emitted: HashSet::new(),
@@ -1488,8 +1501,27 @@ impl<'a> Generator<'a> {
             }
         }
 
-        self.type_order = self.compute_type_order()?;
         self.collect_callback_sigs();
+        self.register_declared_type_arrays();
+
+        // Generate the body first so every array type used by a signature,
+        // field, global, initializer or expression is registered before the
+        // type dependency order is computed. Source-map positions are shifted
+        // by the prefix length after the sections are assembled.
+        let saved_out = std::mem::take(&mut self.out);
+        self.emit_strings();
+        self.emit_globals();
+        self.emit_prototypes();
+        self.emit_functions();
+        let body = std::mem::replace(&mut self.out, saved_out);
+        let body_entries = std::mem::take(&mut self.source_map_entries);
+        let mut helpers = std::mem::take(&mut self.clone_helpers);
+        helpers.push_str(&std::mem::take(&mut self.cmp_helpers));
+        if !self.array_types.borrow().is_empty() {
+            helpers.push_str(ARRAY_INDEX_HELPER);
+        }
+
+        self.type_order = self.compute_type_order()?;
         self.out.push_str(&format!(
             "#define LOI_SOURCE_FILE \"{}\"\n",
             c_string_escape(self.source_file.as_deref().unwrap_or(""))
@@ -1501,14 +1533,14 @@ impl<'a> Generator<'a> {
         self.out.push_str(PRELUDE_TYPES);
         self.out.push('\n');
         self.emit_interfaces();
-        let helpers_at = self.out.len();
-        self.emit_strings();
-        self.emit_globals();
-        self.emit_prototypes();
-        self.emit_functions();
-        let mut helpers = std::mem::take(&mut self.clone_helpers);
-        helpers.push_str(&std::mem::take(&mut self.cmp_helpers));
-        self.out.insert_str(helpers_at, &helpers);
+        let body_offset = self.out.bytes().filter(|byte| *byte == b'\n').count()
+            + helpers.bytes().filter(|byte| *byte == b'\n').count();
+        self.out.push_str(&helpers);
+        self.out.push_str(&body);
+        for mut entry in body_entries {
+            entry.c_line += body_offset;
+            self.source_map_entries.push(entry);
+        }
 
         if let Some(map_path) = self.source_map_path {
             self.write_source_map(map_path)?;
@@ -1539,8 +1571,17 @@ impl<'a> Generator<'a> {
 
     /// Emit only declarations for `visible` items into a C header.
     fn generate_header(mut self, guard_override: Option<&str>) -> Result<String, CodegenError> {
-        self.type_order = self.compute_type_order()?;
         self.collect_callback_sigs();
+        self.register_declared_type_arrays();
+        // Prototypes may mention array types that no shape field uses, so
+        // emit them once into a scratch buffer to register those types before
+        // computing the dependency order.
+        let saved_out = std::mem::take(&mut self.out);
+        let saved_entries = std::mem::take(&mut self.source_map_entries);
+        self.emit_prototypes_visible();
+        let prototypes = std::mem::replace(&mut self.out, saved_out);
+        let prototype_entries = std::mem::replace(&mut self.source_map_entries, saved_entries);
+        self.type_order = self.compute_type_order()?;
 
         let header_name = guard_override
             .map(str::to_string)
@@ -1566,7 +1607,12 @@ impl<'a> Generator<'a> {
         self.emit("double loi_fn_sqrt(double x);");
         self.emit("");
         self.emit_interfaces_visible();
-        self.emit_prototypes_visible();
+        let prototype_offset = self.out.bytes().filter(|byte| *byte == b'\n').count();
+        self.out.push_str(&prototypes);
+        for mut entry in prototype_entries {
+            entry.c_line += prototype_offset;
+            self.source_map_entries.push(entry);
+        }
         self.emit("");
         self.emit("#ifdef __cplusplus");
         self.emit("}");
@@ -1870,14 +1916,23 @@ impl<'a> Generator<'a> {
                 };
                 let element_c = self.c_type(&element_ty);
                 let (mut steps, values) = self.order_values(vec![(base, None), (index, None)]);
-                let base_value = &values[0];
+                let base_value = values[0].clone();
                 let index_value = &values[1];
                 let pointer = self.declare_temp_typed(&format!("{element_c}*"), "place");
                 let access = match array_length {
-                    Some(length) => format!(
-                        "{pointer} = ({element_c}*)loi_array_index((const void*)({base_value}), (size_t)({index_value}), {length}, sizeof({element_c}), {}, {})",
-                        expr.span.line, expr.span.column
-                    ),
+                    Some(length) => {
+                        let base_address = if self.is_place(base) {
+                            format!("&({base_value})")
+                        } else {
+                            let temp = self.declare_temp(&base_ty, "array");
+                            steps.push(format!("{temp} = {base_value}"));
+                            format!("&({temp})")
+                        };
+                        format!(
+                            "{pointer} = ({element_c}*)loi_array_index((const void*)({base_address}), (size_t)({index_value}), {length}, sizeof({element_c}), {}, {})",
+                            expr.span.line, expr.span.column
+                        )
+                    }
                     None => format!(
                         "{pointer} = ({element_c}*)loi_index(({base_value}), (size_t)({index_value}), sizeof({element_c}), {}, {})",
                         expr.span.line, expr.span.column
@@ -2091,7 +2146,7 @@ impl<'a> Generator<'a> {
     /// Evaluate a constant integer expression. Returns None if not a constant.
     fn const_int(&self, expr: &Expr) -> Option<i128> {
         match &expr.kind {
-            ExprKind::Int(text) => self.parse_integer_literal(text),
+            ExprKind::Int(text) => parse_integer_literal(text),
             ExprKind::Unary {
                 op: UnaryOp::Neg,
                 operand,
@@ -2162,22 +2217,6 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
-    /// and binary (`0b`/`0B`) prefixes. Underscores are ignored. Returns `i128::MAX`
-    /// on parse failure so the value is out of range of every supported type.
-    fn parse_integer_literal(&self, text: &str) -> Option<i128> {
-        let text = text.replace('_', "");
-        let (radix, digits) =
-            if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-                (16, rest)
-            } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-                (2, rest)
-            } else {
-                (10, text.as_str())
-            };
-        i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
-    }
-
     fn resolve_type(&self, ty: &Type) -> Ty {
         match ty {
             Type::Named(name, _) => {
@@ -2245,8 +2284,9 @@ impl<'a> Generator<'a> {
             Ty::Callback(sig) => sig.c_name(),
             Ty::CStr => "const char *".to_string(),
             Ty::Slice(_) => "LoiSlice".to_string(),
-            Ty::Array(element, size) => {
-                format!("{} [{}]", self.c_type(element), size)
+            Ty::Array(_, _) => {
+                self.register_array_type(ty);
+                self.array_type_name(ty)
             }
             Ty::IntLiteral => "int32_t".to_string(),
             Ty::FloatLiteral => "double".to_string(),
@@ -2257,8 +2297,81 @@ impl<'a> Generator<'a> {
         }
     }
 
-    /// Shapes and choices in dependency order. A by-value cycle between the
-    /// two kinds has no C layout, so it is rejected here.
+    fn array_type_name(&self, ty: &Ty) -> String {
+        format!("loi_arr_{}", self.clone_suffix(ty))
+    }
+
+    fn register_array_type(&self, ty: &Ty) {
+        let mut pending = vec![ty.clone()];
+        while let Some(current) = pending.pop() {
+            if let Ty::Array(element, _) = &current {
+                let mut list = self.array_types.borrow_mut();
+                if !list.contains(&current) {
+                    list.push(current.clone());
+                }
+                drop(list);
+                if matches!(&**element, Ty::Array(_, _)) {
+                    pending.push((**element).clone());
+                }
+            }
+        }
+    }
+
+    /// Register array types that appear in declared shapes, choices, globals,
+    /// function signatures and callback types. Body expressions are registered
+    /// when the body is generated.
+    fn register_declared_type_arrays(&self) {
+        let mut tys = Vec::new();
+        for decl in self.interfaces.values() {
+            for field in &decl.fields {
+                tys.push(self.resolve_type(&field.ty));
+            }
+        }
+        for decl in self.choices.values() {
+            for variant in &decl.variants {
+                tys.push(self.resolve_type(&variant.ty));
+            }
+        }
+        for decl in self.globals.values() {
+            if let Some(ty) = &decl.ty {
+                tys.push(self.resolve_type(ty));
+            }
+        }
+        for decl in self.functions.values() {
+            for param in &decl.params {
+                tys.push(self.param_ty(param));
+            }
+            if let Some(ty) = &decl.return_type {
+                tys.push(self.resolve_type(ty));
+            }
+        }
+        for sig in self.callback_sigs.values() {
+            for ty in &sig.params {
+                tys.push(ty.clone());
+            }
+            tys.push((*sig.result).clone());
+        }
+        for ty in &tys {
+            self.register_ty_arrays(ty);
+        }
+    }
+
+    fn register_ty_arrays(&self, ty: &Ty) {
+        match ty {
+            Ty::Array(_, _) => self.register_array_type(ty),
+            Ty::Ptr(inner) | Ty::Slice(inner) => self.register_ty_arrays(inner),
+            Ty::Callback(sig) => {
+                for param in &sig.params {
+                    self.register_ty_arrays(param);
+                }
+                self.register_ty_arrays(&sig.result);
+            }
+            _ => {}
+        }
+    }
+
+    /// Shapes, choices and fixed-array value structs in dependency order. A
+    /// by-value cycle has no C layout, so it is rejected here.
     fn compute_type_order(&self) -> Result<Vec<TypeDecl>, CodegenError> {
         let mut order = Vec::new();
         let mut state: HashMap<TypeDecl, u8> = HashMap::new();
@@ -2273,6 +2386,7 @@ impl<'a> Generator<'a> {
                 .iter()
                 .map(|name| TypeDecl::Choice(name.clone())),
         );
+        decls.extend(self.array_types.borrow().iter().cloned().map(TypeDecl::Array));
         for decl in &decls {
             self.visit_type_decl(decl, &mut state, &mut order)?;
         }
@@ -2306,29 +2420,51 @@ impl<'a> Generator<'a> {
     }
 
     fn type_dependencies(&self, decl: &TypeDecl) -> Vec<TypeDecl> {
-        let types: Vec<&Type> = match decl {
-            TypeDecl::Shape(name) => self
-                .interfaces
-                .get(name)
-                .map(|decl| decl.fields.iter().map(|field| &field.ty).collect())
-                .unwrap_or_default(),
-            TypeDecl::Choice(name) => self
-                .choices
-                .get(name)
-                .map(|decl| decl.variants.iter().map(|variant| &variant.ty).collect())
-                .unwrap_or_default(),
-        };
         let mut dependencies = Vec::new();
-        for ty in types {
-            if let Type::Named(name, _) = ty {
+        match decl {
+            TypeDecl::Shape(name) => {
+                if let Some(decl) = self.interfaces.get(name) {
+                    for field in &decl.fields {
+                        self.collect_type_dependencies(&field.ty, &mut dependencies);
+                    }
+                }
+            }
+            TypeDecl::Choice(name) => {
+                if let Some(decl) = self.choices.get(name) {
+                    for variant in &decl.variants {
+                        self.collect_type_dependencies(&variant.ty, &mut dependencies);
+                    }
+                }
+            }
+            TypeDecl::Array(Ty::Array(element, _)) => {
+                match &**element {
+                    Ty::Array(_, _) => dependencies.push(TypeDecl::Array((**element).clone())),
+                    Ty::Named(name) if self.interfaces.contains_key(name) => {
+                        dependencies.push(TypeDecl::Shape(name.clone()));
+                    }
+                    Ty::Choice(name) => dependencies.push(TypeDecl::Choice(name.clone())),
+                    _ => {}
+                }
+            }
+            TypeDecl::Array(_) => {}
+        }
+        dependencies
+    }
+
+    fn collect_type_dependencies(&self, ty: &Type, dependencies: &mut Vec<TypeDecl>) {
+        match ty {
+            Type::Named(name, _) => {
                 if self.interfaces.contains_key(name) {
                     dependencies.push(TypeDecl::Shape(name.clone()));
                 } else if self.choices.contains_key(name) {
                     dependencies.push(TypeDecl::Choice(name.clone()));
                 }
             }
+            Type::Array(_) => {
+                dependencies.push(TypeDecl::Array(self.resolve_type(ty)));
+            }
+            _ => {}
         }
-        dependencies
     }
 
     fn c_mark_variant(&self, mark: &str, variant: &str) -> String {
@@ -2370,6 +2506,7 @@ impl<'a> Generator<'a> {
     fn ty_contains_slice_inner(&self, ty: &Ty, visited: &mut HashSet<String>) -> bool {
         match ty {
             Ty::Slice(_) => true,
+            Ty::Array(element, _) => self.ty_contains_slice_inner(element, visited),
             Ty::Named(name) => {
                 if !visited.insert(name.clone()) {
                     return false;
@@ -2456,6 +2593,28 @@ impl<'a> Generator<'a> {
                     body.push_str("    if (loi_src.len != 0) {\n");
                     body.push_str(&format!("        memcpy(loi_result.data, loi_src.data, loi_src.len * sizeof({element_c}));\n"));
                     body.push_str("    }\n");
+                }
+                body.push_str("    return loi_result;\n");
+            }
+            Ty::Array(element, size) => {
+                body.push_str(&format!("    {c_ty} loi_result;\n"));
+                if self.ty_contains_slice(element) {
+                    let element_c = self.c_type(element);
+                    let element_helper = self.clone_helper_name(element);
+                    self.ensure_clone_helper(element);
+                    body.push_str(&format!(
+                        "    const {element_c}* loi_in = (const {element_c}*)loi_src.data;\n"
+                    ));
+                    body.push_str(&format!(
+                        "    {element_c}* loi_out = ({element_c}*)loi_result.data;\n"
+                    ));
+                    body.push_str("    for (size_t loi_i = 0; loi_i < " );
+                    body.push_str(&size.to_string());
+                    body.push_str("; ++loi_i) {\n");
+                    body.push_str(&format!("        loi_out[loi_i] = {element_helper}(loi_in[loi_i], loi_line, loi_column);\n"));
+                    body.push_str("    }\n");
+                } else {
+                    body.push_str("    loi_result = loi_src;\n");
                 }
                 body.push_str("    return loi_result;\n");
             }
@@ -2615,6 +2774,35 @@ impl<'a> Generator<'a> {
                 } else {
                     body.push_str("    if (loi_a.len != loi_b.len) return false;\n");
                     body.push_str("    for (size_t loi_i = 0; loi_i < loi_a.len; ++loi_i) {\n");
+                    let element_cmp =
+                        self.cmp_expr(element, false, "loi_pa[loi_i]", "loi_pb[loi_i]");
+                    body.push_str(&format!("        if (!{element_cmp}) return false;\n"));
+                    body.push_str("    }\n");
+                    body.push_str("    return true;\n");
+                }
+            }
+            Ty::Array(element, size) => {
+                let element_c = self.c_type(element);
+                body.push_str(&format!(
+                    "    const {element_c}* loi_pa = (const {element_c}*)loi_a.data;\n"
+                ));
+                body.push_str(&format!(
+                    "    const {element_c}* loi_pb = (const {element_c}*)loi_b.data;\n"
+                ));
+                if ord {
+                    body.push_str("    for (size_t loi_i = 0; loi_i < ");
+                    body.push_str(&size.to_string());
+                    body.push_str("; ++loi_i) {\n");
+                    let element_cmp =
+                        self.cmp_expr(element, true, "loi_pa[loi_i]", "loi_pb[loi_i]");
+                    body.push_str(&format!("        int loi_c = {element_cmp};\n"));
+                    body.push_str("        if (loi_c != 0) return loi_c;\n");
+                    body.push_str("    }\n");
+                    body.push_str("    return 0;\n");
+                } else {
+                    body.push_str("    for (size_t loi_i = 0; loi_i < ");
+                    body.push_str(&size.to_string());
+                    body.push_str("; ++loi_i) {\n");
                     let element_cmp =
                         self.cmp_expr(element, false, "loi_pa[loi_i]", "loi_pb[loi_i]");
                     body.push_str(&format!("        if (!{element_cmp}) return false;\n"));
@@ -2858,10 +3046,31 @@ impl<'a> Generator<'a> {
         self.emit_choice_getters();
     }
 
-    /// Emit the forward typedef and layout for one shape or choice. The guard
-    /// lets several generated headers coexist in one translation unit even
-    /// when they declare a type with the same generated C name.
+    fn emit_array_definition(&mut self, ty: &Ty) {
+        let Ty::Array(element, size) = ty else {
+            return;
+        };
+        let array_name = self.array_type_name(ty);
+        let element_c = self.c_type(element);
+        let guard = format!("LOI_ARRAY_{}_DEFINED", array_name.to_ascii_uppercase());
+        self.emit(format!("#ifndef {guard}"));
+        self.emit(format!("#define {guard}"));
+        self.emit(format!(
+            "typedef struct {{ {element_c} data[{size}]; }} {array_name};"
+        ));
+        self.emit("#endif");
+        self.emit("");
+    }
+
+    /// Emit the forward typedef and layout for one shape, choice or fixed
+    /// array. The guard lets several generated headers coexist in one
+    /// translation unit even when they declare a type with the same generated
+    /// C name.
     fn emit_type_definition(&mut self, decl: &TypeDecl, visible_only: bool) {
+        if let TypeDecl::Array(ty) = decl {
+            self.emit_array_definition(ty);
+            return;
+        }
         let visible = match decl {
             TypeDecl::Shape(name) => self
                 .interfaces
@@ -2871,13 +3080,14 @@ impl<'a> Generator<'a> {
                 .choices
                 .get(name)
                 .is_some_and(|decl| decl.visibility == Visibility::Visible),
+            TypeDecl::Array(_) => true,
         };
         if visible_only && !visible {
             return;
         }
 
         let name = decl.name();
-        let c_name = self.c_interface(name);
+        let c_name = self.c_interface(&name);
         let (span, kind) = match decl {
             TypeDecl::Shape(name) => (
                 self.interfaces
@@ -2893,14 +3103,16 @@ impl<'a> Generator<'a> {
                     .unwrap_or_default(),
                 "choice",
             ),
+            TypeDecl::Array(_) => unreachable!("arrays are emitted above"),
         };
-        let guard = self.c_guard("LOI_TYPE", name);
+        let guard = self.c_guard("LOI_TYPE", &name);
         self.emit(format!("#ifndef {guard}"));
         self.emit(format!("#define {guard}"));
         self.emit_with_span(format!("typedef struct {c_name} {c_name};"), span, kind);
         match decl {
             TypeDecl::Shape(name) => self.emit_shape_definition(name, false),
             TypeDecl::Choice(name) => self.emit_choice_definition(name, false),
+            TypeDecl::Array(_) => unreachable!(),
         }
         self.emit("#endif");
         self.emit("");
@@ -3040,6 +3252,16 @@ impl<'a> Generator<'a> {
                     format!("{{ (void*){array_name}, {} }}", values.len())
                 }
             }
+            ConstValue::Array { element, values } => {
+                let array_ty = Ty::Array(Box::new(element.clone()), values.len() as u64);
+                let _ = self.c_type(&array_ty);
+                let items = values
+                    .iter()
+                    .map(|item| self.const_value_static_code(item))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{{ {{ {items} }} }}")
+            }
             ConstValue::Shape { fields, .. } => {
                 if fields.is_empty() {
                     return "{0}".to_string();
@@ -3104,6 +3326,16 @@ impl<'a> Generator<'a> {
                         values.len()
                     )
                 }
+            }
+            ConstValue::Array { element, values } => {
+                let array_ty = Ty::Array(Box::new(element.clone()), values.len() as u64);
+                let array_c = self.c_type(&array_ty);
+                let items = values
+                    .iter()
+                    .map(|item| self.const_value_code(item))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("(({array_c}){{ {{ {items} }} }})")
             }
             ConstValue::Shape { name, fields } => {
                 let struct_name = self.c_interface(name);
@@ -3422,6 +3654,10 @@ impl<'a> Generator<'a> {
                 }
                 Ty::Slice(_) => {
                     self.emit(format!("*{name} = (LoiSlice){{0}};"));
+                }
+                Ty::Array(_, _) => {
+                    let array_c = self.c_type(&ty);
+                    self.emit(format!("*{name} = ({array_c}){{0}};"));
                 }
                 _ => {}
             }
@@ -4013,22 +4249,25 @@ impl<'a> Generator<'a> {
                 Ty::Slice(Box::new(element))
             }
             ExprKind::ArrayLiteral { element_type, kind } => {
-                let element = element_type
-                    .as_ref()
-                    .map(|ty| self.resolve_type(ty))
-                    .or_else(|| match kind {
-                        ArrayLiteralKind::Repeated(value, _) => Some(self.ty_of(value)),
-                        ArrayLiteralKind::Explicit(elements) => elements
-                            .iter()
-                            .map(|e| self.ty_of(e))
-                            .reduce(|left, right| {
-                                types::common_numeric(&left, &right)
-                                    .filter(|ty| !ty.is_error())
-                                    .or_else(|| (left == right).then_some(left))
-                                    .unwrap_or(Ty::Error)
-                            }),
-                    })
-                    .unwrap_or(Ty::Error);
+                if let Some(Type::Array(array)) = element_type {
+                    let element = self.resolve_type(&array.element);
+                    let size = self.const_int(&array.size).unwrap_or(0) as u64;
+                    return Ty::Array(Box::new(element), size);
+                }
+                let element = match kind {
+                    ArrayLiteralKind::Repeated(value, _) => self.ty_of(value).concretize(),
+                    ArrayLiteralKind::Explicit(elements) => elements
+                        .iter()
+                        .map(|e| self.ty_of(e))
+                        .reduce(|left, right| {
+                            types::common_numeric(&left, &right)
+                                .filter(|ty| !ty.is_error())
+                                .or_else(|| (left == right).then_some(left))
+                                .unwrap_or(Ty::Error)
+                        })
+                        .map(|ty| ty.concretize())
+                        .unwrap_or(Ty::Error),
+                };
                 let size = match kind {
                     ArrayLiteralKind::Repeated(_, size) => self.const_int(size).unwrap_or(0) as u64,
                     ArrayLiteralKind::Explicit(elements) => elements.len() as u64,
@@ -4174,12 +4413,12 @@ impl<'a> Generator<'a> {
                     Ty::Choice(choice) => {
                         self.choice_variant_ty(&choice, field).unwrap_or(Ty::Error)
                     }
-                    Ty::Slice(_) if field == "len" => Ty::U64,
+                    Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Ty::U64,
                     _ => Ty::Error,
                 },
             },
             ExprKind::Index { base, .. } => match self.ty_of(base) {
-                Ty::Slice(element) => *element,
+                Ty::Slice(element) | Ty::Array(element, _) => *element,
                 _ => Ty::Error,
             },
             ExprKind::Comptime(inner) => self.ty_of(inner),
@@ -4234,7 +4473,7 @@ impl<'a> Generator<'a> {
                 let Ty::Array(element_ty, size) = ty else {
                     return "/* array literal */".to_string();
                 };
-                let element_c = self.c_type(&element_ty);
+                let array_c = self.c_type(&Ty::Array(element_ty.clone(), size));
 
                 match kind {
                     ArrayLiteralKind::Repeated(value, _) => {
@@ -4247,19 +4486,19 @@ impl<'a> Generator<'a> {
                         let repeated = std::iter::repeat_n(value.as_str(), size as usize)
                             .collect::<Vec<_>>()
                             .join(", ");
-                        let code = format!("({element_c}[{size}]){{ {repeated} }}");
+                        let code = format!("(({array_c}){{ {{ {repeated} }} }})");
                         Self::with_order(steps, code)
                     }
                     ArrayLiteralKind::Explicit(elements) => {
                         if elements.is_empty() {
-                            format!("({element_c}[{size}]){{ 0 }}")
+                            format!("(({array_c}){{ {{ 0 }} }})")
                         } else {
                             let items = elements
                                 .iter()
                                 .map(|element| (element, Some(&*element_ty)))
                                 .collect();
                             let (steps, values) = self.order_values(items);
-                            let code = format!("({element_c}[{size}]){{ {} }}", values.join(", "));
+                            let code = format!("(({array_c}){{ {{ {} }} }})", values.join(", "));
                             Self::with_order(steps, code)
                         }
                     }
@@ -4276,14 +4515,27 @@ impl<'a> Generator<'a> {
                 let code = match op {
                     UnaryOp::Neg => {
                         if let Some(suffix) = integer_suffix(&operand_ty) {
-                            if is_signed_integer(&operand_ty) {
+                            if is_signed_integer(&operand_ty) && self.checked_arithmetic {
                                 format!(
                                     "loi_neg_{suffix}({operand}, {}, {})",
                                     expr.span.line, expr.span.column
                                 )
                             } else {
                                 let c_type = self.c_type(&operand_ty);
-                                format!("(({c_type})(-({c_type})({operand})))")
+                                if is_signed_integer(&operand_ty) {
+                                    let unsigned_type = match &operand_ty {
+                                        Ty::I8 => "uint8_t",
+                                        Ty::I16 => "uint16_t",
+                                        Ty::I32 => "uint32_t",
+                                        Ty::I64 => "uint64_t",
+                                        _ => "uint64_t",
+                                    };
+                                    format!(
+                                        "(({c_type})((({unsigned_type})0) - (({unsigned_type})({operand}))))"
+                                    )
+                                } else {
+                                    format!("(({c_type})(-({c_type})({operand})))")
+                                }
                             }
                         } else {
                             format!("(-{operand})")
@@ -4627,6 +4879,11 @@ impl<'a> Generator<'a> {
                     let code = format!("((uint64_t)({}).len)", values[0]);
                     return Self::with_order(steps, code);
                 }
+                if field == "len"
+                    && let Ty::Array(_, size) = base_ty
+                {
+                    return format!("((uint64_t){size})");
+                }
                 if let Ty::Choice(choice) = base_ty {
                     let (steps, values) = self.order_values(vec![(base, None)]);
                     let helper = self.c_choice_getter(&choice, field);
@@ -4648,15 +4905,26 @@ impl<'a> Generator<'a> {
                     _ => (Ty::Error, None),
                 };
                 let element_c = self.c_type(&element_ty);
-                let (steps, values) = self.order_values(vec![(base, None), (index, None)]);
+                let (mut steps, values) = self.order_values(vec![(base, None), (index, None)]);
+                let base_value = values[0].clone();
+                let index_value = &values[1];
                 let code = match array_length {
-                    Some(length) => format!(
-                        "(*({element_c}*)loi_array_index((const void*)({}), (size_t)({}), {length}, sizeof({element_c}), {}, {}))",
-                        values[0], values[1], expr.span.line, expr.span.column
-                    ),
+                    Some(length) => {
+                        let base_address = if self.is_place(base) {
+                            format!("&({base_value})")
+                        } else {
+                            let temp = self.declare_temp(&base_ty, "array");
+                            steps.push(format!("{temp} = {base_value}"));
+                            format!("&({temp})")
+                        };
+                        format!(
+                            "(*({element_c}*)loi_array_index((const void*)({base_address}), (size_t)({index_value}), {length}, sizeof({element_c}), {}, {}))",
+                            expr.span.line, expr.span.column
+                        )
+                    }
                     None => format!(
-                        "(*({element_c}*)loi_index(({}), (size_t)({}), sizeof({element_c}), {}, {}))",
-                        values[0], values[1], expr.span.line, expr.span.column
+                        "(*({element_c}*)loi_index(({base_value}), (size_t)({index_value}), sizeof({element_c}), {}, {}))",
+                        expr.span.line, expr.span.column
                     ),
                 };
                 Self::with_order(steps, code)
@@ -4877,6 +5145,9 @@ impl<'a> Generator<'a> {
             }
             "len" => {
                 let arg = args.first()?;
+                if let Ty::Array(_, size) = self.ty_of(&arg.value) {
+                    return Some(format!("((uint64_t){size})"));
+                }
                 let (steps, value) = self.ordered_expr(&arg.value, None, false);
                 let slice_ty = self.ty_of(&arg.value);
                 let slice_c = self.c_type(&slice_ty);
@@ -5777,20 +6048,6 @@ fn const_int(expr: &Expr) -> Option<i128> {
         }
         _ => None,
     }
-}
-
-/// Parse an integer literal text, supporting decimal, hexadecimal (`0x`/`0X`),
-/// and binary (`0b`/`0B`) prefixes. Underscores are ignored.
-fn parse_integer_literal(text: &str) -> Option<i128> {
-    let text = text.replace('_', "");
-    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
-        (16, rest)
-    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
-        (2, rest)
-    } else {
-        (10, text.as_str())
-    };
-    i128::from_str_radix(digits, radix).ok().or(Some(i128::MAX))
 }
 
 /// Resolve a Loi `Type` to an IR type.

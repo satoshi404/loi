@@ -157,7 +157,7 @@ fn auto_c_source_accepts_a_definition_with_a_linkage_attribute() {
     let dir = package(
         "auto-attribute",
         "pkg",
-        "#include <stdint.h>\nint32_t loi_answer(void) [[gnu::weak]] { return 42; }\n",
+        "#include <stdint.h>\n__attribute__((weak)) int32_t loi_answer(void) { return 42; }\n",
     );
     assert_build(&dir, &["-o", "app", "--auto-c-source"]);
     let run = Command::new(dir.join("app"))

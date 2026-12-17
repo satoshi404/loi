@@ -954,3 +954,21 @@ pub enum BinaryOp {
     Div,
     Mod,
 }
+
+
+/// Parse an integer literal text into an `i128`.
+///
+/// Supports decimal, hexadecimal (`0x`/`0X`) and binary (`0b`/`0B`) prefixes.
+/// Underscores are ignored. Returns `None` for an invalid or overflowing literal
+/// so callers can report it as out of range instead of silently saturating.
+pub fn parse_integer_literal(text: &str) -> Option<i128> {
+    let text = text.replace('_', "");
+    let (radix, digits) = if let Some(rest) = text.strip_prefix("0x").or(text.strip_prefix("0X")) {
+        (16, rest)
+    } else if let Some(rest) = text.strip_prefix("0b").or(text.strip_prefix("0B")) {
+        (2, rest)
+    } else {
+        (10, text.as_str())
+    };
+    i128::from_str_radix(digits, radix).ok()
+}

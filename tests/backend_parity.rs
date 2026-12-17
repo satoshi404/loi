@@ -269,6 +269,16 @@ fn wrap_program() -> &'static str {
 }
 
 #[test]
+fn release_wrapping_negation_does_not_trap_in_c() {
+    let c_result = run_backend(wrap_program(), "c", true).expect("C release build should run");
+    assert_eq!(c_result, (0, String::new()));
+    if has_tool("clang") {
+        let llvm_result = run_backend(wrap_program(), "llvm", true).expect("LLVM release build should run");
+        assert_eq!(llvm_result, c_result, "backend llvm differs");
+    }
+}
+
+#[test]
 fn backend_wrap_parity_release() {
     let mut backends = vec!["c"];
     if has_tool("clang") {
