@@ -245,7 +245,7 @@ fn sanitized_symbols_that_collide_with_a_user_name_are_rejected() {
 #[test]
 fn several_modules_may_share_an_explicit_c_link_name() {
     let dir = test_dir("shared-link-name");
-    let module = "extern flow native_add as shared_add\n    <- a: i32\n    <- b: i32\n    => i32\n\nopen flow add_one\n    => i32\n{\n    => native_add(1, 2)\n}\n";
+    let module = "extern flow native_add as shared_add\n    <- a: i32\n    <- b: i32\n    => i32\n\nopen flow add_one\n    => i32\n{\n    unsafe {\n        => native_add(1, 2)\n    }\n}\n";
     write(&dir, "a.loi", module);
     write(&dir, "b.loi", module);
     let main = write(

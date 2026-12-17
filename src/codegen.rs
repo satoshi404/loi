@@ -132,14 +132,12 @@ pub fn generate_c_prepared(
 ) -> Result<String, CodegenError> {
     // A monomorphized program restored from the stage cache predates this
     // filter, so remove Code templates here as well: they cannot be lowered.
-    let stripped = program
-        .items
-        .iter()
-        .any(|item| matches!(item, Item::Function(decl) if decl.comptime && crate::expand::is_code_template(decl)))
-        .then(|| without_code_templates(program));
-    let program = stripped.as_ref().unwrap_or(program);
-    let filtered = crate::attributes::filter_program(program, crate::attributes::active_cfg());
+    // Always strip Code templates to handle cached programs and ensure they
+    // never reach the backend, since Code has no C representation.
+    let program = without_code_templates(program);
+    let filtered = crate::attributes::filter_program(&program, crate::attributes::active_cfg());
     let program = &filtered;
+    validate_c_symbols(program)?;
     Generator::new(program, source_map_path, None)
         .with_source_file(source_file)
         .with_checked_arithmetic(checked_arithmetic)
@@ -166,8 +164,10 @@ pub fn generate_c_subset_prepared(
     source_map_path: Option<&Path>,
     defined: &std::collections::HashSet<String>,
 ) -> Result<String, CodegenError> {
-    validate_c_symbols(program)?;
-    Generator::new(program, source_map_path, Some(defined.clone())).generate()
+    let program = without_code_templates(program);
+    let filtered = crate::attributes::filter_program(&program, crate::attributes::active_cfg());
+    validate_c_symbols(&filtered)?;
+    Generator::new(&filtered, source_map_path, Some(defined.clone())).generate()
 }
 
 /// Lower a checked program to a C header file containing only declarations
@@ -197,9 +197,10 @@ pub fn generate_header_prepared(
     source_map_path: Option<&Path>,
     header_path: Option<&Path>,
 ) -> Result<String, CodegenError> {
-    validate_c_symbols(program)?;
+    let program = without_code_templates(program);
+    let filtered = crate::attributes::filter_program(&program, crate::attributes::active_cfg());
+    validate_c_symbols(&filtered)?;
     let guard = header_path.map(header_guard);
-    let filtered = crate::attributes::filter_program(program, crate::attributes::active_cfg());
     Generator::new(&filtered, source_map_path, None).generate_header(guard.as_deref())
 }
 

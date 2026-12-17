@@ -1,0 +1,42 @@
+loi-build-manifest-v1
+target b_done
+config 145326b355de5f63
+target-fingerprint 99981441870267d7
+link-fingerprint 99981441870267d7
+module b_done /root/loi/b_done.loi 7be67e3855e9ed97 860242842351d4f0 0ff6ccf1caf7c164
+dep /root/loi/b_done.loi /root/loi/stdlib/std.loi
+module color /root/loi/stdlib/std/color.loi a1b6826d449df06b e26286a242d94571 ad3e2ae17238d86d
+dep /root/loi/stdlib/std/color.loi /root/loi/stdlib/std/convert.loi
+dep /root/loi/stdlib/std/color.loi /root/loi/stdlib/std/str.loi
+module convert /root/loi/stdlib/std/convert.loi 3ebea9c7d783a02d 691fe992c0945cfc a8105961fbb727d9
+module crc32 /root/loi/stdlib/std/crc32.loi 10bbe5735c22e3e3 9cff126fc8b9e685 559633b25d571696
+module ctype /root/loi/stdlib/std/ctype.loi 907a2f37978668b8 d576416f6f77d9eb 81d4ec1683575488
+module debug /root/loi/stdlib/std/debug.loi b6f95a711ec26a3b 6fc2fd0a14db90e1 593521dfd59d95bb
+module fmt /root/loi/stdlib/std/fmt.loi b0ec3aa379a7723c 470fe7f149fa7013 bb85b77a8236a82b
+dep /root/loi/stdlib/std/fmt.loi /root/loi/stdlib/std/str.loi
+module hash /root/loi/stdlib/std/hash.loi 1c5a51578a53c1cd f1b5b0a7aa00aa78 89e7b713de495d76
+module iter /root/loi/stdlib/std/iter.loi 042b5a530fd30d55 9fc5e6ff5e1cfa5d e1327d055a189ad9
+module map /root/loi/stdlib/std/map.loi 3b64c7e863721f3b 4b3c614ee4b8ed2d 875c998c67f9b66d
+module meta /root/loi/stdlib/std/meta.loi 603938799e02bf33 a4bc05e525cea542 48de48cb30285d79
+module num /root/loi/stdlib/std/num.loi f41ed2263393c567 134ed11a248e09bd 5dfe4ac279930af5
+module random /root/loi/stdlib/std/random.loi 142c25e732885d8c 2f84902900173b4f 411546ed6acfa8dc
+module slice /root/loi/stdlib/std/slice.loi 44cc37c3670f5928 71c2eba54e4fddf5 75f5fbefc576a1eb
+module str /root/loi/stdlib/std/str.loi 9f23612bb6977804 f5f00723a55f22a8 5f27adf4e3abac82
+module vec /root/loi/stdlib/std/vec.loi 4026519403e6af71 2a85bf6bf9e0276c f56331b3f0cbd345
+module std /root/loi/stdlib/std.loi 2808b6b708336aa0 a86ce98a88592ee1 2d8671debdd7c29a
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/color.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/convert.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/crc32.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/ctype.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/debug.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/fmt.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/hash.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/iter.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/map.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/meta.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/num.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/random.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/slice.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/str.loi
+dep /root/loi/stdlib/std.loi /root/loi/stdlib/std/vec.loi
+end

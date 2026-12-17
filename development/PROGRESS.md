@@ -11,6 +11,8 @@ As entradas abaixo são um arquivo cronológico. O estado atual e as evidências
 
 ## Current Status
 
+- **Release version:** `2.1.0` (matches `Cargo.toml`, CLI, website, VS Code extension)
+
 - **Argument completion inside flow calls (`2026-12-13`):**
   - `src/complete.rs` adds `argument_completions`: at an empty call argument
     slot it lists the callee's remaining parameters with name, direction and

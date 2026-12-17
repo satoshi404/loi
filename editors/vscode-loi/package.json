@@ -2,7 +2,7 @@
   "name": "loi-lsp",
   "displayName": "Loi Language Support",
   "description": "Loi language, syntax highlighting, file icon, language server and compiler tasks for the Loi language.",
-  "version": "0.3.0",
+  "version": "2.1.0",
   "publisher": "loi",
   "icon": "icon.png",
   "engines": {

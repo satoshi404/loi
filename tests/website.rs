@@ -132,7 +132,7 @@ fn playground_presets_are_canonical_and_clean() {
 
 #[test]
 fn release_version_is_0_2_0_everywhere() {
-    const VERSION: &str = "0.2.0";
+    const VERSION: &str = "2.1.0";
     assert_eq!(
         env!("CARGO_PKG_VERSION"),
         VERSION,
@@ -200,11 +200,11 @@ fn release_version_is_0_2_0_everywhere() {
             "website/404.html" => include_str!("../website/404.html"),
             other => panic!("unlisted HTML surface: {other}"),
         };
-        assert!(text.contains("v0.2"), "{path} still shows the v0.1 badge");
+        assert!(text.contains("v2.1"), "{path} still shows the v0.1 badge");
         assert!(!text.contains("v0.1"), "{path} still shows the v0.1 badge");
     }
     assert!(
-        include_str!("../website/docs.html").contains("loi-lsp-0.2.0.vsix"),
+        include_str!("../website/docs.html").contains("loi-lsp-2.1.0.vsix"),
         "the VS Code install example still names the old VSIX"
     );
 }

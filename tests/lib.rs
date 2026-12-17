@@ -1652,7 +1652,7 @@ uint32_t loi_crc32_ref(LoiSlice* values) {
     let mut sizes = vec![0, 1, 2, 3, 15, 16, 17, 64];
     sizes.extend((0..6).map(|_| rng.next_u64() as usize % 129));
     let mut body = String::from(
-        "\nextern flow loi_crc32_ref\n    <-> data: [u8]\n    => u32\n\nopen flow main\n    => i32\n{\n",
+        "\nextern flow loi_crc32_ref\n    <-> data: [u8]\n    => u32\n\nopen flow main\n    => i32\n{\n    unsafe {\n",
     );
     let mut expected = String::new();
     for (index, size) in sizes.iter().enumerate() {
@@ -1674,7 +1674,7 @@ uint32_t loi_crc32_ref(LoiSlice* values) {
             "crc{index}:{want}\nref{index}:{want}\nchunk{index}:{want}\n"
         ));
     }
-    body.push_str("    print(\"crc32 properties ok\\n\")\n    => 0\n}\n");
+    body.push_str("    }\n    print(\"crc32 properties ok\\n\")\n    => 0\n}\n");
     expected.push_str("crc32 properties ok\n");
 
     let dir = test_dir("crc32-reference");

@@ -38,7 +38,7 @@ fn package(name: &str, pkg: &str, shim: &str) -> PathBuf {
     write(
         &dir,
         "main.loi",
-        "import pkg::ffi\nopen flow main\n    => i32\n{\n    => ffi::loi_answer()\n}\n",
+        "import pkg::ffi\nopen flow main\n    => i32\n{\n    unsafe {\n        => ffi::loi_answer()\n    }\n}\n",
     );
     dir
 }
@@ -229,7 +229,7 @@ fn auto_c_source_reports_two_packages_defining_one_symbol() {
     write(
         &dir,
         "main.loi",
-        "import a::ffi as a\nopen import b::ffi as b\nopen flow main\n    => i32\n{\n    => a::loi_a_answer() + b::loi_b_answer()\n}\n",
+        "import a::ffi as a\nopen import b::ffi as b\nopen flow main\n    => i32\n{\n    unsafe {\n        => a::loi_a_answer() + b::loi_b_answer()\n    }\n}\n",
     );
     let output = build_in(&dir, &["-o", "app", "--auto-c-source"]);
     let text = stderr(&output);
@@ -318,7 +318,7 @@ fn libc_alias_replaces_a_pass_through_shim_function() {
     write(
         &dir,
         "main.loi",
-        "extern flow loi_test_exit as exit\n    <- code: i32\nflow main\n{\n    loi_test_exit(7)\n}\n",
+        "extern flow loi_test_exit as exit\n    <- code: i32\nflow main\n{\n    unsafe {\n        loi_test_exit(7)\n    }\n}\n",
     );
     let output = build_in(&dir, &["-o", "app"]);
     assert!(output.status.success(), "build failed: {}", stderr(&output));
@@ -335,7 +335,7 @@ fn libc_close_alias_replaces_duplicate_shim_wrappers() {
     write(
         &dir,
         "main.loi",
-        "extern flow loi_test_close as close\n    <- fd: i32\n    => i32\nflow main\n{\n    _ <- loi_test_close(-1)\n}\n",
+        "extern flow loi_test_close as close\n    <- fd: i32\n    => i32\nflow main\n{\n    unsafe {\n        _ <- loi_test_close(-1)\n    }\n}\n",
     );
     let output = build_in(&dir, &["-o", "app"]);
     assert!(output.status.success(), "build failed: {}", stderr(&output));

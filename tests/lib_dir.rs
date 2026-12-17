@@ -71,7 +71,9 @@ const MAIN_PKG: &str = "import pkg::ffi\n\
                         open flow main\n\
                         => i32\n\
                         {\n\
-                            => ffi::answer()\n\
+                            unsafe {\n\
+                                => ffi::answer()\n\
+                            }\n\
                         }\n";
 
 fn fake_root(dir: &Path, name: &str, answer: i32) -> PathBuf {

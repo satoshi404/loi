@@ -1,5 +1,6 @@
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use sha2::{Digest, Sha256};
 use std::env;
 use std::ffi::OsString;
 use std::fs;
@@ -6733,10 +6734,15 @@ fn with_auto_c_sources(
     options: DiagnosticOptions,
 ) -> Vec<PathBuf> {
     let mut sources = Vec::new();
-    let mut seen = HashSet::new();
+    let mut seen_canonical = HashSet::new();
+    let mut seen_content = HashSet::new();
     for source in explicit {
         let key = canonical_key(source);
-        if seen.insert(key) {
+        let content_key = fs::read(source)
+            .ok()
+            .map(|bytes| Sha256::digest(&bytes).to_vec())
+            .unwrap_or_else(|| key.as_os_str().as_encoded_bytes().to_vec());
+        if seen_canonical.insert(key) && seen_content.insert(content_key) {
             sources.push(source.clone());
         }
     }
@@ -6782,8 +6788,14 @@ fn with_auto_c_sources(
         }
         discovered.sort();
         for candidate in discovered {
-            let key = canonical_key(&candidate);
-            if seen.insert(key) {
+            let canon_key = canonical_key(&candidate);
+            // Deduplicate by content hash to catch byte-identical shims at different paths
+            // (e.g., stdlib/process_shim.c and stdlib/os/process_shim.c).
+            let content_key = fs::read(&candidate)
+                .ok()
+                .map(|bytes| sha2::Sha256::digest(&bytes).to_vec())
+                .unwrap_or_else(|| canon_key.as_os_str().as_encoded_bytes().to_vec());
+            if seen_canonical.insert(canon_key) && seen_content.insert(content_key) {
                 sources.push(candidate);
             }
         }
