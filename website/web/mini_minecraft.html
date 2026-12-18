@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="pt-br">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mini Minecraft - Loi</title>
+  <style>
+    body { margin: 0; padding: 24px; background: #0a0e14; color: #e8ecf8; font: 14px/1.6 system-ui, sans-serif; }
+    h1 { margin: 0 0 12px; font-size: 20px; }
+    code { background: #1a2030; padding: 2px 6px; border-radius: 4px; }
+    pre { background: #1a2030; padding: 12px; border-radius: 8px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <h1>Mini Minecraft (blocos)</h1>
+  <p>Este exemplo usa raylib 3D e precisa ser compilado para WebAssembly antes de rodar no navegador.</p>
+  <p>No ambiente atual nao ha build pre-compilado. Para gerar, defina <code>RAYLIB_WEB</code> (pasta src do raylib compilado para web) e tenha <code>emcc</code> no PATH, depois rode:</p>
+  <pre>RAYLIB_WEB=/caminho/raylib/src sh examples/build_web.sh examples/mini_minecraft.loi</pre>
+  <p>O arquivo gerado deve ser colocado em <code>website/web/mini_minecraft.html</code> (e .js/.wasm) para o playground servir como fallback.</p>
+</body>
+</html>

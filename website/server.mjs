@@ -63,6 +63,7 @@ const webDemos = new Map([
   ["sound_synth", { caption: "Síntese de som via WebAudio." }],
   ["audio_visualizer", { caption: "Visualizador de áudio com sequenciador." }],
   ["text_editor", { caption: "Editor de texto com raylib." }],
+  ["mini_minecraft", { caption: "Mundo de blocos 3D com raylib." }],
 ]);
 const webRunsDir = path.resolve(process.env.LOI_WEB_RUNS_DIR || path.join(websiteDir, "web-runs"));
 const webCacheMarker = ".loi-web-cache";
@@ -109,6 +110,7 @@ const webBuildsInFlight = new Map();
    -------------------------------------------------------------------------- */
 
 function detectWebDemo(source) {
+  if (source.includes("Mini Minecraft")) return "mini_minecraft";
   if (source.includes("loi_audio_feed")) return "audio_visualizer";
   if (source.includes("loi_play_samples") || source.includes("loi_samples_playing")) {
     return "sound_synth";
