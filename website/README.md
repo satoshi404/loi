@@ -1,7 +1,9 @@
 # Loi website
 
 The Loi website is a static site plus a small local Node server that powers the
-playground with the real compiler. There are no npm dependencies.
+playground with the real compiler. The landing page is built with React and Vite;
+run `npm install && npm run build` before starting the server. The remaining
+pages stay dependency-free HTML.
 
 ## Pages
 

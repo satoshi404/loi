@@ -1,0 +1,396 @@
+// Mini Minecraft — mundo de blocos em Loi puro + raylib.
+//
+// Roda nativamente com raylib instalado, ou no navegador via Emscripten:
+//   RAYLIB_WEB=/caminho/raylib/src OUT_DIR=website/web \
+//     sh examples/build_web.sh examples/mini_minecraft.loi
+//
+// Controles desktop: WASD move, mouse olha, LMB quebra, RMB coloca,
+// 1-4 troca bloco, ESC libera o mouse.
+// Mobile: arraste a metade direita para olhar; botoes na metade esquerda
+// para mover; canto inferior direito para quebrar/colocar.
+open import "../vendor/raylib/raylib.loi"
+
+open W: i32 <- 10
+open H: i32 <- 5
+open D: i32 <- 10
+
+// --- trig aproximado (Taylor) ---
+flow sin_f
+    <- x: f64
+    => f64
+{
+    // reduz para [-pi, pi]
+    mut v: f64 <- x
+    while v > 3.14159265 { v -= 6.2831853 }
+    while v < -3.14159265 { v += 6.2831853 }
+    x2: f64 <- v * v
+    mut term: f64 <- v
+    mut res: f64 <- v
+    term = term * (-x2) / (2.0 * 3.0)
+    res += term
+    term = term * (-x2) / (4.0 * 5.0)
+    res += term
+    term = term * (-x2) / (6.0 * 7.0)
+    res += term
+    => res
+}
+
+flow cos_f
+    <- x: f64
+    => f64
+{
+    mut v: f64 <- x
+    while v > 3.14159265 { v -= 6.2831853 }
+    while v < -3.14159265 { v += 6.2831853 }
+    x2: f64 <- v * v
+    mut res: f64 <- 1.0
+    mut term: f64 <- 1.0
+    term = term * (-x2) / (1.0 * 2.0)
+    res += term
+    term = term * (-x2) / (3.0 * 4.0)
+    res += term
+    term = term * (-x2) / (5.0 * 6.0)
+    res += term
+    => res
+}
+
+flow idx
+    <- x: i32
+    <- y: i32
+    <- z: i32
+    => i32
+{
+    => x + z * W + y * W * D
+}
+
+flow in_bounds
+    <- x: i32
+    <- y: i32
+    <- z: i32
+    => bool
+{
+    if x < 0 { => false }
+    if y < 0 { => false }
+    if z < 0 { => false }
+    if x >= W { => false }
+    if y >= H { => false }
+    if z >= D { => false }
+    => true
+}
+
+flow block_color
+    <- kind: i32
+    => Color
+{
+    if kind == 1 {
+        => Color { r: 95, g: 159, b: 64, a: 255 }
+    }
+    if kind == 2 {
+        => Color { r: 139, g: 90, b: 43, a: 255 }
+    }
+    if kind == 3 {
+        => Color { r: 128, g: 128, b: 132, a: 255 }
+    }
+    if kind == 4 {
+        => Color { r: 220, g: 210, b: 180, a: 255 }
+    }
+    => Color { r: 0, g: 0, b: 0, a: 0 }
+}
+
+open flow main
+    => i32
+{
+    unsafe {
+        width <- 960
+        height <- 540
+        InitWindow(width, height, "Mini Minecraft - Loi + raylib")
+        SetTargetFPS(60)
+        DisableCursor()
+
+        protect {
+            mut world: [i32]
+            alloc(-> world, i32, W * H * D)
+            for y in 0..H {
+                for z in 0..D {
+                    for x in 0..W {
+                        if y == 0 {
+                            world[idx(x, y, z)] = 3
+                        } else if y == 1 {
+                            world[idx(x, y, z)] = 2
+                        } else if y == 2 {
+                            world[idx(x, y, z)] = 1
+                        } else {
+                            world[idx(x, y, z)] = 0
+                        }
+                    }
+                }
+            }
+
+            mut px: f64 <- (W as f64) / 2.0
+            mut py: f64 <- 3.5
+            mut pz: f64 <- (D as f64) / 2.0
+            mut yaw: f64 <- 0.0
+            mut pitch: f64 <- 0.0
+            mut selected: i32 <- 1
+
+            mut touchLook: bool <- false
+            mut lastTouchX: f64 <- 0.0
+            mut lastTouchY: f64 <- 0.0
+
+            while not WindowShouldClose() {
+                dt <- GetFrameTime() as f64
+
+                // Olhar (mouse).
+                if IsCursorHidden() {
+                    md <- GetMouseDelta()
+                    yaw -= (md.x as f64) * 0.003
+                    pitch -= (md.y as f64) * 0.003
+                    if pitch > 1.2 { pitch <- 1.2 }
+                    if pitch < -1.2 { pitch <- -1.2 }
+                }
+                if IsKeyPressed(KEY_ESCAPE) {
+                    if IsCursorHidden() {
+                        ShowCursor()
+                    } else {
+                        DisableCursor()
+                    }
+                }
+
+                // Olhar (toque: metade direita).
+                if GetTouchX() >= 0 {
+                    tx <- GetTouchX() as f64
+                    ty <- GetTouchY() as f64
+                    if not touchLook {
+                        touchLook <- true
+                        lastTouchX <- tx
+                        lastTouchY <- ty
+                    } else {
+                        dx <- tx - lastTouchX
+                        dy <- ty - lastTouchY
+                        if tx > (width as f64) / 2.0 {
+                            yaw -= dx * 0.005
+                            pitch -= dy * 0.005
+                            if pitch > 1.2 { pitch <- 1.2 }
+                            if pitch < -1.2 { pitch <- -1.2 }
+                        }
+                        lastTouchX <- tx
+                        lastTouchY <- ty
+                    }
+                } else {
+                    touchLook <- false
+                }
+
+                sy <- sin_f(yaw)
+                cy <- cos_f(yaw)
+                sp <- sin_f(pitch)
+                cp <- cos_f(pitch)
+                fwdX <- sy
+                fwdZ <- cy
+                rightX <- cy
+                rightZ <- -sy
+
+                // Movimento (teclado).
+                mut mx: f64 <- 0.0
+                mut mz: f64 <- 0.0
+                if IsKeyDown(KEY_W) {
+                    mx += fwdX
+                    mz += fwdZ
+                }
+                if IsKeyDown(KEY_S) {
+                    mx -= fwdX
+                    mz -= fwdZ
+                }
+                if IsKeyDown(KEY_A) {
+                    mx -= rightX
+                    mz -= rightZ
+                }
+                if IsKeyDown(KEY_D) {
+                    mx += rightX
+                    mz += rightZ
+                }
+
+                // Movimento (toque: botoes metade esquerda).
+                if GetTouchX() >= 0 {
+                    tx <- GetTouchX() as f64
+                    ty <- GetTouchY() as f64
+                    if tx < (width as f64) / 2.0 {
+                        btn <- 60.0
+                        cx <- (width as f64) / 4.0
+                        cy <- (height as f64) - 120.0
+                        if tx > cx - btn and tx < cx + btn and ty > cy - btn * 2.0 and ty < cy {
+                            mx += fwdX
+                            mz += fwdZ
+                        }
+                        if tx > cx - btn and tx < cx + btn and ty > cy and ty < cy + btn * 2.0 {
+                            mx -= fwdX
+                            mz -= fwdZ
+                        }
+                        if tx > cx - btn * 2.0 and tx < cx and ty > cy - btn and ty < cy + btn {
+                            mx -= rightX
+                            mz -= rightZ
+                        }
+                        if tx > cx and tx < cx + btn * 2.0 and ty > cy - btn and ty < cy + btn {
+                            mx += rightX
+                            mz += rightZ
+                        }
+                    }
+                }
+
+                len <- sqrt(mx * mx + mz * mz)
+                if len > 0.0001 {
+                    mx <- mx / len
+                    mz <- mz / len
+                }
+                speed <- 4.0
+                px += mx * speed * dt
+                pz += mz * speed * dt
+                if px < 0.5 { px <- 0.5 }
+                if pz < 0.5 { pz <- 0.5 }
+                if px > (W - 1) as f64 + 0.5 { px <- (W - 1) as f64 + 0.5 }
+                if pz > (D - 1) as f64 + 0.5 { pz <- (D - 1) as f64 + 0.5 }
+
+                // Altura do chao sob o jogador (simples: fica em y=3.5).
+                // (sem gravidade; voo livre para simplicidade)
+
+                if IsKeyPressed(KEY_ONE) { selected <- 1 }
+                if IsKeyPressed(KEY_TWO) { selected <- 2 }
+                if IsKeyPressed(KEY_THREE) { selected <- 3 }
+                if IsKeyPressed(KEY_FOUR) { selected <- 4 }
+
+                // Raycast quebrar/colocar.
+                camX <- px
+                camY <- py
+                camZ <- pz
+                dirX <- cp * sy
+                dirY <- sp
+                dirZ <- cp * cy
+
+                breakNow <- IsMouseButtonPressed(MOUSE_BUTTON_LEFT)
+                placeNow <- IsMouseButtonPressed(1)
+
+                if GetTouchX() >= 0 {
+                    tx <- GetTouchX() as f64
+                    ty <- GetTouchY() as f64
+                    if tx > (width as f64) * 0.75 and ty > (height as f64) * 0.75 {
+                        placeNow <- true
+                    } else if tx > (width as f64) * 0.6 and tx <= (width as f64) * 0.75 and ty > (height as f64) * 0.75 {
+                        breakNow <- true
+                    }
+                }
+
+                if breakNow {
+                    for step in 0..40 {
+                        t <- (step as f64) * 0.15
+                        rx <- camX + dirX * t
+                        ry <- camY + dirY * t
+                        rz <- camZ + dirZ * t
+                        bx <- floor(rx) as i32
+                        by <- floor(ry) as i32
+                        bz <- floor(rz) as i32
+                        if in_bounds(bx, by, bz) {
+                            if world[idx(bx, by, bz)] != 0 {
+                                world[idx(bx, by, bz)] = 0
+                                break
+                            }
+                        }
+                    }
+                }
+
+                if placeNow {
+                    mut lx: i32 <- 0
+                    mut ly: i32 <- 0
+                    mut lz: i32 <- 0
+                    mut found: bool <- false
+                    mut placed: bool <- false
+                    for step in 0..40 {
+                        t <- (step as f64) * 0.15
+                        rx <- camX + dirX * t
+                        ry <- camY + dirY * t
+                        rz <- camZ + dirZ * t
+                        bx <- floor(rx) as i32
+                        by <- floor(ry) as i32
+                        bz <- floor(rz) as i32
+                        if in_bounds(bx, by, bz) {
+                            if world[idx(bx, by, bz)] == 0 {
+                                if not found {
+                                    lx <- bx
+                                    ly <- by
+                                    lz <- bz
+                                    found <- true
+                                }
+                            } else {
+                                if found and not placed {
+                                    if in_bounds(lx, ly, lz) {
+                                        world[idx(lx, ly, lz)] = selected
+                                        placed <- true
+                                    }
+                                    found <- false
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Render.
+                cam: Camera3D <- Camera3D {
+                    position: Vector3 { x: px as f32, y: py as f32, z: pz as f32 },
+                    target: Vector3 { x: (px + cp * sy) as f32, y: (py + sp) as f32, z: (pz + cp * cy) as f32 },
+                    up: Vector3 { x: 0.0, y: 1.0, z: 0.0 },
+                    fovy: 70.0,
+                    projection: 0,
+                }
+
+                BeginDrawing()
+                ClearBackground(Color { r: 135, g: 206, b: 235, a: 255 })
+
+                BeginMode3D(cam)
+                DrawGrid(20, 1.0)
+
+                for y in 0..H {
+                    for z in 0..D {
+                        for x in 0..W {
+                            k <- world[idx(x, y, z)]
+                            if k != 0 {
+                                c <- block_color(k)
+                                DrawCube(
+                                    Vector3 { x: x as f32 + 0.5, y: y as f32 + 0.5, z: z as f32 + 0.5 },
+                                    1.0, 1.0, 1.0, c)
+                                DrawCubeWires(
+                                    Vector3 { x: x as f32 + 0.5, y: y as f32 + 0.5, z: z as f32 + 0.5 },
+                                    1.0, 1.0, 1.0,
+                                    Color { r: 0, g: 0, b: 0, a: 80 })
+                            }
+                        }
+                    }
+                }
+                EndMode3D()
+
+                DrawText("Mini Minecraft (Loi)", 10, 10, 20, Color { r: 255, g: 255, b: 255, a: 255 })
+                DrawText("WASD move | mouse look | LMB break | RMB place | 1-4 block | ESC mouse", 10, 36, 14, Color { r: 255, g: 255, b: 255, a: 255 })
+                DrawText("Touch: drag right half to look; buttons bottom-left; break/place bottom-right", 10, 54, 12, Color { r: 230, g: 230, b: 230, a: 255 })
+
+                // Botoes touch (visual).
+                bx <- (width as f64) / 4.0
+                by <- (height as f64) - 70.0
+                btn <- 26.0
+                DrawRectangle((bx - btn) as i32, (by - btn - 28.0) as i32, (btn * 2.0) as i32, (btn * 2.0) as i32, Color { r: 0, g: 0, b: 0, a: 110 })
+                DrawText("FWD", (bx - 14.0) as i32, (by - btn - 18.0) as i32, 12, Color { r: 255, g: 255, b: 255, a: 255 })
+                DrawRectangle((bx - btn) as i32, (by + btn - 4.0) as i32, (btn * 2.0) as i32, (btn * 2.0) as i32, Color { r: 0, g: 0, b: 0, a: 110 })
+                DrawText("BACK", (bx - 16.0) as i32, (by + btn + 6.0) as i32, 12, Color { r: 255, g: 255, b: 255, a: 255 })
+                DrawRectangle((bx - btn * 3.0) as i32, (by - btn + 8.0) as i32, (btn * 2.0) as i32, (btn * 2.0) as i32, Color { r: 0, g: 0, b: 0, a: 110 })
+                DrawText("LEFT", (bx - btn * 3.0 + 2.0) as i32, (by - btn + 18.0) as i32, 12, Color { r: 255, g: 255, b: 255, a: 255 })
+                DrawRectangle((bx + btn) as i32, (by - btn + 8.0) as i32, (btn * 2.0) as i32, (btn * 2.0) as i32, Color { r: 0, g: 0, b: 0, a: 110 })
+                DrawText("RIGHT", (bx + btn + 2.0) as i32, (by - btn + 18.0) as i32, 12, Color { r: 255, g: 255, b: 255, a: 255 })
+
+                sc <- block_color(selected)
+                DrawRectangle(width - 60, height - 60, 44, 44, sc)
+                DrawText("block", width - 62, height - 78, 12, Color { r: 255, g: 255, b: 255, a: 255 })
+
+                DrawFPS(width - 90, 10)
+                EndDrawing()
+            }
+        }
+        CloseWindow()
+        => 0
+    }
+}

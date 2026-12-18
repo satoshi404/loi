@@ -42,6 +42,8 @@ import {
 } from "node:fs/promises";
 
 const websiteDir = path.dirname(fileURLToPath(import.meta.url));
+const distDir = path.join(websiteDir, "dist");
+const staticDir = existsSync(path.join(distDir, "index.html")) ? distDir : websiteDir;
 const projectDir = path.dirname(websiteDir);
 const libPath = path.join(projectDir, "stdlib", "std.loi");
 const libDir = path.join(projectDir, "stdlib");
@@ -904,9 +906,18 @@ async function serveStatic(req, res, url) {
   }
 
   const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
-  let filePath = path.resolve(websiteDir, relative);
+  // Prefer the built dist/ output (React landing page) and fall back to the
+  // source tree for docs, playground and other static assets.
+  let filePath = path.resolve(staticDir, relative);
+  if (!existsSync(filePath)) {
+    filePath = path.resolve(websiteDir, relative);
+  }
   const prefix = websiteDir + path.sep;
-  if (filePath !== websiteDir && !filePath.startsWith(prefix)) {
+  const distPrefix = distDir + path.sep;
+  if (
+    !(filePath === websiteDir || filePath.startsWith(prefix)) &&
+    !(filePath === distDir || filePath.startsWith(distPrefix))
+  ) {
     sendText(res, 403, "Forbidden.");
     return;
   }

@@ -151,6 +151,22 @@ open flow main
       url: "examples/audio_visualizer.loi",
       note: "Visualizador: Run abre o preview com áudio e renderização.",
     },
+    mini_minecraft: {
+      label: "Mini Minecraft (blocos)",
+      url: "examples/mini_minecraft.loi",
+      note:
+        "Mundo de blocos 3D com raylib: WASD + mouse (desktop) e botoes touch (mobile). Precisa de emcc/RAYLIB_WEB para rodar no navegador; sem eles, usa o demo pre-compilado.",
+    },
+    cfg_attributes: {
+      label: "Atributos e @cfg",
+      url: "examples/cfg_attributes.loi",
+      note: "Demonstra @cfg(os=...), @entry(console) e compilacao condicional.",
+    },
+    comptime_protect: {
+      label: "comptime protect (arena)",
+      url: "examples/comptime_protect.loi",
+      note: "Arena temporaria em tempo de compilacao com comptime protect.",
+    },
   };
 
   let busy = false;
