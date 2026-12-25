@@ -1,0 +1,29 @@
+// Generic choice syntax (step 1). The parser and formatter accept generic
+// choices, payload-free variants and explicit `Name<T>.Variant` references.
+// Type checking and code generation for unit variants arrive in a later step.
+choice Option<T> {
+    Some: T
+    Nil
+}
+
+flow describe<T>
+    <- value: Option<T>
+    => i32
+{
+    if value is Option<T>.Some {
+        => 1
+    }
+    => 0
+}
+
+flow make
+    => Option<i32>
+{
+    => Option<i32>.Some(5)
+}
+
+flow empty
+    => Option<i32>
+{
+    => Option<i32>.Nil
+}

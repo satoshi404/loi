@@ -1,0 +1,24 @@
+// Atributos e compilacao condicional com @cfg.
+@cfg(os = "linux")
+flow linux_only
+    => i32
+{
+    => 1
+}
+
+@cfg(os = "windows")
+flow windows_only
+    => i32
+{
+    => 2
+}
+
+@entry(console)
+open flow main
+    => i32
+{
+    if true {
+        print("attributes work\\n")
+    }
+    => 0
+}

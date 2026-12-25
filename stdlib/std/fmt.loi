@@ -1,0 +1,33 @@
+//! Small text-formatting helpers built from the byte-string primitives.
+//!
+//! Re-exported by `stdlib/std.loi`. Every helper that concatenates allocates in
+//! the caller's `protect` region; formatting never hides that ownership.
+
+import "str.loi"
+
+/// `label: value` as a new byte string.
+open flow label
+    <- label: [u8]
+    <- value: [u8]
+    => [u8]
+{
+    prefix <- str::concat(label, ": ")
+    => str::concat(prefix, value)
+}
+
+/// Append a single newline.
+open flow line
+    <- value: [u8]
+    => [u8]
+{
+    => str::concat(value, "\n")
+}
+
+/// Parenthesise a value for diagnostics.
+open flow parens
+    <- value: [u8]
+    => [u8]
+{
+    left <- str::concat("(", value)
+    => str::concat(left, ")")
+}

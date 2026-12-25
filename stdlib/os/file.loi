@@ -1,0 +1,124 @@
+//! Linear file handles backed by `stdlib/os_shim.c`.
+//!
+//! Import through the package root or directly:
+//!
+//! ```loi
+//! import "stdlib/os.loi"        // os::open_read
+//! import "stdlib/os/file.loi"   // fine-grained import
+//! ```
+//!
+//! ```sh
+//! loi build main.loi -o main --c-source stdlib/os_shim.c
+//! ```
+//!
+//! The handle is an integer descriptor; the shim owns the POSIX file details.
+
+// ---------------------------------------------------------------------------
+// Linear file handles
+// ---------------------------------------------------------------------------
+//! A `File` is a linear non-memory resource: put it in a `guard` block and the
+//! matching `file_release` flow closes the descriptor on every exit path. The
+//! handle is an integer descriptor; the shim owns the POSIX file details.
+extern flow loi_io_open
+    <- path: cstr
+    <- write: i32
+    => i32
+
+/// True when `path` resolves to an existing filesystem entry. Unlike
+/// `open_read`, a missing path is an ordinary `false`, not an error.
+extern flow loi_os_path_exists
+    <- path: [u8]
+    => bool
+
+extern flow loi_io_close as close
+    <- fd: i32
+    => i32
+
+extern flow loi_io_read
+    <- fd: i32
+    <-> data: [u8]
+    => i64
+
+extern flow loi_io_write
+    <- fd: i32
+    <- data: [u8]
+    => i64
+
+/// An owned file descriptor. `fd` is -1 after a failed open or a release.
+open shape File {
+    fd: i32
+}
+
+/// Close the descriptor. `guard` calls this automatically; do not call it
+/// directly on a guarded handle.
+open flow file_release
+    <-> file: File
+{
+    if file.fd >= 0 {
+        unsafe {
+            _ <- loi_io_close(file.fd)
+        }
+        file.fd = -1
+    }
+}
+
+/// True when `path` resolves to an existing filesystem entry. The path is a
+/// runtime byte slice, so it can be assembled from config and environment
+/// values; unlike `open_read`, absence is not an error.
+open flow path_exists
+    <- path: [u8]
+    => bool
+{
+    unsafe {
+        => loi_os_path_exists(path)
+    }
+}
+
+/// Open a file for reading. Returns a handle with `fd` -1 on failure.
+open flow open_read
+    <- path: cstr
+    => File
+{
+    unsafe {
+        => File { fd: loi_io_open(path, 0) }
+    }
+}
+
+/// Open (or create and truncate) a file for writing.
+open flow open_write
+    <- path: cstr
+    => File
+{
+    unsafe {
+        => File { fd: loi_io_open(path, 1) }
+    }
+}
+
+/// Read into the caller's buffer. Returns the byte count, or -1 on error or
+/// after a failed open. The buffer must be owned by an active `protect` region.
+open flow read
+    <- file: File
+    <-> data: [u8]
+    => i64
+{
+    if file.fd < 0 {
+        => -1
+    }
+    unsafe {
+        => loi_io_read(file.fd, <-> data)
+    }
+}
+
+/// Write every byte of `data`; returns the byte count, or -1 on error.
+open flow write
+    <- file: File
+    <- data: [u8]
+    => i64
+{
+    if file.fd < 0 {
+        => -1
+    }
+    unsafe {
+        => loi_io_write(file.fd, data)
+    }
+}

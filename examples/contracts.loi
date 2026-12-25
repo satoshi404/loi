@@ -1,0 +1,70 @@
+// Ownership contracts in one executable example: `view` borrows a slice,
+// `give` transfers the record after the loan's scope ends, and `clone` makes a
+// deep copy that can be read beside the original. The companion goldens in
+// `tests/errors/contracts_*.loi` show the rejected versions.
+//
+// Preferred: loi build examples/contracts.loi --backend llvm -o contracts
+// C11 oracle: loi build examples/contracts.loi -o contracts_c
+
+shape Record {
+    id: i32
+    name: [u8]
+}
+
+open flow prefix
+    <- record: Record
+    <- count: u64
+    => [u8]
+{
+    => view(record.name, 0, count)
+}
+
+open flow same_bytes
+    <- left: [u8]
+    <- right: [u8]
+    => bool
+{
+    => left == right
+}
+
+open flow check_prefix
+    <- record: Record
+    => i32
+{
+    // The view's loan is lexical to this flow, so the caller can transfer the
+    // record with `give` after the call returns.
+    short <- prefix(record, 2)
+    if short != "lo" {
+        => 1
+    }
+    => 0
+}
+
+open flow main
+    => i32
+{
+    protect {
+        first <- Record { id: 7, name: clone("loi") }
+
+        failed <- check_prefix(first)
+        if failed != 0 {
+            => failed
+        }
+
+        moved <- give(first)
+        if moved.id != 7 {
+            => 2
+        }
+
+        twin <- clone(moved)
+        if twin.id != moved.id {
+            => 3
+        }
+        if not same_bytes(twin.name, moved.name) {
+            => 4
+        }
+
+        print("contracts ok\n")
+    }
+    => 0
+}

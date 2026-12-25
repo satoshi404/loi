@@ -1,0 +1,25 @@
+// comptime protect: arena temporaria em tempo de compilacao.
+comptime protect flow generate
+    <- n: i32
+    => i32
+{
+    mut r: i32 <- 0
+    protect {
+        mut xs: [i32] <- [i32: 0, 0, 0, 0]
+        alloc(-> xs, i32, n)
+        r = len(xs) as i32
+    }
+    unsafe {
+    }
+    => r
+}
+
+G: i32 <- comptime generate(4)
+
+open flow main
+    => i32
+{
+    print_int(G)
+    print("\\n")
+    => 0
+}

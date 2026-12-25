@@ -1,0 +1,65 @@
+// Generic choices (step 2): type parameters are monomorphized per use, and
+// variants are written with explicit type arguments.
+// Build and run with:
+//     loi build examples/generic_choice.loi -o generic_choice
+//     ./generic_choice
+open choice Boxed<T> { Value: T }
+
+open choice Either<T, E> { Left: T, Right: E }
+
+shape Entry {
+    label: i32
+    value: Boxed<i32>
+}
+
+flow box_value<T>
+    <- box: Boxed<T>
+    => T
+{
+    => box.Value
+}
+
+flow either_i32<T>
+    <- item: Either<T, i32>
+    => i32
+{
+    if item is Either<T, i32>.Left {
+        => 1
+    }
+    => item.Right
+}
+
+open flow main
+    => i32
+{
+    b <- Boxed<i32>.Value(41)
+    if not (b is Boxed<i32>.Value) {
+        => 1
+    }
+    if box_value<i32>(b) != 41 {
+        => 2
+    }
+    left <- Either<bool, i32>.Left(true)
+    if not (left is Either<bool, i32>.Left) {
+        => 3
+    }
+    if either_i32<bool>(left) != 1 {
+        => 4
+    }
+    right <- Either<bool, i32>.Right(9)
+    if right is Either<bool, i32>.Left {
+        => 5
+    }
+    if either_i32<bool>(right) != 9 {
+        => 6
+    }
+    entry <- Entry[ label: 7, value: give(b) ]
+    if entry.label != 7 {
+        => 7
+    }
+    if entry.value.Value != 41 {
+        => 8
+    }
+    print("generic choices ok\n")
+    => 0
+}

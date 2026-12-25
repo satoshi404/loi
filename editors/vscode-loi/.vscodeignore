@@ -1,0 +1,12 @@
+.vscode/**
+test/**
+*.vsix
+node_modules/**
+package-lock.json
+build_vsix.py
+.gitignore
+client.js
+config.js
+diagnostics.js
+extension.js
+path-resolution.js

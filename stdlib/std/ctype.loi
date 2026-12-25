@@ -1,0 +1,164 @@
+//! Byte classification and parsing helpers written entirely in Loi.
+//!
+//! Import it explicitly:
+//!
+//! ```loi
+//! import "stdlib/ctype.loi"
+//! ```
+//!
+//! These helpers work on ASCII bytes (`u8`), which is also how Loi strings are
+//! represented. Names are prefixed so several libraries can be imported at
+//! once without collisions.
+open flow is_digit
+    <- byte: u8
+    => bool
+{
+    => byte >= 48 and byte <= 57
+}
+
+open flow is_upper
+    <- byte: u8
+    => bool
+{
+    => byte >= 65 and byte <= 90
+}
+
+open flow is_lower
+    <- byte: u8
+    => bool
+{
+    => byte >= 97 and byte <= 122
+}
+
+open flow is_alpha
+    <- byte: u8
+    => bool
+{
+    => is_upper(byte) or is_lower(byte)
+}
+
+open flow is_alnum
+    <- byte: u8
+    => bool
+{
+    => is_alpha(byte) or is_digit(byte)
+}
+
+open flow is_hex_digit
+    <- byte: u8
+    => bool
+{
+    => is_digit(byte) or byte >= 65 and byte <= 70 or byte >= 97 and byte <= 102
+}
+
+open flow is_space
+    <- byte: u8
+    => bool
+{
+    => byte == 32 or byte >= 9 and byte <= 13
+}
+
+open flow is_ascii
+    <- byte: u8
+    => bool
+{
+    => byte < 128
+}
+
+open flow to_lower
+    <- byte: u8
+    => u8
+{
+    if is_upper(byte) {
+        => byte + 32
+    }
+    => byte
+}
+
+open flow to_upper
+    <- byte: u8
+    => u8
+{
+    if is_lower(byte) {
+        => byte - 32
+    }
+    => byte
+}
+
+/// Value of a hexadecimal digit, or -1 when `byte` is not one.
+open flow hex_value
+    <- byte: u8
+    => i32
+{
+    if is_digit(byte) {
+        => byte as i32 - 48
+    }
+    if byte >= 65 and byte <= 70 {
+        => byte as i32 - 55
+    }
+    if byte >= 97 and byte <= 102 {
+        => byte as i32 - 87
+    }
+    => -1
+}
+
+/// Result of `parse_u64`: `ok` is false on bad input or overflow.
+open shape CTypeParseResult {
+    ok: bool
+    value: u64
+    consumed: u64
+}
+
+/// Parse an unsigned decimal prefix; `consumed` counts the digits read.
+open flow parse_u64
+    <- text: [u8]
+    => CTypeParseResult
+{
+    mut index: u64 <- 0
+    mut value: u64 <- 0
+    while index < text.len {
+        byte <- text[index]
+        if not is_digit(byte) {
+            break
+        }
+        digit <- (byte - 48) as u64
+        if value > (18446744073709551615 - digit) / 10 {
+            => CTypeParseResult { ok: false, value: 0, consumed: index }
+        }
+        value = value * 10 + digit
+        index += 1
+    }
+    if index == 0 {
+        => CTypeParseResult { ok: false, value: 0, consumed: 0 }
+    }
+    => CTypeParseResult { ok: true, value: value, consumed: index }
+}
+
+open flow count_digits
+    <- text: [u8]
+    => u64
+{
+    mut count: u64 <- 0
+    for i in 0..text.len {
+        if is_digit(text[i]) {
+            count += 1
+        }
+    }
+    => count
+}
+
+open flow equals_ignore_case
+    <- left: [u8]
+    <- right: [u8]
+    => bool
+{
+    if left.len != right.len {
+        => false
+    }
+    for i in 0..left.len {
+        if to_lower(left[i]) != to_lower(right[i]) {
+            => false
+        }
+    }
+    => true
+}

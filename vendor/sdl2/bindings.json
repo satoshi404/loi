@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "package": "sdl2",
+  "module": "sdl2",
+  "headers": ["include/SDL2/SDL.h"],
+  "include_dirs": ["include", "include/SDL2"],
+  "defines": [
+    "SDL_DISABLE_IMMINTRIN_H",
+    "SDL_DISABLE_MMINTRIN_H",
+    "SDL_DISABLE_XMMINTRIN_H",
+    "SDL_DISABLE_EMMINTRIN_H",
+    "SDL_DISABLE_PMMINTRIN_H"
+  ],
+  "prefixes": ["SDL_"],
+  "clang_flags": [],
+  "source": {
+    "kind": "vendored",
+    "pkg_config": null
+  },
+  "shim": "sdl2_shim.c",
+  "link": {
+    "kind": "system",
+    "libs": ["SDL2"],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": ["-lm"],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "sdl2.loi",
+    "shim": "sdl2_shim.c",
+    "skipped": "skipped.txt"
+  },
+  "targets": {
+    "windows-x86_64": {
+      "link": {
+        "kind": "system",
+        "libs": ["SDL2", "SDL2main"]
+      }
+    }
+  },
+  "tests": []
+}

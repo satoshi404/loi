@@ -1,0 +1,851 @@
+// A tiny LSP-style JSON-RPC server written in Loi (Blocks L3, L4 and L5).
+// It reads framed requests from stdin and writes framed replies to stdout.
+// Build with:
+//   loi build examples/lsp_server.loi -o lsp_server \
+//       --c-source stdlib/stdio_shim.c \
+//       --c-source stdlib/process_shim.c \
+//       --c-source stdlib/os_shim.c \
+//       --c-source stdlib/lsp_shim.c
+// A zero-length frame or EOF ends the loop.
+//
+// Diagnostics come from the real compiler: on `didOpen`, `didChange` and
+// `didSave` the server writes the client's text to a shadow file next to the
+// document and spawns `loi check <shadow> --error-format json`, publishing its
+// stderr as `textDocument/publishDiagnostics`. The shadow is removed right
+// after the check, so the editor's file is never overwritten and relative
+// imports still resolve. Set LOI_COMPILER to choose the compiler binary
+// (default: `loi`). The process is a guarded resource, so its captured output
+// is released on every exit path. Build with `stdlib/lsp_shim.c` as well.
+open import "../stdlib/ctype.loi"
+
+open import "../stdlib/hash.loi"
+
+open import "../stdlib/json.loi"
+
+open import "../stdlib/jsonrpc.loi"
+
+open import "../stdlib/lsp.loi"
+
+open import "../stdlib/os.loi"
+
+open import "../stdlib/process.loi"
+
+open import "../stdlib/std.loi"
+
+open import "../stdlib/string.loi"
+import "../stdlib/string.loi" as str
+
+import "../stdlib/std/convert.loi" as convert
+
+open import "../stdlib/vec.loi" as vec
+
+/// Decode `%XX` escapes from a URI path. VS Code percent-encodes spaces and
+/// non-ASCII bytes in `file://` URIs; the compiler checks ordinary paths.
+flow uri_decode
+    <- text: [u8]
+    => [u8]
+{
+    mut out: [u8]
+    alloc(-> out, u8, text.len)
+    mut at: u64 <- 0
+    mut index: u64 <- 0
+    while index < text.len {
+        if text[index] == 37 and index + 2 < text.len {
+            high <- hex_value(text[index + 1])
+            low <- hex_value(text[index + 2])
+            if high >= 0 and low >= 0 {
+                out[at] = (high * 16 + low) as u8
+                at += 1
+                index += 3
+                continue
+            }
+        }
+        out[at] = text[index]
+        at += 1
+        index += 1
+    }
+    mut decoded: [u8]
+    alloc(-> decoded, u8, at)
+    for i in 0..at {
+        decoded[i] = out[i]
+    }
+    => give(decoded)
+}
+
+/// Convert a document URI to a path the compiler can open. The canonical
+/// Windows form `file:///C:/dir/file.loi` has an extra slash before the drive;
+/// POSIX paths keep their leading slash.
+open flow document_path
+    <- uri: [u8]
+    => [u8]
+{
+    if uri.len > 7 {
+        prefix <- view(uri, 0, 7)
+        if eq(prefix, "file://") {
+            path <- uri_decode(view(uri, 7, uri.len))
+            if path.len >= 3 and path[0] == 47 and is_alpha(path[1]) and path[2] == 58 {
+                => view(path, 1, path.len)
+            }
+            => path
+        }
+    }
+    => uri
+}
+
+/// The URI of a request's text document, or `""` when it has none.
+open flow request_uri
+    <- request: JsonRpcRequest
+    => [u8]
+{
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        => ""
+    }
+    document <- object_get(request.doc, params, "textDocument")
+    if document < 0 or kind(request.doc, document) != JsonKind.Object {
+        => ""
+    }
+    uri_node <- object_get(request.doc, document, "uri")
+    if uri_node < 0 {
+        => ""
+    }
+    => json_string(request.doc, uri_node)
+}
+
+/// Byte offset of the last `/` in `path`, or -1 when the path has no directory.
+flow last_slash
+    <- path: [u8]
+    => i64
+{
+    mut found: i64 <- -1
+    for i in 0..path.len {
+        if path[i] == 47 {
+            found = i as i64
+        }
+    }
+    => found
+}
+
+/// Deterministic shadow path for a document URI. It lives in the same directory
+/// as the real file so imports such as `import "../stdlib/std.loi"` still resolve,
+/// but its name can never collide with the editor's file.
+open flow document_shadow_path
+    <- uri: [u8]
+    => [u8]
+{
+    path <- document_path(uri)
+    slash <- last_slash(path)
+    mut dir: [u8] <- "./"
+    if slash >= 0 {
+        dir = view(path, 0, (slash + 1) as u64)
+    }
+    id <- u64_to_bytes(hash_str(uri))
+    name <- concat(".loi-lsp-", id)
+    with_extension <- concat(name, ".loi")
+    => concat(dir, with_extension)
+}
+
+/// Persistent cache for the last editor buffer of a URI. It lives in the LSP
+/// cache directory (or `/tmp`) so diagnostics can keep using a short-lived
+/// shadow in the document's own directory for relative imports.
+open flow completion_cache_path
+    <- uri: [u8]
+    => [u8]
+{
+    mut root: [u8] <- env("LOI_LSP_CACHE_DIR")
+    if root.len == 0 {
+        root = "/tmp"
+    }
+    id <- u64_to_bytes(hash_str(uri))
+    name <- concat("loi-completion-", id)
+    with_extension <- concat(name, ".txt")
+    => concat(concat(root, "/"), with_extension)
+}
+
+/// Return the document text carried by a `didOpen` / `didChange` notification.
+/// `didChange` uses the last element of `contentChanges`; the server advertises
+/// full-document synchronization, so that element holds the whole buffer.
+open flow document_text
+    <- doc: JsonDoc
+    <- params: i64
+    -> found: bool
+    => [u8]
+{
+    found = false
+    document <- object_get(doc, params, "textDocument")
+    if document >= 0 and kind(doc, document) == JsonKind.Object {
+        text <- object_get(doc, document, "text")
+        if text >= 0 and kind(doc, text) == JsonKind.String {
+            found = true
+            => json_string(doc, text)
+        }
+    }
+    // `textDocument/didSave` carries the optional buffer text at
+    // `params.text`, not inside `textDocument`.
+    text <- object_get(doc, params, "text")
+    if text >= 0 and kind(doc, text) == JsonKind.String {
+        found = true
+        => json_string(doc, text)
+    }
+    changes <- object_get(doc, params, "contentChanges")
+    if changes >= 0 and kind(doc, changes) == JsonKind.Array {
+        count <- array_len(doc, changes)
+        if count > 0 {
+            change <- array_get(doc, changes, count - 1)
+            if kind(doc, change) == JsonKind.Object {
+                text <- object_get(doc, change, "text")
+                if text >= 0 and kind(doc, text) == JsonKind.String {
+                    found = true
+                    => json_string(doc, text)
+                }
+            }
+        }
+    }
+    => ""
+}
+
+/// Check `path` with the real compiler and publish its diagnostics for `uri`.
+flow check_and_publish
+    <- compiler: [u8]
+    <- path: [u8]
+    <- uri: [u8]
+{
+    mut args: Vec<[u8]>
+    vec::new<[u8]>(-> args)
+    push<[u8]>(<-> args, "check")
+    push<[u8]>(<-> args, path)
+    push<[u8]>(<-> args, "--error-format")
+    push<[u8]>(<-> args, "json")
+    push<[u8]>(<-> args, "--color")
+    push<[u8]>(<-> args, "never")
+    guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        diagnostics <- stderr(child)
+        publish_diagnostics(uri, diagnostics)
+    }
+}
+
+/// Run the real compiler and publish its structured diagnostics for `uri`.
+open flow publish_diagnostics_for
+    <- request: JsonRpcRequest
+{
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        =>
+    }
+    document <- object_get(request.doc, params, "textDocument")
+    if document < 0 or kind(request.doc, document) != JsonKind.Object {
+        =>
+    }
+    uri_node <- object_get(request.doc, document, "uri")
+    if uri_node < 0 {
+        =>
+    }
+    uri <- json_string(request.doc, uri_node)
+    path <- document_path(uri)
+    mut compiler: [u8] <- env("LOI_COMPILER")
+    if compiler.len == 0 {
+        compiler = "loi"
+    }
+    mut has_text: bool
+    text <- document_text(request.doc, params, -> has_text)
+    if has_text {
+        // Keep the editor buffer for later completion requests; unlike the
+        // check shadow, this cache survives until `didClose`.
+        cache <- completion_cache_path(uri)
+        write_document(cache, text)
+        shadow <- document_shadow_path(uri)
+        write_document(shadow, text)
+        check_and_publish(compiler, shadow, uri)
+        remove_document(shadow)
+        =>
+    }
+    // A notification without text (for example a bare didSave) only reads the
+    // file on disk; it must never write over the editor's document.
+    check_and_publish(compiler, path, uri)
+}
+
+/// True when the cursor directly follows one `:`. VS Code triggers completion
+/// on every colon, but only `alias::` (the second colon) has qualified names;
+/// the single colon of `name:` and `field: Type` must stay quiet.
+flow follows_single_colon
+    <- source: [u8]
+    <- line: i64
+    <- character: i64
+    => bool
+{
+    mut current: i64 <- 1
+    mut index: u64 <- 0
+    mut start: u64 <- 0
+    while index < source.len and current < line {
+        if source[index] == 10 {
+            current += 1
+            start = index + 1
+        }
+        index += 1
+    }
+    mut end: u64 <- start + (character as u64) - 1
+    if end > source.len {
+        end = source.len
+    }
+    mut at: u64 <- end
+    while at > start and (source[at - 1] == 32 or source[at - 1] == 9) {
+        at -= 1
+    }
+    if at < 2 or source[at - 1] != 58 {
+        => false
+    }
+    if source[at - 2] == 58 {
+        => false
+    }
+    => true
+}
+
+/// Answer `textDocument/completion` by asking `loi complete` about the last
+/// editor buffer. LSP positions are 0-based; the compiler takes 1-based ones.
+flow complete_for
+    <- request: JsonRpcRequest
+{
+    uri <- request_uri(request)
+    if uri.len == 0 {
+        =>
+    }
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        =>
+    }
+    position <- object_get(request.doc, params, "position")
+    if position < 0 or kind(request.doc, position) != JsonKind.Object {
+        =>
+    }
+    line <- number_i64(request.doc, object_get(request.doc, position, "line")) + 1
+    character <- number_i64(request.doc, object_get(request.doc, position, "character")) + 1
+    document <- document_path(uri)
+    cache <- completion_cache_path(uri)
+    mut source: [u8] <- read_document(cache)
+    mut source_path: [u8] <- give(cache)
+    if source.len == 0 {
+        source_path = clone(document)
+        source = read_document(source_path)
+    }
+    if source.len == 0 {
+        =>
+    }
+    mut compiler: [u8] <- env("LOI_COMPILER")
+    if compiler.len == 0 {
+        compiler = "loi"
+    }
+
+    // The semantic query is the primary source for namespace and qualified
+    // completions. It anchors imports at the real document while reading the
+    // unsaved buffer through --buffer. An empty answer means the position is
+    // not semantic, so the lexical completion below remains the fallback.
+    mut semantic_args: Vec<[u8]>
+    vec::new<[u8]>(-> semantic_args)
+    push<[u8]>(<-> semantic_args, "semantic-info")
+    push<[u8]>(<-> semantic_args, document)
+    push<[u8]>(<-> semantic_args, "--kind")
+    push<[u8]>(<-> semantic_args, "completion")
+    push<[u8]>(<-> semantic_args, "--line")
+    push<[u8]>(<-> semantic_args, i64_to_bytes(line))
+    push<[u8]>(<-> semantic_args, "--column")
+    push<[u8]>(<-> semantic_args, i64_to_bytes(character))
+    push<[u8]>(<-> semantic_args, "--buffer")
+    push<[u8]>(<-> semantic_args, source_path)
+    push<[u8]>(<-> semantic_args, "--uri")
+    push<[u8]>(<-> semantic_args, uri)
+    guard child <- spawn_args(compiler, vec_view<[u8]>(semantic_args, 0, semantic_args.len)) {
+        semantic <- stdout(child)
+        mut length: u64 <- semantic.len
+        if length > 0 and semantic[length - 1] == 10 {
+            length = length - 1
+            if length > 0 and semantic[length - 1] == 13 {
+                length = length - 1
+            }
+        }
+        if length > 2 {
+            candidate <- view(semantic, 0, length)
+            if not eq(candidate, "[]") {
+                send_completion(request.id, candidate)
+                =>
+            }
+        }
+    }
+
+    if follows_single_colon(source, line, character) {
+        send_completion(request.id, "[]")
+        =>
+    }
+
+    mut args: Vec<[u8]>
+    vec::new<[u8]>(-> args)
+    push<[u8]>(<-> args, "complete")
+    push<[u8]>(<-> args, source_path)
+    push<[u8]>(<-> args, "--line")
+    push<[u8]>(<-> args, i64_to_bytes(line))
+    push<[u8]>(<-> args, "--column")
+    push<[u8]>(<-> args, i64_to_bytes(character))
+    guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        result <- stdout(child)
+        send_completion(request.id, result)
+    }
+}
+
+/// Answer hover, definition, signature help and prepare-call-hierarchy with
+/// the same cached buffer used by completion. The compiler returns a complete
+/// LSP result, so the server only has to forward it; no half-typed file is
+/// ever checked here.
+flow info_for
+    <- request: JsonRpcRequest
+    <- kind: [u8]
+{
+    uri <- request_uri(request)
+    if uri.len == 0 {
+        =>
+    }
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        =>
+    }
+    position <- object_get(request.doc, params, "position")
+    if position < 0 or kind(request.doc, position) != JsonKind.Object {
+        =>
+    }
+    line <- number_i64(request.doc, object_get(request.doc, position, "line")) + 1
+    character <- number_i64(request.doc, object_get(request.doc, position, "character")) + 1
+    run_semantic_info(request, kind, uri, line, character)
+}
+
+/// Incoming/outgoing call-hierarchy requests carry a `CallHierarchyItem`
+/// instead of `textDocument`/`position`; both forms end up at the same cached
+/// buffer and compiler query.
+flow info_for_call_item
+    <- request: JsonRpcRequest
+    <- kind: [u8]
+{
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        =>
+    }
+    item <- object_get(request.doc, params, "item")
+    if item < 0 or kind(request.doc, item) != JsonKind.Object {
+        =>
+    }
+    uri_node <- object_get(request.doc, item, "uri")
+    if uri_node < 0 {
+        =>
+    }
+    uri <- json_string(request.doc, uri_node)
+    mut range: i64 <- object_get(request.doc, item, "selectionRange")
+    if range < 0 {
+        range = object_get(request.doc, item, "range")
+    }
+    if range < 0 or kind(request.doc, range) != JsonKind.Object {
+        =>
+    }
+    start <- object_get(request.doc, range, "start")
+    if start < 0 or kind(request.doc, start) != JsonKind.Object {
+        =>
+    }
+    line <- number_i64(request.doc, object_get(request.doc, start, "line")) + 1
+    character <- number_i64(request.doc, object_get(request.doc, start, "character")) + 1
+    run_semantic_info(request, kind, uri, line, character)
+}
+
+/// Shared tail of the semantic-info flows: resolve the buffer and ask the
+/// compiler for one LSP result object.
+flow run_semantic_info
+    <- request: JsonRpcRequest
+    <- kind: [u8]
+    <- uri: [u8]
+    <- line: i64
+    <- character: i64
+{
+    document <- document_path(uri)
+    cache <- completion_cache_path(uri)
+    mut source: [u8] <- read_document(cache)
+    mut source_path: [u8] <- give(cache)
+    if source.len == 0 {
+        source_path = clone(document)
+        source = read_document(source_path)
+    }
+    if source.len == 0 {
+        =>
+    }
+    mut compiler: [u8] <- env("LOI_COMPILER")
+    if compiler.len == 0 {
+        compiler = "loi"
+    }
+    mut args: Vec<[u8]>
+    vec::new<[u8]>(-> args)
+    push<[u8]>(<-> args, "semantic-info")
+    push<[u8]>(<-> args, document)
+    push<[u8]>(<-> args, "--kind")
+    push<[u8]>(<-> args, kind)
+    push<[u8]>(<-> args, "--line")
+    push<[u8]>(<-> args, i64_to_bytes(line))
+    push<[u8]>(<-> args, "--column")
+    push<[u8]>(<-> args, i64_to_bytes(character))
+    push<[u8]>(<-> args, "--buffer")
+    push<[u8]>(<-> args, source_path)
+    push<[u8]>(<-> args, "--uri")
+    push<[u8]>(<-> args, uri)
+    guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        result <- stdout(child)
+        mut length: u64 <- result.len
+        if length > 0 and result[length - 1] == 10 {
+            length = length - 1
+            if length > 0 and result[length - 1] == 13 {
+                length = length - 1
+            }
+        }
+        reply <- view(result, 0, length)
+        send_result(request.id, reply)
+    }
+}
+
+flow info_for_doc
+    <- request: JsonRpcRequest
+    <- kind: [u8]
+{
+    uri <- request_uri(request)
+    if uri.len == 0 {
+        =>
+    }
+    cache <- completion_cache_path(uri)
+    mut source: [u8] <- read_document(cache)
+    mut checked_path: [u8] <- give(cache)
+    if source.len == 0 {
+        checked_path = document_path(uri)
+        source = read_document(checked_path)
+    }
+    if source.len == 0 {
+        =>
+    }
+    mut compiler: [u8] <- env("LOI_COMPILER")
+    if compiler.len == 0 {
+        compiler = "loi"
+    }
+    mut args: Vec<[u8]>
+    vec::new<[u8]>(-> args)
+    push<[u8]>(<-> args, "lsp-info")
+    push<[u8]>(<-> args, checked_path)
+    push<[u8]>(<-> args, "--kind")
+    push<[u8]>(<-> args, kind)
+    push<[u8]>(<-> args, "--uri")
+    push<[u8]>(<-> args, uri)
+    guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        result <- stdout(child)
+        mut length: u64 <- result.len
+        if length > 0 and result[length - 1] == 10 {
+            length = length - 1
+            if length > 0 and result[length - 1] == 13 {
+                length = length - 1
+            }
+        }
+        reply <- view(result, 0, length)
+        send_result(request.id, reply)
+    }
+}
+
+flow info_for_rename
+    <- request: JsonRpcRequest
+{
+    uri <- request_uri(request)
+    if uri.len == 0 {
+        =>
+    }
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        =>
+    }
+    position <- object_get(request.doc, params, "position")
+    if position < 0 or kind(request.doc, position) != JsonKind.Object {
+        =>
+    }
+    new_name_node <- object_get(request.doc, params, "newName")
+    if new_name_node < 0 {
+        =>
+    }
+    new_name <- json_string(request.doc, new_name_node)
+    line <- number_i64(request.doc, object_get(request.doc, position, "line")) + 1
+    character <- number_i64(request.doc, object_get(request.doc, position, "character")) + 1
+    cache <- completion_cache_path(uri)
+    mut source: [u8] <- read_document(cache)
+    mut checked_path: [u8] <- give(cache)
+    if source.len == 0 {
+        checked_path = document_path(uri)
+        source = read_document(checked_path)
+    }
+    if source.len == 0 {
+        =>
+    }
+    mut compiler: [u8] <- env("LOI_COMPILER")
+    if compiler.len == 0 {
+        compiler = "loi"
+    }
+    mut args: Vec<[u8]>
+    vec::new<[u8]>(-> args)
+    push<[u8]>(<-> args, "lsp-info")
+    push<[u8]>(<-> args, checked_path)
+    push<[u8]>(<-> args, "--kind")
+    push<[u8]>(<-> args, "rename")
+    push<[u8]>(<-> args, "--line")
+    push<[u8]>(<-> args, i64_to_bytes(line))
+    push<[u8]>(<-> args, "--column")
+    push<[u8]>(<-> args, i64_to_bytes(character))
+    push<[u8]>(<-> args, "--uri")
+    push<[u8]>(<-> args, uri)
+    push<[u8]>(<-> args, "--new-name")
+    push<[u8]>(<-> args, new_name)
+    guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        result <- stdout(child)
+        mut length: u64 <- result.len
+        if length > 0 and result[length - 1] == 10 {
+            length = length - 1
+            if length > 0 and result[length - 1] == 13 {
+                length = length - 1
+            }
+        }
+        reply <- view(result, 0, length)
+        send_result(request.id, reply)
+    }
+}
+
+/// Dispatch one validated request. Returns false only for `exit`.
+open flow dispatch
+    <- request: JsonRpcRequest
+    => bool
+{
+    if eq(request.method, "initialize") {
+        send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":{\"includeText\":true}},\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
+        => true
+    }
+    if eq(request.method, "shutdown") {
+        send_result(request.id, "null")
+        => true
+    }
+    if eq(request.method, "exit") {
+        => false
+    }
+    if eq(request.method, "textDocument/didOpen") {
+        publish_diagnostics_for(request)
+        => true
+    }
+    if eq(request.method, "textDocument/didChange") {
+        publish_diagnostics_for(request)
+        => true
+    }
+    if eq(request.method, "textDocument/didSave") {
+        publish_diagnostics_for(request)
+        => true
+    }
+    if eq(request.method, "textDocument/didClose") {
+        uri <- request_uri(request)
+        if uri.len > 0 {
+            cache <- completion_cache_path(uri)
+            remove_document(cache)
+        }
+        => true
+    }
+    if eq(request.method, "textDocument/completion") {
+        complete_for(request)
+        => true
+    }
+    if eq(request.method, "textDocument/hover") {
+        info_for(request, "hover")
+        => true
+    }
+    if eq(request.method, "textDocument/definition") {
+        info_for(request, "definition")
+        => true
+    }
+    if eq(request.method, "textDocument/signatureHelp") {
+        info_for(request, "signature")
+        => true
+    }
+    if eq(request.method, "textDocument/references") {
+        info_for(request, "references")
+        => true
+    }
+    if eq(request.method, "textDocument/prepareRename") {
+        info_for(request, "prepareRename")
+        => true
+    }
+    if eq(request.method, "textDocument/rename") {
+        info_for_rename(request)
+        => true
+    }
+    if eq(request.method, "textDocument/documentSymbol") {
+        info_for_doc(request, "documentSymbol")
+        => true
+    }
+    if eq(request.method, "textDocument/codeLens") {
+        info_for_doc(request, "codeLens")
+        => true
+    }
+    if eq(request.method, "textDocument/prepareCallHierarchy") {
+        info_for(request, "callHierarchyPrepare")
+        => true
+    }
+    if eq(request.method, "callHierarchy/incomingCalls") {
+        info_for_call_item(request, "callHierarchyIncomingCalls")
+        => true
+    }
+    if eq(request.method, "callHierarchy/outgoingCalls") {
+        info_for_call_item(request, "callHierarchyOutgoingCalls")
+        => true
+    }
+    if eq(request.method, "textDocument/semanticTokens/full") {
+        info_for_doc(request, "semanticTokens")
+        => true
+    }
+    if eq(request.method, "textDocument/inlayHint") {
+        info_for_doc(request, "inlayHint")
+        => true
+    }
+    if eq(request.method, "textDocument/foldingRange") {
+        info_for_doc(request, "foldingRange")
+        => true
+    }
+    if eq(request.method, "textDocument/formatting") {
+        format_for(request)
+        => true
+    }
+    if eq(request.method, "textDocument/codeAction") {
+        send_result(request.id, "[]")
+        => true
+    }
+    // Notifications never get a reply, even when their method is unknown.
+    if not request.has_id {
+        => true
+    }
+    send_error(request.id, -32601, "Method not found")
+    => true
+}
+
+open flow json_escape_bytes
+    <- input: [u8]
+    -> out: Vec<u8>
+{
+    vec::new<u8>(-> out)
+    mut at: u64 <- 0
+    while at < input.len {
+        b <- input[at]
+        if b == 34 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 34)
+        } else if b == 92 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 92)
+        } else if b == 10 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 110)
+        } else if b == 13 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 114)
+        } else if b == 9 {
+            push<u8>(<-> out, 92)
+            push<u8>(<-> out, 116)
+        } else {
+            push<u8>(<-> out, b)
+        }
+        at = at + 1
+    }
+}
+
+open flow format_for
+    <- request: JsonRpcRequest
+{
+    root <- json_root(request.doc)
+    params <- object_get(request.doc, root, "params")
+    if params < 0 or kind(request.doc, params) != JsonKind.Object {
+        send_result(request.id, "[]")
+        =>
+    }
+    document <- object_get(request.doc, params, "textDocument")
+    if document < 0 or kind(request.doc, document) != JsonKind.Object {
+        send_result(request.id, "[]")
+        =>
+    }
+    uri_node <- object_get(request.doc, document, "uri")
+    if uri_node < 0 {
+        send_result(request.id, "[]")
+        =>
+    }
+    uri <- json_string(request.doc, uri_node)
+    cache <- completion_cache_path(uri)
+    text <- read_document(cache)
+    mut compiler: [u8] <- env("LOI_COMPILER")
+    if compiler.len == 0 {
+        compiler = "loi"
+    }
+    mut args: Vec<[u8]>
+    vec::new<[u8]>(-> args)
+    push<[u8]>(<-> args, "fmt")
+    push<[u8]>(<-> args, cache)
+    guard child <- spawn_args(compiler, vec_view<[u8]>(args, 0, args.len)) {
+        // `loi fmt` prints nothing and exits non-zero on a parse error. Sending
+        // an edit in that case would replace the whole buffer with empty text,
+        // so a failed format must leave the document untouched.
+        if exit_code(child) != 0 {
+            send_result(request.id, "[]")
+            =>
+        }
+        formatted <- stdout(child)
+        mut lines: u64 <- 1
+        mut last_len: u64 <- 0
+        mut at: u64 <- 0
+        while at < text.len {
+            if text[at] == 10 {
+                lines = lines + 1
+                last_len = 0
+            } else {
+                last_len = last_len + 1
+            }
+            at = at + 1
+        }
+        if text.len == 0 {
+            lines = 1
+            last_len = 0
+        }
+        end_line <- lines - 1
+        mut escaped: Vec<u8>
+        json_escape_bytes(formatted, -> escaped)
+        mut p1: [u8] <- str::concat("[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":", convert::u64_to_bytes(end_line))
+        mut p2: [u8] <- str::concat(",\"character\":", convert::u64_to_bytes(last_len))
+        mut p3: [u8] <- "},\"newText\":\""
+        mut ev: [u8] <- vec_view<u8>(escaped, 0, escaped.len)
+        mut result: [u8] <- str::concat(str::concat(str::concat(str::concat(p1, p2), p3), ev), "\"}]")
+        send_result(request.id, result)
+        =>
+    }
+    send_result(request.id, "[]")
+}
+
+open flow main
+    => i32
+{
+    while true {
+        protect {
+            mut body: [u8]
+            if not read_frame(-> body) {
+                break
+            }
+            mut request: JsonRpcRequest
+            if not parse_request(body, -> request) {
+                send_error(0, -32700, "Parse error")
+                continue
+            }
+            if not dispatch(request) {
+                break
+            }
+        }
+    }
+    => 0
+}

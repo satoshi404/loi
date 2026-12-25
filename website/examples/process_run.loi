@@ -1,0 +1,39 @@
+// Run an external program from Loi and report its output and exit status.
+// The program is taken from LOI_PROGRAM so the same binary can drive different
+// tools; it defaults to /bin/echo. Arguments are passed as explicit byte
+// strings, and spawn_args quotes them safely for the shell.
+//
+// Build:
+//   loi build examples/process_run.loi -o process_run \
+//       --c-source stdlib/process_shim.c --c-source stdlib/os_shim.c
+// Run:
+//   LOI_PROGRAM=/bin/echo ./process_run
+open import "../stdlib/os.loi"
+
+open import "../stdlib/process.loi"
+
+open import "../stdlib/vec.loi"
+
+open flow main
+    => i32
+{
+    protect {
+        mut program: [u8] <- env("LOI_PROGRAM")
+        if program.len == 0 {
+            program = "/bin/echo"
+        }
+        mut args: Vec<[u8]>
+        new<[u8]>(-> args)
+        push<[u8]>(<-> args, "hello")
+        push<[u8]>(<-> args, "from Loi")
+        guard child <- spawn_args(program, vec_view<[u8]>(args, 0, args.len)) {
+            if not ok(child) {
+                => 1
+            }
+            print(stdout(child))
+            print_int(exit_code(child))
+            print("\n")
+        }
+    }
+    => 0
+}

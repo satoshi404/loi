@@ -1,0 +1,148 @@
+//! ANSI SGR colors and text styles for terminal output.
+//!
+//! Re-exported by `stdlib/std.loi`. Every helper allocates a new byte string in
+//! the caller's `protect` region. Nothing here inspects the environment: a
+//! caller that must support `NO_COLOR` or redirected output decides whether to
+//! use the styled string or the plain text.
+//!
+//! ```loi
+//! import std::color
+//!
+//! protect {
+//!     print(color::green("ok"))
+//!     print(color::bold(color::yellow("warning")))
+//! }
+//! ```
+import "str.loi"
+
+import "convert.loi"
+
+/// Wrap `text` in the SGR sequence `code` and a trailing reset.
+open flow paint
+    <- text: [u8]
+    <- code: [u8]
+    => [u8]
+{
+    prefix <- str::concat("\x1b[", code)
+    opened <- str::concat(prefix, "m")
+    body <- str::concat(opened, text)
+    => str::concat(body, "\x1b[0m")
+}
+
+/// The reset sequence, for callers that compose styles by hand.
+open flow reset
+    => [u8]
+{
+    => "\x1b[0m"
+}
+
+/// True when `text` starts with an SGR escape, so a caller can avoid nesting.
+open flow styled
+    <- text: [u8]
+    => bool
+{
+    if text.len < 2 {
+        => false
+    }
+    => text[0] == 0x1b and text[1] == 91
+}
+
+open flow black
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "30")
+}
+
+open flow red
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "31")
+}
+
+open flow green
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "32")
+}
+
+open flow yellow
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "33")
+}
+
+open flow blue
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "34")
+}
+
+open flow magenta
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "35")
+}
+
+open flow cyan
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "36")
+}
+
+open flow white
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "37")
+}
+
+open flow bold
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "1")
+}
+
+open flow dim
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "2")
+}
+
+open flow italic
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "3")
+}
+
+open flow underline
+    <- text: [u8]
+    => [u8]
+{
+    => paint(text, "4")
+}
+
+/// 24-bit foreground color (`ESC[38;2;r;g;bm`).
+open flow rgb
+    <- text: [u8]
+    <- red: u8
+    <- green: u8
+    <- blue: u8
+    => [u8]
+{
+    prefix <- str::concat("38;2;", convert::u64_to_bytes(red as u64))
+    red_part <- str::concat(prefix, ";")
+    green_part <- str::concat(red_part, convert::u64_to_bytes(green as u64))
+    green_end <- str::concat(green_part, ";")
+    code <- str::concat(green_end, convert::u64_to_bytes(blue as u64))
+    => paint(text, code)
+}

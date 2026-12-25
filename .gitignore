@@ -1,0 +1,25 @@
+/target/
+/website/web-runs/
+/website/node_modules/
+editors/vscode-loi/node_modules/
+editors/vscode-loi/*.vsix
+__pycache__/
+*.py[cod]
+*.exe
+*.loi
+!/examples/*.loi
+!/website/examples/*.loi
+!/tests/abi/*.loi
+!/stdlib/*.loi
+!/stdlib/**/*.loi
+*.o
+*.loi-stamp
+*.log
+*.loi-cache
+*.lmi
+/a.out.loi-cache/
+loi.lock
+
+/windows_playground/
+# Transient language-server staging files must never be committed.
+stdlib/.loi-lsp-*

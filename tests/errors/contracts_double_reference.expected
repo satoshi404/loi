@@ -1,0 +1,1 @@
+tests/errors/contracts_double_reference.loi:10:18: cannot copy ContractRecord implicitly; use give(...) or clone(...)

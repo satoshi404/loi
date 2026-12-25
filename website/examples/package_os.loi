@@ -1,0 +1,41 @@
+//! `os` package example: classify and split POSIX paths without linking a C
+//! shim. The package's foreign helpers stay in env/file/cache; time uses
+//! compiler intrinsics.
+//!
+//! ```sh
+//! loi build examples/package_os.loi -o package_os && ./package_os
+//! ```
+
+open import "../stdlib/os.loi"
+
+open flow expect
+    <- ok: bool
+    <- message: [u8]
+{
+    if not ok {
+        panic(message)
+    }
+}
+
+open flow main
+    => i32
+{
+    path: [u8] <- "/var/log/loi/server.log"
+    expect(os::is_absolute(path), "expected an absolute path")
+
+    name <- os::file_name(path)
+    expect(name == "server.log", "wrong file name")
+
+    parent <- os::parent(path)
+    expect(parent == "/var/log/loi", "wrong parent")
+
+    extension <- os::extension(path)
+    if extension != ".log" {
+        print(extension)
+        print("\n")
+        => 1
+    }
+
+    print("path ok\n")
+    => 0
+}

@@ -1,0 +1,52 @@
+// Code as a value: two comptime templates emit already-checked statements.
+// `unquote` injects the templates' constant arguments; `splice` inserts the
+// finished `Code` into each caller, so validation is written once and expanded
+// before either backend sees the program.
+//
+// Preferred: loi build examples/meta_code.loi --backend llvm -o meta_code
+// C11 oracle: loi build examples/meta_code.loi -o meta_code_c
+
+comptime flow require_range
+    <- low: i32
+    <- high: i32
+    => Code
+{
+    => quote {
+        if value < unquote(low) or value > unquote(high) {
+            print_int(1)
+        }
+    }
+}
+
+comptime flow require_even
+    => Code
+{
+    => quote {
+        if value % 2 != 0 {
+            print_int(2)
+        }
+    }
+}
+
+flow check_temperature
+    <- value: i32
+{
+    splice require_range(-40, 125)
+}
+
+flow check_id
+    <- value: i32
+{
+    splice require_range(0, 100)
+    splice require_even()
+}
+
+open flow main
+    => i32
+{
+    check_temperature(20)
+    check_id(21)
+    check_id(150)
+    print("\n")
+    => 0
+}

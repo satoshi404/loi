@@ -1,0 +1,1518 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0e14">
+  <title>Documentation — Loi</title>
+  <meta name="description" content="The complete Loi documentation: getting started, the language tour, ownership and memory, the standard library, the CLI, examples and reference.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" as="style" href="assets/site.css">
+  <link rel="stylesheet" href="assets/site.css">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="index.html" aria-label="Loi home">
+        <span class="brand-mark" aria-hidden="true"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
+        <span>Loi</span>
+        <span class="brand-badge">v2.1.0</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a href="docs.html" aria-current="page">Documentation</a>
+        <a href="docs.html#language">Language</a>
+        <a href="docs.html#ownership">Ownership</a>
+        <a href="docs.html#stdlib">Standard library</a>
+        <a href="playground.html">Playground</a>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-primary btn-small" href="playground.html">Try Loi</a>
+        <button class="nav-toggle" type="button" aria-label="Toggle navigation" aria-expanded="false" aria-controls="nav-links">
+          <span></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <div class="container docs-shell">
+      <aside class="docs-sidebar">
+        <h3>Learn</h3>
+        <nav class="docs-nav" aria-label="Documentation">
+          <a href="#getting-started">Getting started</a>
+          <a href="#language">Language tour</a>
+          <a href="#ownership">Ownership &amp; memory</a>
+          <a href="#stdlib">Standard library</a>
+          <a href="#c-interop">C interop</a>
+        </nav>
+        <h3>Tools</h3>
+        <nav class="docs-nav" aria-label="Tools">
+          <a href="#cli">CLI reference</a>
+          <a href="#editors">Editor plugins</a>
+          <a href="#examples">Examples</a>
+          <a href="playground.html">Playground</a>
+        </nav>
+        <h3>Reference</h3>
+        <nav class="docs-nav" aria-label="Reference">
+          <a href="#reference">Syntax reference</a>
+          <a href="#status">Status &amp; limits</a>
+          <a href="#design">Design decisions</a>
+          <a href="#roadmap">Roadmap</a>
+          <a href="#contribute">Contributing</a>
+        </nav>
+        <div class="docs-version">
+          <span class="version-badge">v2.1.0</span>
+          <span class="version-date">2026-12-03</span>
+        </div>
+      </aside>
+
+      <div class="docs-main">
+        <h1>Loi documentation</h1>
+        <p class="docs-lead">
+          Loi is a compiled systems language built around explicit data flow, single
+          ownership and lexical memory regions. This documentation describes the only
+          accepted surface, <strong>Loi Flow Syntax</strong>, and the compiler as it exists today.
+        </p>
+
+        <section id="getting-started">
+          <h2>Getting started</h2>
+          <p>
+            Loi is a Rust workspace with a library and a CLI. The compiler emits C11 and invokes
+            the system C compiler to produce a native executable. The playground is a small
+            Node server that drives the same compiler, so no WebAssembly toolchain is needed.
+          </p>
+
+          <h3>Requirements</h3>
+          <ul>
+            <li>Rust 1.88 or newer (the verified minimum supported version; the crate uses the 2024 edition).</li>
+            <li>A C compiler available as <code>cc</code> (or through <code>CC</code>) for <code>loi build</code>.</li>
+            <li>Node 18 or newer only if you want to run the local playground server.</li>
+          </ul>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>terminal</span><button type="button" data-copy>copy</button></div>
+            <pre><code>cargo build
+./target/debug/loi --version</code></pre>
+          </div>
+
+          <p>
+            The compiler has no third-party Rust dependencies. On unusual toolchains you may need
+            to point Cargo at a working linker, for example
+            <code>RUSTFLAGS="-C linker=/usr/bin/gcc"</code>.
+          </p>
+
+          <h3>Hello, Loi</h3>
+          <p>Create <code>hello.loi</code>:</p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>hello.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">shape Greeting {
+    message: [u8]
+    times:   u32
+}
+
+open flow greet
+    &lt;- greeting: Greeting
+{
+    for i in 0..greeting.times {
+        print(greeting.message)
+    }
+}
+
+open flow main
+    =&gt; i32
+{
+    greet(Greeting { message: "Hello, Loi!\n", times: 3 })
+    =&gt; 0
+}</code></pre>
+          </div>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>terminal</span><button type="button" data-copy>copy</button></div>
+            <pre><code>./target/debug/loi check hello.loi
+./target/debug/loi build hello.loi -o hello
+./hello</code></pre>
+          </div>
+
+          <div class="doc-callout">
+            <strong>No hidden runtime.</strong> <code>loi gen</code> prints the generated C, so you can
+            read exactly what the language lowers to before compiling it.
+          </div>
+
+          <h3>Project layout</h3>
+          <table class="doc-table">
+            <thead>
+              <tr><th>Path</th><th>Contents</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>src/</code></td><td>Lexer, parser, AST, checker, ownership analysis, C backend, IR/ASM drafts and CLI.</td></tr>
+              <tr><td><code>stdlib/std.loi</code></td><td>The explicit standard library, written in Loi.</td></tr>
+              <tr><td><code>stdlib/build.loi</code></td><td>The legacy <code>BuildPlan</code> runner, still supported by <code>loi make</code>.</td></tr>
+              <tr><td><code>stdlib/build/</code></td><td>The declarative build model (<code>model</code>, <code>graph</code>, <code>order</code>, <code>cache</code>, <code>exec</code>, <code>config</code>, <code>validate</code>) and the <code>loi make</code> runner.</td></tr>
+              <tr><td><code>examples/</code></td><td>Reference programs, including the particle simulation and tic-tac-toe.</td></tr>
+              <tr><td><code>tests/</code></td><td>Integration tests for the lexer, parser, checker, formatter, CLI and code generator.</td></tr>
+              <tr><td><code>website/</code></td><td>This site, its shared assets, example mirrors and the playground server.</td></tr>
+              <tr><td><code>development/LOI_SPEC.md</code></td><td>The language specification and development protocol.</td></tr>
+              <tr><td><code>development/PROGRESS.md</code>, <code>development/DECISIONS.md</code></td><td>Current state and the decision log.</td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="language">
+          <h2>Language tour</h2>
+          <p>
+            The surface follows one principle: <strong>braces are scopes, brackets are data,
+            arrows are movement.</strong> A declaration shows where each value goes, and calls
+            repeat those arrows at the call site.
+          </p>
+
+          <table class="doc-table">
+            <thead>
+              <tr><th>Glyph</th><th>Meaning</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>&lt;-</code></td><td>Read-only direction. Also binds a new immutable name.</td></tr>
+              <tr><td><code>-&gt;</code></td><td>Write/initialize direction. Marks the caller's variable at a call.</td></tr>
+              <tr><td><code>&lt;-&gt;</code></td><td>Read-write direction. Explicitly exclusive during a call.</td></tr>
+              <tr><td><code>=&gt;</code></td><td>The result flowing out of a flow. Replaces <code>return</code>.</td></tr>
+              <tr><td><code>[ ]</code></td><td>Data: shape bodies, shape literals, slice types and slice literals.</td></tr>
+              <tr><td><code>{ }</code></td><td>Scope: flow bodies, blocks and <code>protect</code> regions.</td></tr>
+            </tbody>
+          </table>
+
+          <h3>Shapes</h3>
+          <p>
+            A <code>shape</code> is a named record with fields and optional defaults. Shapes have
+            no methods. Field separators may be commas or newlines.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>shapes.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">shape Vec2 { x: f64, y: f64 }
+
+shape Particle {
+    pos:   Vec2
+    vel:   Vec2
+    mass:  f64
+    alive: bool = true
+}
+
+mut p: Particle &lt;- Particle {
+    pos: Vec2 { x: 0, y: 10 },
+    vel: Vec2 { x: 2, y: -1 },
+    mass: 1.0,
+}</code></pre>
+          </div>
+
+          <p>
+            A literal always carries its shape name and uses braces. A field with a default may
+            be omitted. <code>shape Name {}</code> is the empty shape.
+          </p>
+
+          <h3>Layout attributes</h3>
+          <p>
+            A <code>with { ... }</code> block before a declaration controls memory layout.
+            Keys are ordinary identifiers followed by <code>:</code>, so an attribute block reads
+            like a small configuration record rather than C or Rust attribute syntax.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>layout.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">with {
+    align: 16
+    packed: true
+}
+shape Packet {
+    tag:   u8
+    value: u32
+}
+
+with { align: 32 }
+COUNTER: i32 &lt;- 7
+
+with { inline: true }
+flow checksum
+    &lt;- xs: [u8]
+    =&gt; u32
+{
+    =&gt; 0
+}</code></pre>
+          </div>
+
+          <p>
+            <code>align: N</code> raises the minimum alignment of a shape or global to a
+            power-of-two byte count. <code>packed: true</code> removes padding between a
+            shape's fields. <code>inline: true</code> is a code-generation hint for flows.
+            Attributes belong to exactly one declaration, may not repeat, and are validated
+            per declaration kind. They never change values, ownership or evaluation order.
+          </p>
+
+          <h3>Marks and choices</h3>
+          <p>
+            A <code>mark</code> is a payload-free finite tag set. A <code>choice</code> is a
+            tagged union with one payload per variant. These are the Loi sum types; Loi has
+            no C-style <code>enum</code> or <code>union</code> keywords.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>sum-types.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">mark Color { Red, Green, Blue }
+
+choice Result { Ok: i32, Err: i64 }
+
+c &lt;- Color.Green
+r &lt;- Result.Ok(42)
+
+if c == Color.Green and r is Result.Ok {
+    print_int(r.Ok)
+}</code></pre>
+          </div>
+
+          <p>
+            Marks copy like scalars and compare with <code>==</code> / <code>!=</code> and the
+            ordering operators only against the same mark, in declaration order. Choice
+            constructors require exactly one payload argument.
+            <code>value is Name.Variant</code> tests the active variant; <code>value.Variant</code>
+            reads its payload and aborts with the declaration, variant and source position if
+            the wrong variant is active. Payloads may be numeric scalars, <code>bool</code>,
+            marks or slice-free shapes. Slices, nested choices, <code>cstr</code> and
+            <code>opaque</code> handles are rejected.
+          </p>
+
+          <h3>Generics</h3>
+          <p>
+            Shapes and flows may declare type parameters. Every use supplies its type arguments
+            explicitly: there is no inference. The compiler monomorphizes each instantiation into a
+            concrete shape or flow before type checking and code generation.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>generics.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">shape Vec&lt;T&gt; {
+    data: [T]
+    len:  u64
+}
+
+shape Pair&lt;T, U&gt; {
+    first:  T
+    second: U
+}
+
+flow sum&lt;T&gt;
+    &lt;- xs: Vec&lt;T&gt;
+    =&gt; i32
+{
+    mut total: i32 &lt;- 0
+    for i in 0..xs.len {
+        total += xs.data[i] as i32
+    }
+    =&gt; total
+}
+
+flow main
+    =&gt; i32
+{
+    numbers &lt;- Vec&lt;i32&gt; { data: [i32: 1, 2, 3], len: 3 }
+    pair    &lt;- Pair&lt;i32, bool&gt; { first: 1, second: true }
+    total   &lt;- sum&lt;i32&gt;(numbers)
+    print_int(total + pair.first)
+    =&gt; 0
+}</code></pre>
+          </div>
+
+          <p>
+            Type arguments may be primitives, shapes, slices or other instantiations, so
+            <code>Vec&lt;Vec&lt;i32&gt;&gt;</code> is valid. Omitting the arguments on a generic
+            declaration, supplying the wrong number, or passing arguments to a non-generic flow is
+            a compile error.
+          </p>
+
+          <h4>Constraints on type parameters</h4>
+          <p>
+            A type parameter may list bounds after a colon. The four accepted constraints are
+            <code>Clone</code>, <code>Copy</code>, <code>Eq</code> and <code>Ord</code>; combine them with
+            <code>+</code> and separate several parameters with commas:
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>constraints.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">flow copy_row&lt;T: Clone&gt;
+    &lt;- row: T
+    =&gt; T
+{
+    =&gt; clone(row)
+}
+
+shape Slot&lt;T: Copy&gt; {
+    value: T
+}
+
+flow find&lt;T: Clone + Eq&gt;
+    &lt;- xs: [T]
+    &lt;- needle: T
+    =&gt; i64
+{
+    for i in 0..xs.len {
+        if xs[i] == needle {
+            =&gt; i as i64
+        }
+    }
+    =&gt; -1
+}</code></pre>
+          </div>
+          <p>
+            <code>Clone</code> is satisfied by every Loi type, including values with slices: the
+            deep clone allocates in the active <code>protect</code> region. <code>Copy</code> is
+            satisfied by numbers, <code>bool</code>, marks, <code>opaque</code> handles and
+            <code>cstr</code>, the types the checker copies implicitly. <code>Eq</code> is
+            satisfied by numbers, <code>bool</code>, marks, <code>cstr</code>, opaque handles,
+            shapes, choices and slices whose parts support equality. <code>Ord</code> covers
+            the same types except opaque handles and callbacks, and guarantees the ordering
+            operators. For example, <code>find&lt;T&gt;</code> declares <code>T: Eq</code>
+            and <code>sort&lt;T&gt;</code> declares <code>T: Clone + Ord</code>, so both
+            work on whole composite values; see <code>examples/ordering.loi</code>.
+          </p>
+          <p>
+            Bounds are checked when a template is instantiated with concrete type arguments; an
+            error points at the call or type use and shows the source spelling, such as
+            <code>Vec&lt;i32&gt;</code>. Unknown constraint names are parse errors. Bounds do not
+            change generated names, C code or the ABI. Arithmetic helpers such as
+            <code>min&lt;T&gt;</code> still require numeric <code>T</code> because they
+            compute, not because ordering is unavailable.
+          </p>
+          <p>
+            A template that is never instantiated is still checked once with <code>i32</code>
+            substituted for every type parameter, so unused code with name, type or ownership errors
+            is reported. This is a smoke test, not a proof for every type. Recursive instantiation
+            such as <code>f&lt;T&gt;</code> calling <code>f&lt;Vec&lt;T&gt;&gt;</code> stops at a
+            depth limit instead of expanding forever. If a generated name such as
+            <code>Vec__i32</code> collides with a user declaration, the compiler reports both the
+            readable instantiation and the mangled name.
+          </p>
+
+          <h3>Flows</h3>
+          <p>
+            Functions are called <code>flows</code>. Every parameter declares a direction. The
+            signature may be written on one line or vertically; the vertical form is canonical
+            when there is more than one clause.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>directions.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">open flow normalize
+    &lt;- value: f64        // read-only view
+    -&gt; out: f64          // caller's variable is initialized
+    &lt;-&gt; total: f64       // read and write
+    =&gt; f64               // single result
+{
+    total += value
+    out = value / total
+    =&gt; out
+}
+
+open flow main
+    =&gt; i32
+{
+    mut sum: f64 &lt;- 0
+    mut ratio: f64
+
+    normalize(10, -&gt; ratio, &lt;-&gt; sum)
+    print("normalized\n")
+    =&gt; 0
+}</code></pre>
+          </div>
+
+          <p>
+            A flow may declare any number of <code>-&gt;</code> parameters and at most one
+            <code>=&gt; T</code> result. <code>=&gt; T</code> is conceptually a hidden out-flow.
+            A flow with no result can use a shorter header such as <code>flow f {</code>.
+          </p>
+
+          <h3>Variadic flows</h3>
+          <p>
+            A flow may declare one final <code>... xs: T</code> parameter. The body sees
+            <code>xs</code> as a slice <code>[]T</code>, so <code>len(xs)</code> is the number
+            of trailing arguments; <code>f()</code> gives an empty slice. The element type is
+            restricted to numeric scalars, <code>bool</code>, <code>cstr</code> and
+            <code>opaque</code> handles. Both backends pack the trailing values into a
+            <code>LoiSlice</code>; there is no C varargs ABI.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>variadic.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">flow count(... xs: i32) => u64 {
+    => len(xs)
+}
+
+flow show
+    => i32
+{
+    print_int(count())          // 0
+    print_int(count(1, 2, 3))   // 3
+    => 0
+}</code></pre>
+          </div>
+
+          <h3>Compile-time evaluation</h3>
+          <p>
+            <code>comptime</code> is a guarantee, not a hint: the expression must be computable
+            without runtime state. A <code>comptime flow</code> is pure, takes only
+            <code>&lt;-</code> parameters and may call other <code>comptime</code> flows and pure
+            math intrinsics. It cannot allocate, open a <code>protect</code> region, perform I/O or
+            mutate a global.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>comptime.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">comptime flow double
+    &lt;- x: i32
+    =&gt; i32
+{
+    => x * 2
+}
+
+LIMIT: i32 &lt;- comptime double(21)   // 42, stored as a compile-time constant
+
+flow next
+    => i32
+{
+    => comptime double(4)           // emitted as the literal 8
+}</code></pre>
+          </div>
+
+          <p>
+            Global initializers, shape field defaults and slice elements are constant contexts.
+            Mark variants and choice constructors are compile-time values, and <code>is</code>,
+            equality and payload reads work there too. A call to a non-<code>comptime</code> flow
+            is an error reported at the offending call. Evaluation is step- and depth-limited, so
+            runaway or recursive constant evaluation produces a diagnostic instead of hanging the
+            compiler. Compile-time arithmetic matches the runtime: signed
+            overflow is an error, unsigned arithmetic wraps at its width, shifts are checked at
+            that width, <code>as</code> still truncates, and <code>f32</code> results are rounded
+            to <code>f32</code> precision.
+          </p>
+
+          <h3>Code as a value</h3>
+          <p>
+            A <code>comptime flow</code> can return <code>Code</code>: a block of Loi
+            statements produced by <code>quote</code>. A caller inserts those statements
+            with <code>splice</code>, so a validated pattern is written once and reused
+            without copying its body.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>code_as_value.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">comptime flow require_range
+    &lt;- min: i32
+    &lt;- max: i32
+    => Code
+{
+    => quote {
+        if value &lt; unquote(min) or value &gt; unquote(max) {
+            print_int(1)
+        }
+    }
+}
+
+flow validate_pressure
+    &lt;- value: i32
+{
+    splice require_range(0, 1000)
+}</code></pre>
+          </div>
+
+          <p>
+            <code>quote { ... }</code> is valid only inside a <code>comptime flow</code>.
+            <code>unquote(expr)</code> evaluates its inner expression at compile time and
+            reconstructs it in the quoted block: scalars become literals, slices and
+            shapes become the matching literals, and marks/choices are rebuilt as
+            values. Nested <code>Code</code> values are rejected; use
+            <code>splice</code> for those. <code>splice expr</code> requires a
+            compile-time <code>Code</code> value. Expansion runs before type checking,
+            linting and both backends, and the comptime flow that produced the template
+            is not emitted as a runtime function. Quoted identifiers resolve at the
+            splice site: there is no hygiene or generated-name facility. The full example
+            is <a href="examples/code_as_value.loi">examples/code_as_value.loi</a>.
+          </p>
+
+          <h3>Bindings and assignment</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>bindings.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">answer &lt;- 42                  // immutable
+mut total: i64 &lt;- 0           // mutable, explicit type
+mut pending: Vec2             // uninitialized: only valid as -&gt;
+pending = Vec2 { x: 1, y: 2 }  // assignment after initialization
+
+total += 10                   // +=, -=, *= and /= are supported
+count &lt;- total as i32         // numeric cast with `as`</code></pre>
+          </div>
+
+          <p>
+            An uninitialized binding exists but cannot be read until it has been written or passed
+            through a <code>-&gt;</code> parameter. Shadowing is scoped like any other binding.
+          </p>
+
+          <h3>Expression rules</h3>
+          <p>
+            Expressions support arithmetic (<code>+</code>, <code>-</code>, <code>*</code>,
+            <code>/</code>, <code>%</code>), bitwise operators (<code>&amp;</code>,
+            <code>|</code>, <code>^</code>, <code>~</code>), shifts (<code>&lt;&lt;</code>,
+            <code>&gt;&gt;</code>), comparisons, the boolean operators
+            <code>and</code>, <code>or</code> and <code>not</code>, unary negation and
+            <code>as</code> casts. There is no assignment inside an expression and no
+            <code>++</code>/<code>--</code>. Compound assignment includes <code>%=</code>,
+            <code>&amp;=</code>, <code>|=</code>, <code>^=</code>, <code>&lt;&lt;=</code>
+            and <code>&gt;&gt;=</code>.
+          </p>
+          <p>
+            Bitwise operators require integer operands; they do not accept <code>bool</code>.
+            Shift counts must be in <code>[0, width)</code> and an out-of-range count traps.
+            Left shifts wrap at the declared width; unsigned right shifts are logical and
+            signed right shifts are arithmetic. Precedence, from lowest to highest, is
+            <code>or</code>, <code>and</code>, comparisons, <code>|</code>, <code>^</code>,
+            <code>&amp;</code>, shifts, additive, multiplicative, casts, unary.
+          </p>
+          <p>
+            <code>==</code> and <code>!=</code> are structural: numbers, <code>bool</code>, values
+            of the same <code>mark</code>, <code>cstr</code>, opaque handles, shapes, choices and
+            slices whose elements support equality. Shapes compare fields in declaration order,
+            choices compare the active variant before its payload, and slices compare length and
+            then elements. <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code> and
+            <code>&gt;=</code> use the same lexicographic rule; opaque handles and callbacks have
+            no order, and callbacks cannot be compared at all.
+          </p>
+          <p>
+            <strong>Integer arithmetic is checked.</strong> Signed <code>+</code>, <code>-</code>,
+            <code>*</code> and unary <code>-</code> trap on overflow; unsigned arithmetic wraps at
+            its declared width. <code>/</code> and <code>%</code> trap on a zero divisor,
+            <code>MIN / -1</code> traps, and <code>MIN % -1</code> is <code>0</code>. A trap prints
+            <code>loi: &lt;message&gt; at &lt;line&gt;:&lt;column&gt;</code> and exits with status 1.
+            Literal-only expressions are folded, so a constant overflow or zero divisor is reported
+            at compile time. <code>as</code> remains an unchecked truncating cast.
+          </p>
+
+          <h3>Evaluation order</h3>
+          <p>
+            Loi evaluates operands strictly left to right: operator operands, call and intrinsic
+            arguments, literal elements, an assignment target before its value, an index base
+            before its index, and a range start before its end. An earlier operand's value is
+            captured before a later operand can change it, so programs that would depend on C's
+            argument order are well defined rather than rejected.
+          </p>
+
+          <p>
+            <code>and</code> and <code>or</code> still short-circuit; their right operand runs only
+            when the left one does not decide the result. Compound assignment evaluates its target
+            place first and captures the old value before an effectful right operand runs. The C
+            backend performs this ordering with generated temporaries; no source syntax changes.
+          </p>
+
+          <h3>Number and string literals</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>literals.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">dec &lt;- 1_000_000
+hex &lt;- 0xFF
+bin &lt;- 0b1010_0101
+ratio &lt;- 1.5
+small &lt;- 1e-3
+
+name &lt;- "Loi\n"
+raw &lt;- "tab:\tquote:\"slash:\\"
+byte &lt;- "\x4c"              // ASCII escape, type [u8]</code></pre>
+          </div>
+
+          <p>
+            String escapes are <code>\n</code>, <code>\t</code>, <code>\r</code>,
+            <code>\0</code>, <code>\\</code>, <code>\"</code> and ASCII
+            <code>\xNN</code>. A string has type <code>[u8]</code>, holds decoded UTF-8 bytes and
+            carries no implicit trailing NUL.
+          </p>
+
+          <h3>Control flow</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>control.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">if value &gt; 0 {
+    print("positive\n")
+} else if value &lt; 0 {
+    print("negative\n")
+} else {
+    print("zero\n")
+}
+
+mut i: i32 &lt;- 0
+while i &lt; 3 {
+    i += 1
+    if i == 2 {
+        continue
+    }
+    if i == 3 {
+        break
+    }
+}
+
+for n in 0..10 {            // half-open range
+    print(".")
+}
+
+for &lt;- item in items {      // read each element
+    print(item.name)
+}
+
+for &lt;-&gt; item in items {     // mutate each element
+    item.value += 1
+}
+
+for i, &lt;- item in items {    // read each element with its index
+    print_int(i as i32)
+}
+
+for i, &lt;-&gt; item in items {   // mutate each element with its index
+    item.value += i as i32
+}
+
+=&gt; 0                        // the result flows out</code></pre>
+          </div>
+
+          <h3>Slices</h3>
+          <p>
+            Slice types are written <code>[T]</code>. The explicit literal is
+            <code>[T: a, b, c]</code>; an inferred literal is <code>[a, b, c]</code>; the empty
+            literal is <code>[T:]</code>. <code>len(xs)</code> and <code>xs.len</code> both
+            return a <code>u64</code>. Indexing is bounds-checked at runtime.
+            <code>xs.len</code> is also writable through a mutable place, including a
+            <code>-&gt;</code> or <code>&lt;-&gt;</code> parameter; a <code>&lt;-</code> parameter stays read-only.
+            A write beyond the recorded capacity traps at runtime with
+            <code>loi: slice length exceeds capacity at &lt;line&gt;:&lt;column&gt;</code>.
+            <code>alloc</code> records capacity; literals, views, I/O results, clones and
+            shim-owned slices have capacity equal to their current length. There is no
+            <code>.cap</code> member.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>slices.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">explicit: [i32] &lt;- [i32: 1, 2, 3]
+inferred &lt;- [4, 5, 6]
+empty: [u8] &lt;- [u8:]
+
+mut total: i32 &lt;- 0
+for i in 0..len(explicit) {
+    total += explicit[i]
+}</code></pre>
+          </div>
+
+          <div class="doc-callout warn">
+            <strong>Literal lifetime.</strong> A non-empty slice literal's backing array has automatic
+            storage in the enclosing lexical block. It must not escape that block: the checker rejects
+            returning it, assigning it to a variable declared outside the block, or embedding it in a
+            shape that then escapes. If the data must outlive the block, allocate it inside a
+            <code>protect</code> region with <code>alloc</code>. The empty literal <code>[T:]</code>
+            needs no storage and may escape freely; it is the null slice, so an empty collection can
+            be constructed without allocating.
+          </div>
+
+          <h3>Globals, imports and modules</h3>
+          <p>
+            A top-level binding is a global. It is initialized once, before any flow runs, and its
+            initializer must be a compile-time constant. Globals may hold any constant shape,
+            including nested shapes, slices, strings, mark variants and choice values; the C
+            backend emits them as strict C11 static initializers.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>globals.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">import "stdlib/std.loi"
+
+GREETING: [u8] &lt;- "hello from Loi\n"
+LIMIT: i32 &lt;- 3
+mut counter: u64 &lt;- 0
+
+open flow main
+    => i32
+{
+    print(GREETING)
+    if not starts_with(GREETING, "hello") {
+        => 1
+    }
+    => 0
+}</code></pre>
+          </div>
+
+          <p>
+            Each source file is a <strong>module</strong>. <code>import "stdlib/std.loi"</code> loads a
+            file and binds its name (<code>std</code>) in the importing module; add
+            <code>as alias</code> to choose another name. A declaration can then be referenced
+            unqualified, exactly as before, or qualified as <code>module::item</code> in value,
+            type and constructor positions. Relative paths resolve from the importing file's
+            directory. Each canonical file is loaded once per compilation unit, so diamond
+            imports do not duplicate declarations; import cycles are errors.
+          </p>
+
+          <p>
+            <code>open import "path.loi"</code> is the re-export form. It makes the
+            imported file's <code>open</code> declarations public through the importer,
+            transitively, without creating a new declaration or changing the generated
+            C symbol. <code>sealed</code> declarations are never re-exported, and
+            <code>sealed import</code> is invalid. This is how a package root exposes
+            its internal files; it is not a nested module namespace.
+          </p>
+
+          <p>
+            Logical imports are also available: <code>import std::fmt</code> loads
+            <code>stdlib/std/fmt.loi</code>, <code>import std::fmt as format</code>
+            binds <code>format</code>, and <code>import std::{fmt, vec}</code>
+            loads both narrow files (each item accepts <code>as</code>). The
+            <code>stdlib/</code> directory is the nearest one found by walking
+            ancestors of the importing file. After that, explicit
+            <code>--stdlib-dir</code> roots and the compiler installation's own
+            <code>stdlib/</code> are tried, so a standalone project or editor can
+            import <code>std</code>, <code>build</code> and other toolchain
+            packages without copying them. There is no cwd lookup, manifest or
+            download. <code>import std</code> loads
+            <code>stdlib/std.loi</code> and binds <code>std</code> (or the <code>as</code>
+            alias); its <code>open import</code> declarations define the exposed
+            surface. It does not create submodule aliases, so <code>std::fmt</code>
+            still needs its own import.
+          </p>
+          <p>
+            Imports bind namespaces, not bare names. After <code>import os</code>
+            the package is reachable as <code>os::env("HOME")</code>;
+            <code>env("HOME")</code> is rejected as out of scope.
+            <code>import os as o</code> renames the namespace,
+            <code>open import os</code> brings its public items into unqualified
+            scope, and <code>import os::env</code> binds a single public item
+            (with <code>as</code> to rename it). An item import only applies when
+            no module file with that path exists, so the file form always wins.
+            Files listed together on the command line are one compilation unit
+            and see each other without imports.
+          </p>
+          <p>
+            Completion follows the same resolution: <code>alias::</code> lists only
+            that module's visible exports, a plain <code>import</code> adds no
+            unqualified names, and unqualified candidates come from the file's own
+            declarations, its item imports and its <code>open import</code>s.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>main.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">import "stdlib/math.loi" as m
+import "stdlib/geo.loi"
+
+open flow main
+    &lt;- p: m::Point
+    => i32
+{
+    total &lt;- m::sum&lt;i32&gt;([i32: 1, 2, 3])
+    q &lt;- m::Point { x: p.x }
+    if q.x != geo::origin.x { => 1 }
+    => total
+}</code></pre>
+          </div>
+
+          <h3>Visibility</h3>
+          <p>
+            <code>open</code> exports a declaration so other modules may reference it, qualified or
+            not. <code>sealed</code> is the default and keeps a declaration private to its module;
+            referring to one from another module is an error. Visibility applies to flows, shapes,
+            globals, marks, choices and opaque handles. A module may always use its own sealed
+            items, including through its own name. <code>main</code> is the implicit entry point.
+          </p>
+          <p>
+            Two modules <strong>may</strong> declare the same item name. An unqualified name binds
+            to the current module when it declares that name, otherwise to the only other
+            declaration; if several modules declare it, the caller must qualify it. Names shared
+            by several modules get distinct C symbols (<code>a::helper</code> becomes
+            <code>loi_fn_a__helper</code>), while unique names keep their existing ABI.
+            <code>main</code> and compiler intrinsics cannot be mangled, and two resolved names
+            that sanitize to the same C identifier are rejected. See
+            <code>examples/module_mangling.loi</code>.
+          </p>
+        </section>
+
+        <section id="ownership">
+          <h2>Ownership &amp; memory</h2>
+          <p>
+            Loi has no garbage collector and no borrow checker. It has one rule instead: every
+            value has exactly one owner and one live name.
+          </p>
+
+          <h3>Transfer and duplication</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>ownership.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">shape Point { x: i32, y: i32 }
+
+point &lt;- Point { x: 10, y: 20 }
+copy  &lt;- clone(point)      // explicit deep duplicate
+other &lt;- give(point)       // ownership moves; `point` is now dead
+
+// print(point.x)          // compile error: use of moved value
+print(other.x)</code></pre>
+          </div>
+          <ul>
+            <li><code>give(x)</code> transfers ownership and kills <code>x</code>.</li>
+            <li><code>clone(x)</code> duplicates composite values explicitly; the source stays
+              live.</li>
+            <li><code>clone</code> is a deep copy: when the value contains slices, every slice
+              gets fresh arena storage and nested shapes are cloned recursively, so the two
+              values never alias. Slice-free types are still copied bit-wise.</li>
+            <li>A deep clone allocates, so it must run inside <code>protect</code> (directly or
+              through a flow whose caller provides one), and its result may not escape the
+              region.</li>
+            <li>Scalars (<code>i32</code>, <code>f64</code>, <code>bool</code>, ...) copy
+              implicitly because they have no identity and no destructor.</li>
+            <li>Composite values never copy implicitly.</li>
+            <li><code>give(x.field)</code> and <code>give(x[i])</code> consume only that place
+              when it holds a composite value. Siblings stay live and a later write restores the
+              consumed place. Giving a scalar field or element copies it without killing the
+              owner; giving a whole variable still kills it.</li>
+          </ul>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>partial-moves.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">tmp: u64 &lt;- give(xs[i])
+xs[i] = give(xs[j])
+xs[j] = tmp</code></pre>
+          </div>
+          <p>
+            A runtime index in a consumed path is a wildcard: after giving a composite element at
+            <code>xs[i]</code>, every element is considered moved until the whole slice is written
+            again. The same path tracking crosses flow calls, so giving <code>p.left</code> inside a
+            callee kills only <code>p.left</code> at the call site.
+          </p>
+
+          <h3>Borrows are scoped views</h3>
+          <p>
+            A <code>&lt;-</code> parameter is a read-only view of the caller's value. It can be read
+            but never stored. Its whole value cannot be returned; to keep an owned part,
+            <code>clone</code> that part. A slice view of its storage may be returned — see
+            <a href="#slice-views">Borrowed slice views</a>. A <code>&lt;-&gt;</code> parameter is
+            exclusive for the duration of the call: no other use of the same value is allowed in
+            that call. Passing the same value twice as <code>&lt;-</code> is allowed because both
+            are reads.
+          </p>
+          <p>
+            The checker knows which paths a flow reads. Those read paths are forwarded through
+            flows that pass a <code>&lt;-</code> parameter onward, so a value with a consumed field
+            can still be passed to a reader that only touches live fields:
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>read-view.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">shape Pair { left: [u8], right: u64 }
+
+flow right_only
+    &lt;- p: Pair
+    => u64
+{
+    => p.right          // reads only p.right
+}
+
+protect {
+    mut p: Pair
+    alloc(-&gt; p.left, u8, 1)
+    p.right = 7
+    taken &lt;- give(p.left)     // p.left consumed; p.right stays live
+    print_int(right_only(p))  // ok: the view touches only p.right
+}</code></pre>
+          </div>
+          <p>
+            The read view is lexical: it lasts for the call. A flow still cannot store or return a
+            non-slice part of a <code>&lt;-</code> parameter. Because a slice is itself a view over
+            storage, a borrowed slice can escape safely; the next section shows how.
+          </p>
+
+          <h3 id="slice-views">Borrowed slice views</h3>
+          <p>
+            <code>view(xs, start, end)</code> is a compiler intrinsic that returns a zero-copy
+            subslice of <code>xs</code>. It requires <code>start &lt;= end &lt;= xs.len</code>, checked
+            at runtime, and accepts only <code>&lt;-</code> arguments. The result aliases the
+            caller's storage: no element is copied and no arena allocation happens. Since a slice
+            is a view over its storage, a flow may return one borrowed from a <code>&lt;-</code>
+            parameter and forward it through other flows.
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>slice-views.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">open flow window
+    &lt;- data: [u8]
+    &lt;- from: u64
+    &lt;- to: u64
+    => [u8]
+{
+    => view(data, from, to)
+}
+
+protect {
+    frame: [u8] &lt;- [u8: 1, 2, 3, 4]
+    head &lt;- window(frame, 0, 2)
+    tail &lt;- view(head, 1, 2)     // a view of a view stays borrowed
+    print_int(head[0] + tail[0]) // 1 + 2
+}</code></pre>
+          </div>
+          <ul>
+            <li>A view keeps its source borrowed while the variable holding the view is in scope.
+              Writing to, moving from, or passing as <code>&lt;-&gt;</code> any overlapping path of
+              the source is a compile error; the diagnostic points at the view creation.</li>
+            <li>The loan ends when the view's scope ends. A source may be written again after that
+              brace, provided the view did not escape it.</li>
+            <li>Loans follow the value across calls: each flow summarizes which <code>&lt;-</code>
+              parameters it may return as views, and the caller's argument becomes the borrowed
+              source at the call site.</li>
+            <li><code>clone(x)</code> does not borrow: its result owns fresh storage.</li>
+            <li>The source's storage region still applies. A view of a block-local slice literal
+              cannot be stored in a variable that outlives that block.</li>
+            <li><code>stdlib/slice.loi</code> exposes <code>slice_view&lt;T&gt;</code> and
+              <code>stdlib/vec.loi</code> exposes <code>vec_view&lt;T&gt;</code> for the same
+              zero-copy operation. <code>as_slice&lt;T&gt;</code> remains the detached,
+              allocating copy.</li>
+          </ul>
+          <p>
+            See <a href="examples/views.loi">examples/views.loi</a> for a complete program.
+          </p>
+
+          <h3>Linear resources and <code>guard</code></h3>
+          <p>
+            A non-memory resource is a <code>shape</code> with a convention-named release flow:
+            <code>Connection</code> uses <code>connection_release</code>, <code>HttpClient</code>
+            uses <code>http_client_release</code>. The release must be a flow with exactly one
+            <code>&lt;-&gt;</code> parameter of that shape and no result. <code>guard</code> inserts
+            that call on every exit path — normal completion, <code>=&gt;</code>, <code>break</code>
+            and <code>continue</code> — with LIFO unwinding for nested guards.
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>guard-resource.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">sealed flow connection_release
+    &lt;-&gt; conn: Connection
+{
+    conn.alive = false
+}
+
+flow exchange
+    &lt;- id: u64
+    => u64
+{
+    guard conn: Connection &lt;- connect(id) {
+        if conn.id == 0 { => 0 }   // connection_release runs first
+        print_int(conn.id)
+    }
+    => 0
+}</code></pre>
+          </div>
+          <ul>
+            <li>The type annotation is optional; the type is inferred from the initializer.</li>
+            <li>The binding is immutable. Calling the release flow explicitly, moving the
+              resource out with <code>give</code> or <code>&lt;-&gt;</code>, or returning it is a
+              compile error. Returning a scalar field is fine.</li>
+            <li><code>break</code>/<code>continue</code> release only guards entered inside the
+              loop being left; release runs before any enclosing <code>protect</code> arena is
+              restored.</li>
+            <li><code>guard</code> requires a <code>shape</code> and is not allowed in
+              <code>comptime</code> flows. <code>protect</code> remains memory-only.</li>
+            <li>The standard library supplies linear <code>File</code> and <code>TcpStream</code>
+              handles whose release flows are <code>open</code>. A sealed release flow cannot be
+              called by a <code>guard</code> in another module.</li>
+          </ul>
+
+          <h3>Regions and <code>protect</code></h3>
+          <p>
+            Allocation happens only inside a <code>protect</code> block. Everything allocated there
+            belongs to that region and dies when the block ends. Nothing allocated inside may escape.
+            Code inside may write into memory that existed before the block; that is how results get
+            out.
+          </p>
+
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>regions.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">open flow main
+    => i32
+{
+    mut total: i32 &lt;- 0
+
+    protect {
+        mut xs: [i32]
+        alloc(-&gt; xs, i32, 4)
+        xs[0] = 1
+        xs[1] = 2
+        xs[2] = 3
+        xs[3] = 4
+        for i in 0..len(xs) {
+            total += xs[i]
+        }
+    }   // xs and its backing array die here
+
+    print("done\n")
+    => 0
+}</code></pre>
+          </div>
+
+          <ul>
+            <li><code>alloc(-&gt; xs, T, n)</code> allocates <code>n</code> elements of <code>T</code>.</li>
+            <li><code>alloc</code> outside any <code>protect</code> is a compile error. There is no manual
+              <code>free</code>.</li>
+            <li>An allocation made by a called flow belongs to the nearest enclosing
+              <code>protect</code> of the caller.</li>
+            <li>Region taint is checked: allocated data cannot be returned or stored past the block.</li>
+            <li>The arena grows in chunks. <code>--arena-size BYTES</code> sets the first chunk
+              (default 64 MiB), not a hard limit; later chunks grow geometrically, and a single
+              oversized allocation gets a dedicated chunk. Existing slices stay valid because chunks
+              are never moved.</li>
+          </ul>
+
+          <h3>No pointers</h3>
+          <p>
+            Loi has no general-purpose pointers, no address-of (<code>&amp;expr</code>) or
+            dereference (<code>*p</code>) operators and no <code>nil</code>. <code>&amp;</code>
+            is only the bitwise AND operator. Graphs use integer handles into an owning array;
+            absent values use an explicit flag or a sentinel; foreign pointers stay opaque at the
+            FFI boundary. This avoids a second memory model and the lifetime rules that address-of
+            would require.
+          </p>
+
+          <h3>Resources</h3>
+          <p>
+            Whole-file and whole-stdin I/O is available through the <code>read_file</code>,
+            <code>write_file</code>, <code>read_stdin</code> and <code>read_line</code>
+            intrinsics. Long-lived resources use <code>guard</code> with a
+            convention-named <code>&lt;Shape&gt;_release</code> flow. The standard
+            library also provides linear <code>File</code> and <code>TcpStream</code>
+            handles, process/environment helpers, and <code>stdlib/stdio.loi</code>
+            for incremental byte I/O on framed protocols.
+            <code>path_exists</code> in <code>stdlib/os/file.loi</code> checks a
+            runtime byte-slice path through <code>os_shim.c</code>; a missing path
+            returns <code>false</code>.
+            Block L5 adds <code>stdlib/process.loi</code> for spawning children with
+            captured output. There is still no directory or seek API, and no
+            process-spawn intrinsic: spawning lives in the library.
+          </p>
+        </section>
+
+        <section id="stdlib">
+          <h2>Standard library</h2>
+          <p>
+            Loi has two tiers: a small, closed set of compiler intrinsics that are always available,
+            and <code>stdlib/std.loi</code>, which is ordinary Loi and must be imported explicitly.
+            There is no prelude.
+          </p>
+
+          <h3>Intrinsics</h3>
+          <table class="doc-table">
+            <thead>
+              <tr><th>Name</th><th>Signature</th><th>Notes</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>print</code></td><td><code>&lt;- [u8]</code></td><td>Writes bytes to standard output.</td></tr>
+              <tr><td><code>eprint</code></td><td><code>&lt;- [u8]</code></td><td>Writes bytes to standard error.</td></tr>
+              <tr><td><code>panic</code></td><td><code>&lt;- [u8]</code></td><td>Reports and aborts the program.</td></tr>
+              <tr><td><code>print_int</code></td><td><code>&lt;- integer</code></td><td>Writes an integer's digits; no newline. Any width.</td></tr>
+              <tr><td><code>print_float</code></td><td><code>&lt;- f32 | f64</code></td><td>Writes the shortest round-tripping decimal; no newline.</td></tr>
+              <tr><td><code>printf</code></td><td><code>&lt;- [u8], ...</code></td><td>Formatted output; literal format string plus typed varargs.</td></tr>
+              <tr><td><code>format</code></td><td><code>&lt;- [u8], ... =&gt; [u8]</code></td><td>Builds a string with <code>{}</code> placeholders; a <code>[u8]</code> argument inserts its bytes; allocates in the caller's <code>protect</code> region.</td></tr>
+              <tr><td><code>fmt::</code></td><td><code>&lt;- [u8], ... =&gt; [u8]</code></td><td>Immediate <code>fmt::(...)</code> spelling of <code>format(...)</code>, allowed only as the direct argument of <code>print</code>, <code>eprint</code> or <code>panic</code>.</td></tr>
+              <tr><td><code>read_file</code></td><td><code>&lt;- [u8] =&gt; [u8]</code></td><td>Reads a whole file into the current <code>protect</code> region; traps on failure.</td></tr>
+              <tr><td><code>write_file</code></td><td><code>&lt;- [u8], &lt;- [u8] =&gt; bool</code></td><td>Writes exact bytes; returns whether write and close succeeded.</td></tr>
+              <tr><td><code>read_stdin</code></td><td><code>=&gt; [u8]</code></td><td>Reads the rest of standard input into the current <code>protect</code> region.</td></tr>
+              <tr><td><code>read_line</code></td><td><code>=&gt; [u8]</code></td><td>Reads one line without the terminating newline; allocates in the current region.</td></tr>
+              <tr><td><code>sqrt</code></td><td><code>&lt;- f64 =&gt; f64</code></td><td>Square root.</td></tr>
+              <tr><td><code>floor</code></td><td><code>&lt;- f64 =&gt; f64</code></td><td>Round toward negative infinity.</td></tr>
+              <tr><td><code>clock_time</code></td><td><code>() =&gt; i64</code></td><td>Seconds since the Unix epoch; no C shim required.</td></tr>
+              <tr><td><code>sleep_ms</code></td><td><code>&lt;- i32</code></td><td>Sleep for whole milliseconds; negative values are a no-op.</td></tr>
+              <tr><td><code>ceil</code></td><td><code>&lt;- f64 =&gt; f64</code></td><td>Round toward positive infinity.</td></tr>
+              <tr><td><code>fabs</code></td><td><code>&lt;- f64 =&gt; f64</code></td><td>Absolute value.</td></tr>
+              <tr><td><code>pow</code></td><td><code>&lt;- f64, &lt;- f64 =&gt; f64</code></td><td>Exponentiation.</td></tr>
+              <tr><td><code>fmod</code></td><td><code>&lt;- f64, &lt;- f64 =&gt; f64</code></td><td>Floating remainder.</td></tr>
+              <tr><td><code>len</code></td><td><code>[T] =&gt; u64</code></td><td>Slice length; also <code>xs.len</code>.</td></tr>
+              <tr><td><code>zeroed</code></td><td><code>zeroed&lt;T&gt;() =&gt; T</code></td><td>The zero value of a type: <code>0</code>, <code>false</code>, a null slice, a null pointer, or a zeroed shape/choice. Zeroing a pointer requires <code>unsafe</code> or <code>protect</code>.</td></tr>
+              <tr><td><code>view</code></td><td><code>&lt;- [T], &lt;- u64, &lt;- u64 =&gt; [T]</code></td><td>Zero-copy borrowed subslice; traps unless <code>start &lt;= end &lt;= xs.len</code>.</td></tr>
+              <tr><td><code>callback</code></td><td><code>&lt;- flow =&gt; callback(T, ...) =&gt; R</code></td><td>C function pointer whose signature comes from a Loi flow.</td></tr>
+            </tbody>
+          </table>
+          <p>
+            Intrinsic names are reserved. User code may not redeclare them. <code>len</code> and the
+            math intrinsics are checked against the same signatures as an ordinary flow;
+            <code>view</code> is type-directed and takes its element type from the source slice.
+            <code>callback</code> takes a non-<code>extern</code> flow whose parameters all use
+            <code>&lt;-</code>; its signature is inferred from that flow and checked at each use.
+            The generated C passes the flow's symbol directly, with no thunk.
+            <code>printf</code> is a variadic intrinsic: its first argument must be a string
+            literal, whose conversions (<code>d i u x X o f F e E g G a A s c</code> and
+            <code>%%</code>) decide how many values follow and of which kind. Flags, numeric width,
+            precision and length modifiers are forwarded to C; dynamic <code>*</code> widths are
+            rejected. Each value is cast to the C type its conversion reads.
+            <code>format</code> is the string-building counterpart: its first argument is a
+            literal template using <code>{}</code> placeholders, and a <code>[u8]</code>
+            argument contributes its byte contents rather than its slice header.
+            <code>fmt::(...)</code> has the same template and arity checks, but writes the bytes
+            immediately so no caller <code>protect</code> is required.
+          </p>
+
+          <h3>stdlib/std.loi</h3>
+          <p>
+            The standard library is a single file you import explicitly:
+            <code>import "stdlib/std.loi"</code>. It re-exports everything from the core
+            packages and provides the following modules:
+          </p>
+          <ul>
+            <li><code>std::math</code> — generic and <code>comptime</code> math helpers</li>
+            <li><code>std::vec</code> — <code>Vec&lt;T&gt;</code> with <code>push</code>, <code>pop</code>, <code>sort</code>, <code>find</code></li>
+            <li><code>std::slice</code> — slice manipulation: <code>slice_view</code>, <code>slice_concat</code>, <code>slice_repeat</code></li>
+            <li><code>std::str</code> — UTF-8 string helpers: <code>starts_with</code>, <code>contains</code>, <code>str_to_lower</code></li>
+            <li><code>std::ctype</code> — ASCII byte classification</li>
+            <li><code>std::option</code> and <code>std::result</code> — <code>Option&lt;T&gt;</code> and <code>Result&lt;T, E&gt;</code></li>
+            <li><code>std::encoding</code> — <code>base64</code>, <code>json</code>, <code>jsonrpc</code></li>
+            <li><code>std::lsp</code> — LSP diagnostics and completion bridge</li>
+            <li><code>std::process</code> — process spawning with captured output</li>
+            <li><code>std::os</code> and <code>std::net</code> — POSIX bindings with C shims</li>
+            <li><code>std::stdio</code> — deterministic byte I/O on standard streams</li>
+            <li><code>std::color</code> — <code>paint</code>, <code>rgb</code>, named colors and styles</li>
+          </ul>
+          <p>
+            Every module is pure Loi except <code>os</code>, <code>net</code>, <code>stdio</code>,
+            <code>process</code> and <code>lsp</code>, which use <code>extern flow</code>
+            declarations and must be linked with their shims in native/trusted builds.
+            Browser-submitted playground programs never link <code>process_shim.c</code> or
+            <code>lsp_shim.c</code>.
+          </p>
+        </section>
+
+        <section id="c-interop">
+          <h2>C interop</h2>
+          <p>
+            Foreign C is available through <code>opaque</code> handles, <code>cstr</code>,
+            <code>extern flow</code> and vendored shims. The binding generator
+            <code>tools/bindgen/bindgen.py</code> turns a C header into a <code>.loi</code> file
+            plus an optional shim.
+          </p>
+
+          <h3>Handles</h3>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>opaque.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">opaque SDL_Window
+opaque SDL_Renderer
+
+extern flow sdl_create_window
+    &lt;- title: cstr
+    &lt;- w: i32
+    &lt;- h: i32
+    =&gt; SDL_Window
+
+extern flow sdl_destroy_window
+    &lt;-&gt; win: SDL_Window
+</code></pre>
+          </div>
+          <ul>
+            <li>An <code>opaque Name</code> is a foreign handle. The checker treats it as a distinct,
+              copyable scalar; the backend represents it as <code>void *</code>.</li>
+            <li>It cannot be dereferenced, indexed or inspected. It can only be stored,
+              passed to flows and returned.</li>
+            <li>Complete, pointer-free C records become <code>shape</code>s; incomplete or unsafe
+              records become <code>opaque</code> handles.</li>
+          </ul>
+
+          <h3>Strings</h3>
+          <p>
+            <code>cstr</code> is an FFI-only handle to a NUL-terminated C string. It can be stored,
+            passed, returned, compared with <code>==</code>/<code>!=</code> and ordering via
+            <code>strcmp</code>, and printed with <code>%s</code> or <code>{}</code>; it cannot be
+            indexed or measured. <code>opaque</code> is a distinct FFI-only handle, comparable by
+            identity but not printable, orderable, indexable or dereferenceable.
+          </p>
+
+          <h3>Callbacks</h3>
+          <p>
+            <code>callback</code> is the fixed C ABI <code>int32_t (*)(int32_t, int32_t)</code>.
+            Declare a C function that takes one with <code>extern flow</code>, then pass a Loi
+            flow through the <code>callback(flow)</code> intrinsic:
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>callbacks.loi</span><button type="button" data-copy>copy</button></div>
+            <pre><code class="language-loi">extern flow reduce_range
+    &lt;- start: i32
+    &lt;- end: i32
+    &lt;- f: callback
+    => i32
+
+flow add
+    &lt;- acc: i32
+    &lt;- value: i32
+    => i32
+{
+    => acc + value
+}
+
+flow main
+    => i32
+{
+    sum &lt;- reduce_range(1, 5, callback(add))
+    print_int(sum)
+    => 0
+}</code></pre>
+          </div>
+
+          <h3>Binding generator</h3>
+          <p>
+            <code>tools/bindgen/bindgen.py</code> is conservative by design. Unsupported
+            declarations (callbacks, variadics, unions, bitfields, inline arrays,
+            pointer-to-pointer, wide strings, pointer results, unsafe record layouts)
+            are skipped and listed in the skip report. Add a small hand-written shim
+            for the specific unsupported calls a program needs. <code>vendor/sdl2/</code> and
+            <code>vendor/raylib/</code> are complete worked examples.
+          </p>
+        </section>
+
+        <section id="cli">
+          <h2>CLI reference</h2>
+          <p>
+            <code>loi &lt;command&gt; [options]</code>. Run <code>loi --help</code> for a grouped
+            overview, or <code>loi help &lt;topic&gt;</code> for concise help on one command
+            or option. Unknown topics exit with code 2.
+          </p>
+
+          <table class="doc-table">
+            <thead>
+              <tr><th>Command</th><th>Description</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>loi lex FILE</code></td><td>Print tokens</td></tr>
+              <tr><td><code>loi parse FILE</code></td><td>Print AST</td></tr>
+              <tr><td><code>loi fmt FILE</code></td><td>Format source (idempotent, preserves comments)</td></tr>
+              <tr><td><code>loi check FILE</code></td><td>Type-check and ownership-check</td></tr>
+              <tr><td><code>loi complete FILE --line N --column N [--stdlib-dir DIR]</code></td><td>Completion items</td></tr>
+              <tr><td><code>loi lsp-info FILE --kind hover|definition|signature --line N --column N</code></td><td>LSP queries</td></tr>
+              <tr><td><code>loi semantic-info FILE --kind completion|hover|definition|signature ...</code></td><td>Semantic queries for editors</td></tr>
+              <tr><td><code>loi gen FILE [-o out.c] [--emit-h] [--emit-llvm-ir]</code></td><td>Generate C or LLVM IR</td></tr>
+              <tr><td><code>loi build FILE... [-o out] [--backend c|llvm] [--emit exe|obj|lib] [--obj-dir DIR] [--c-source FILE]...</code></td><td>Compile and link</td></tr>
+              <tr><td><code>loi clean FILE [-o out]</code></td><td>Remove build artifacts</td></tr>
+              <tr><td><code>loi init NAME</code></td><td>Scaffold a project</td></tr>
+              <tr><td><code>loi make</code></td><td>Build the declarative model in <code>build.loi</code> (legacy <code>BuildPlan</code> scripts still run)</td></tr>
+            </tbody>
+          </table>
+
+          <h3>Common build options</h3>
+          <ul>
+            <li><code>--backend c|llvm</code> — select backend (default: <code>c</code>)</li>
+            <li><code>--emit exe|obj|lib</code> — output kind (default: <code>exe</code>)</li>
+            <li><code>--obj-dir DIR</code> — multi-object pipeline; forces object-per-file</li>
+            <li><code>--c-source FILE</code> — link explicit C shim (repeatable)</li>
+            <li><code>--auto-c-source</code> — discover shims from imports (C11 only)</li>
+            <li><code>--arena-size BYTES</code> — first <code>protect</code> chunk (default 64 MiB)</li>
+            <li><code>--cc-flag FLAG</code> — pass flag to C compiler (repeatable)</li>
+            <li><code>--rebuild</code> — ignore incremental stamps</li>
+            <li><code>--debug|--release</code> — optimization profile</li>
+          </ul>
+          <p>
+            <strong>LLVM backend restrictions:</strong> multi-file builds supported via
+            <code>--obj-dir</code> or multiple inputs; <code>--emit obj|lib</code>,
+            <code>--emit-c</code>, <code>--emit-h</code>, <code>--emit-ir</code>,
+            <code>--emit-llvm-ir</code>, <code>--arena-size</code>, <code>--source-map</code>,
+            <code>--auto-c-source</code> are rejected with exit 2.
+          </p>
+        </section>
+
+        <section id="editors">
+          <h2>Editor plugins</h2>
+          <ul>
+            <li><strong>VS Code:</strong> <code>editors/vscode-loi/</code> — install with
+              <code>code --install-extension loi-lsp-2.1.0.vsix</code>. Provides syntax highlighting,
+              diagnostics, completion, hover, go-to-definition, signature help, semantic tokens,
+              inlay hints, folding, code actions and light/dark file icons. The extension starts
+              <code>loi lsp</code> (the compiler is the server, like Goose); setting
+              <code>loi.lsp.command</code> uses the standalone <code>loi-lsp</code> instead.</li>
+            <li><strong>Neovim:</strong> load <code>editors/nvim/loi.lua</code>; it registers
+              the <code>.loi</code> filetype, starts <code>loi-lsp</code> through the
+              built-in client on Neovim 0.11+ (or <code>nvim-lspconfig</code> on older
+              releases), uses <code>build.loi</code> and <code>.git</code> as workspace
+              markers, and adds optional hover/definition/references/rename keymaps.
+              Set <code>vim.g.loi_lsp_cmd</code> when the binary is not on
+              <code>PATH</code>.</li>
+            <li><strong>Emacs:</strong> <code>lsp-mode</code> with <code>loi-lsp</code> binary.</li>
+            <li>All editors connect to the Loi language server over stdio, through
+              <code>loi lsp</code> or the standalone <code>loi-lsp</code> binary. The launcher
+              caches the compiled server on first use and passes <code>LOI_COMPILER</code>.</li>
+          </ul>
+        </section>
+
+        <section id="examples">
+          <h2>Examples</h2>
+          <p>
+            All examples are in <code>examples/</code> and mirrored to <code>website/examples/</code>
+            for the playground. Run <code>python3 tools/sync_examples.py --check</code> to verify.
+          </p>
+
+          <table class="doc-table">
+            <thead>
+              <tr><th>File</th><th>Description</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><code>flow_syntax.loi</code></td><td>Reference program: shapes, flows, directions, slices, control flow</td></tr>
+              <tr><td><code>tictactoe.loi</code></td><td>Complete game with AI opponent</td></tr>
+              <tr><td><code>particles.loi</code></td><td>Particle system with gravity and bounce</td></tr>
+              <tr><td><code>recent_features.loi</code></td><td>Variadic flows, <code>format</code>, <code>comptime</code>, <code>view</code>, <code>clone</code></td></tr>
+              <tr><td><code>marks.loi</code></td><td>Finite tag sets with exhaustive matching</td></tr>
+              <tr><td><code>layout.loi</code></td><td><code>with</code> blocks: <code>align</code>, <code>packed</code> and <code>inline</code></td></tr>
+              <tr><td><code>choices.loi</code></td><td>Tagged unions with payload safety</td></tr>
+              <tr><td><code>views.loi</code></td><td>Zero-copy borrowed slice views</td></tr>
+              <tr><td><code>guard_resources.loi</code></td><td>Linear resources with <code>guard</code></td></tr>
+              <tr><td><code>code_as_value.loi</code></td><td><code>quote</code>/<code>unquote</code>/<code>splice</code> templates</td></tr>
+              <tr><td><code>module_mangling.loi</code></td><td>Name collision resolution</td></tr>
+              <tr><td><code>raylib_web.loi</code></td><td>Raylib graphics + audio (playground)</td></tr>
+              <tr><td><code>sound_synth.loi</code></td><td>Math-driven waveform synthesis (playground)</td></tr>
+              <tr><td><code>audio_visualizer.loi</code></td><td>C3-inspired audio visualizer (playground)</td></tr>
+              <tr><td><code>lsp_server.loi</code></td><td>LSP server written in Loi</td></tr>
+              <tr><td><code>std_collections.loi</code></td><td><code>Vec</code>, <code>IntMap</code>, <code>StrMap</code>, <code>Option</code>, <code>Result</code></td></tr>
+              <tr><td><code>std_text.loi</code></td><td>UTF-8, <code>format</code>, JSON builder/parser</td></tr>
+              <tr><td><code>std_io.loi</code></td><td>Files, stdin/stdout, lines, <code>guard</code></td></tr>
+              <tr><td><code>meta_code.loi</code></td><td><code>comptime</code> templates with <code>quote</code>/<code>splice</code></td></tr>
+              <tr><td><code>contracts.loi</code></td><td>Ownership, <code>view</code>, <code>give</code>/<code>clone</code>, <code>guard</code></td></tr>
+            </tbody>
+          </table>
+        </section>
+
+        <section id="reference">
+          <h2>Syntax reference</h2>
+          <p>
+            See <a href="SINTAXE.md">SINTAXE.md</a> in the repository for the canonical,
+            machine-readable syntax reference covering every declaration, expression and
+            intrinsic.
+          </p>
+        </section>
+
+        <section id="status">
+          <h2>Status &amp; limits</h2>
+          <p>
+            The compiler is in active development. The following are known limits of the
+            current implementation:
+          </p>
+
+          <h3>Language limits</h3>
+          <ul>
+            <li>No general pointers, no <code>nil</code>, no <code>void</code>, no type inference</li>
+            <li>No methods or inheritance on <code>shape</code>; no recursive types by value</li>
+            <li>No user variadics beyond the single provisional <code>... xs: T</code> form</li>
+            <li>No implicit conversions between named numeric types</li>
+            <li>No directory or seek API in intrinsics; no <code>.cap</code> on slices</li>
+            <li>No <code>defer</code>, no unwinding, no recovery from traps</li>
+          </ul>
+
+          <h3>LLVM backend limits</h3>
+          <ul>
+            <li>No indirect calls or function values</li>
+            <li>No unresolved generic declarations</li>
+            <li>No callbacks with slices or nested signatures</li>
+            <li>No <code>Code</code> globals or slices with callback/opaque/recursive elements</li>
+            <li>No shapes carrying callbacks</li>
+            <li>No intrinsics without explicit LLVM lowering</li>
+            <li><code>build --backend llvm</code> is single-file unless <code>--obj-dir</code> or multiple inputs</li>
+          </ul>
+
+          <h3>Tooling limits</h3>
+          <ul>
+            <li><code>--emit-asm</code> is disabled; IR is diagnostic only</li>
+            <li>Playground is a local dev tool, not a sandbox</li>
+            <li>Binding generator skips variadics, unions, bitfields, pointer-to-pointer, etc.</li>
+            <li>No cross-compilation, no toolchain download, no parallel builds</li>
+          </ul>
+        </section>
+
+        <section id="design">
+          <h2>Design decisions</h2>
+          <p>
+            See <a href="development/DECISIONS.md">development/DECISIONS.md</a> for the full
+            decision log. Key principles:
+          </p>
+          <ul>
+            <li>Single ownership without borrow checker — <code>give</code>/<code>clone</code> are explicit</li>
+            <li>Lexical regions (<code>protect</code>) instead of lifetimes</li>
+            <li>Arrows at declaration <em>and</em> call site — data flow is always visible</li>
+            <li>No hidden runtime — C11 backend is the semantic reference</li>
+            <li>LLVM is the preferred backend for new programs; C11 remains the oracle</li>
+            <li>Standard library is explicit <code>import "stdlib/std.loi"</code> — no prelude</li>
+            <li>Shapes are data only; <code>mark</code>/<code>choice</code> are sum types</li>
+            <li>Generics are templates; monomorphization is explicit and bounded</li>
+          </ul>
+        </section>
+
+        <section id="roadmap">
+          <h2>Roadmap</h2>
+          <p>
+            See <a href="development/ROADMAP.md">development/ROADMAP.md</a> for the current
+            front-based plan. High-level direction:
+          </p>
+          <ol>
+            <li>LLVM backend completeness — indirect calls, generic resolution, full callback ABI</li>
+            <li>More stdlib modules — time, random, crypto, compression</li>
+            <li>Editor experience — inline diagnostics, refactoring, better completion</li>
+            <li>Playground — authentication, sharing, persistent storage</li>
+            <li>Cross-compilation — real target triples, toolchain management</li>
+          </ol>
+        </section>
+
+        <section id="contribute">
+          <h2>Contributing</h2>
+          <p>
+            The compiler is a Rust workspace (<code>cargo build</code>, <code>cargo test --all-targets</code>).
+            On the development PRoot/Termux environment, use:
+          </p>
+          <div class="doc-code">
+            <div class="doc-code-bar"><span>terminal</span><button type="button" data-copy>copy</button></div>
+            <pre><code>export PATH=/root/.cargo/bin:$PATH
+export RUSTFLAGS="-C linker=/usr/bin/gcc"
+cargo test --all-targets</code></pre>
+          </div>
+          <p>
+            Before submitting changes:
+          </p>
+          <ul>
+            <li>Run <code>./tools/ci.sh</code> (formatting, clippy, all tests, golden files, MSRV, sanitizers)</li>
+            <li>Update documentation in the same change if public surface changed</li>
+            <li>Run <code>python3 tools/sync_examples.py</code> after editing <code>examples/</code></li>
+            <li>Add entries to <code>development/DECISIONS.md</code> and <code>development/PROGRESS.md</code></li>
+          </ul>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-grid">
+        <div class="footer-brand">
+          <a class="brand" href="index.html">
+            <span class="brand-mark" aria-hidden="true"><img src="assets/logo.svg" alt="" width="20" height="20"></span>
+            <span>Loi</span>
+          </a>
+          <p>A compiled systems language built around explicit flow, single ownership and lexical memory regions.</p>
+        </div>
+        <div class="footer-col">
+          <h4>Learn</h4>
+          <a href="docs.html#getting-started">Getting started</a>
+          <a href="docs.html#language">Language tour</a>
+          <a href="docs.html#ownership">Ownership</a>
+          <a href="docs.html#stdlib">Standard library</a>
+        </div>
+        <div class="footer-col">
+          <h4>Tools</h4>
+          <a href="playground.html">Playground</a>
+          <a href="docs.html#cli">CLI reference</a>
+          <a href="docs.html#examples">Examples</a>
+          <a href="docs.html#reference">Reference</a>
+        </div>
+        <div class="footer-col">
+          <h4>Project</h4>
+          <a href="docs.html#status">Status</a>
+          <a href="docs.html#design">Design decisions</a>
+          <a href="docs.html#roadmap">Roadmap</a>
+          <a href="docs.html#contribute">Contributing</a>
+        </div>
+      </div>
+      <div class="footer-bottom">
+        <span><i aria-hidden="true"></i> Loi 0.2.0 · Flow Syntax</span>
+        <span>MIT OR Apache-2.0 · built with Rust and C11</span>
+      </div>
+    </div>
+  </footer>
+
+  <script src="assets/highlight.js"></script>
+  <script src="assets/site.js"></script>
+</body>
+</html>

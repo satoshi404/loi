@@ -1,0 +1,1 @@
+tests/errors/contracts_use_after_give.loi:11:19: use of moved value 'first'
