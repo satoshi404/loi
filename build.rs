@@ -58,7 +58,7 @@ fn collect(root: &Path, dir: &Path, files: &mut Vec<(String, PathBuf)>) {
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.ends_with(".loi") || name.ends_with("_shim.c") {
+        if name.ends_with(".loi") || name.ends_with("_shim.c") || name == "ffi_wrap.c" {
             let relative = path
                 .strip_prefix(root)
                 .expect("asset should be under stdlib")

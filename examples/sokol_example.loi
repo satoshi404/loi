@@ -8,7 +8,7 @@
 // Note: bindgen skips callback-based APIs such as sapp_run because
 // sapp_desc contains function pointers. Those must be wired manually
 // (or via a hand-written shim) until bindgen supports callbacks.
-open import sokol::sokol_time
+open import vendor::sokol::sokol_time
 
 open flow main
     => i32

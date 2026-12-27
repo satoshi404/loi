@@ -9,7 +9,7 @@
 //       --cc-flag -D_POSIX_C_SOURCE=199309L \
 //       --cc-flag -lX11 --cc-flag -lGL --cc-flag -lpthread --cc-flag -ldl --cc-flag -lm
 
-open import sokol::sokol_app
+open import vendor::sokol::sokol_app
 
 extern flow sokol_window_run
     <- init: callback() => void

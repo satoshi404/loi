@@ -16,6 +16,8 @@ const SERVER_SOURCE: &str = include_str!("../examples/lsp_server.loi");
 
 // The server imports stdio, process, os and lsp. All of these are now backed
 // by the single manual wrapper stdlib/ffi_wrap.c (no per-module *_shim.c).
+// Names match the relative paths embedded by build.rs: files directly under
+// stdlib/ use just their file name, so "ffi_wrap.c" (not "stdlib/ffi_wrap.c").
 const SERVER_SHIMS: &[&str] = &["ffi_wrap.c"];
 
 include!(concat!(env!("OUT_DIR"), "/lib_assets.rs"));
