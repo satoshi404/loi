@@ -1,5 +1,5 @@
 # LLM maintained.
-import argparse, gen_nim, gen_zig, gen_odin, gen_rust, gen_d, gen_jai, gen_c3
+import argparse, gen_nim, gen_zig, gen_odin, gen_rust, gen_d, gen_jai, gen_c3, gen_loi
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--zig-tiger-style", action="store_true", help="Enable zig tiger style mode.")
@@ -136,6 +136,16 @@ for task in common_tasks:
 gen_c3.prepare()
 for task in common_tasks:
     gen_c3.gen({
+        'c_header_path': task[0],
+        'c_prefix': task[1],
+        'dep_c_prefixes': task[2],
+        'module_names': module_names,
+    })
+
+# Loi
+gen_loi.prepare()
+for task in common_tasks:
+    gen_loi.gen({
         'c_header_path': task[0],
         'c_prefix': task[1],
         'dep_c_prefixes': task[2],
