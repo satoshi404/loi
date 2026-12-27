@@ -1,0 +1,7 @@
+// Teste de import lógico vendor::sdl2 as SDL
+import vendor::sdl2 as SDL
+
+flow main => i32
+{
+    => 0
+}
