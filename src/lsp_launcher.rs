@@ -14,9 +14,9 @@ pub const PROTOCOL_VERSION: &str = "3.17";
 
 const SERVER_SOURCE: &str = include_str!("../examples/lsp_server.loi");
 
-// The server imports stdio, process, os and lsp. Other shims (net, the
-// `os/process` variant) use POSIX-only headers and are not needed here.
-const SERVER_SHIMS: &[&str] = &["stdio_shim.c", "process_shim.c", "os_shim.c", "lsp_shim.c"];
+// The server imports stdio, process, os and lsp. All of these are now backed
+// by the single manual wrapper stdlib/ffi_wrap.c (no per-module *_shim.c).
+const SERVER_SHIMS: &[&str] = &["ffi_wrap.c"];
 
 include!(concat!(env!("OUT_DIR"), "/lib_assets.rs"));
 

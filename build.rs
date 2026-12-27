@@ -22,7 +22,7 @@ fn main() {
         .collect();
     let shims: Vec<_> = files
         .iter()
-        .filter(|(name, _)| name.ends_with("_shim.c"))
+        .filter(|(name, _)| name.ends_with("_shim.c") || name == "ffi_wrap.c")
         .collect();
 
     let mut out = String::from("const LIB_FILES: &[(&str, &str)] = &[\n");
