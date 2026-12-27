@@ -1,0 +1,150 @@
+//! Double-ended queue (deque) of `i64` values, written in pure Loi.
+//!
+//! Import it explicitly:
+//!
+//! ```loi
+//! import "stdlib/collections/deque.loi"
+//! ```
+//!
+//! ```loi
+//! mut d: Deque
+//! deque_new(-> d)
+//! deque_push_back(<-> d, 10)
+//! deque_push_front(<-> d, 5)
+//! mut v: i64 <- deque_pop_back(<-> d)
+//! ```
+
+open shape Deque {
+    data: [i64]
+    head: u64
+    len: u64
+    cap: u64
+}
+
+/// Create a new empty deque with the given initial capacity.
+open flow deque_new
+    -> d: Deque
+    <- cap: u64
+{
+    mut c: u64 <- cap
+    if c < 4 { c = 4 }
+    alloc(-> d.data, i64, c)
+    d.head = 0
+    d.len = 0
+    d.cap = c
+}
+
+/// Number of elements in the deque.
+open flow deque_len
+    <- d: Deque
+    => u64
+{
+    => d.len
+}
+
+/// True when the deque is empty.
+open flow deque_is_empty
+    <- d: Deque
+    => bool
+{
+    => d.len == 0
+}
+
+/// Push a value to the back.
+open flow deque_push_back
+    <-> d: Deque
+    <- value: i64
+{
+    if d.len == d.cap {
+        mut old_data: [i64] <- give(d.data)
+        mut old_cap: u64 <- d.cap
+        mut new_cap: u64 <- d.cap * 2
+        alloc(-> d.data, i64, new_cap)
+        mut i: u64 <- 0
+        while i < d.len {
+            d.data[i] = old_data[(d.head + i) % old_cap]
+            i = i + 1
+        }
+        d.head = 0
+        d.cap = new_cap
+    }
+    mut tail: u64 <- (d.head + d.len) % d.cap
+    d.data[tail] = value
+    d.len = d.len + 1
+}
+
+/// Push a value to the front.
+open flow deque_push_front
+    <-> d: Deque
+    <- value: i64
+{
+    if d.len == d.cap {
+        mut old_data: [i64] <- give(d.data)
+        mut old_cap: u64 <- d.cap
+        mut new_cap: u64 <- d.cap * 2
+        alloc(-> d.data, i64, new_cap)
+        mut i: u64 <- 0
+        while i < d.len {
+            d.data[i] = old_data[(d.head + i) % old_cap]
+            i = i + 1
+        }
+        d.head = 0
+        d.cap = new_cap
+    }
+    if d.head == 0 {
+        d.head = d.cap - 1
+    } else {
+        d.head = d.head - 1
+    }
+    d.data[d.head] = value
+    d.len = d.len + 1
+}
+
+/// Pop a value from the back. Returns 0 if empty (use deque_is_empty first).
+open flow deque_pop_back
+    <-> d: Deque
+    => i64
+{
+    if d.len == 0 {
+        => 0
+    }
+    d.len = d.len - 1
+    mut tail: u64 <- (d.head + d.len) % d.cap
+    => d.data[tail]
+}
+
+/// Pop a value from the front. Returns 0 if empty (use deque_is_empty first).
+open flow deque_pop_front
+    <-> d: Deque
+    => i64
+{
+    if d.len == 0 {
+        => 0
+    }
+    => d.data[d.head]
+    d.head = (d.head + 1) % d.cap
+    d.len = d.len - 1
+}
+
+/// Peek at the back value without removing. Returns 0 if empty.
+open flow deque_back
+    <- d: Deque
+    => i64
+{
+    if d.len == 0 {
+        => 0
+    }
+    mut tail: u64 <- (d.head + d.len - 1) % d.cap
+    => d.data[tail]
+}
+
+/// Peek at the front value without removing. Returns 0 if empty.
+open flow deque_front
+    <- d: Deque
+    => i64
+{
+    if d.len == 0 {
+        => 0
+    }
+    => d.data[d.head]
+}

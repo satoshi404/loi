@@ -1,5 +1,0 @@
-{
-  "loi.lsp.command": "${workspaceFolder}/target/debug/loi-lsp",
-  "loi.compiler": "${workspaceFolder}/target/debug/loi",
-  "cmake.sourceDirectory": "C:/Users/SnyX/Documents/Workspace/loi/vendor/sokol/tests"
-}

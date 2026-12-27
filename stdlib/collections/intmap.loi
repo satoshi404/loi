@@ -1,0 +1,180 @@
+//! Open-addressing hash map from `i32` keys to `i64` values, written in pure
+//! Loi.
+//!
+//! Import it explicitly:
+//!
+//! ```loi
+//! import "stdlib/collections/intmap.loi"
+//! ```
+//!
+//! ```loi
+//! mut m: IntMap
+//! intmap_new(-> m)
+//! intmap_insert(<-> m, 42, 100)
+//! mut v: i64 <- intmap_get(m, 42)
+//! ```
+
+/// Load factor threshold before resizing.
+open LOAD_FACTOR_NUM: u64 <- 7
+open LOAD_FACTOR_DEN: u64 <- 10
+
+open shape IntMap {
+    keys: [i32]
+    vals: [i64]
+    len: u64
+    cap: u64
+}
+
+/// Hash an i32 key into a bucket index.
+open flow intmap_hash
+    <- key: i32
+    <- cap: u64
+    => u64
+{
+    mut h: i64 <- key as i64
+    h = h * 0x9e3779b9
+    h = h ^ (h >> 16)
+    => (h as u64) % cap
+}
+
+/// Create a new empty IntMap with the given initial capacity.
+open flow intmap_new
+    -> m: IntMap
+    <- cap: u64
+{
+    mut c: u64 <- cap
+    if c < 8 { c = 8 }
+    alloc(-> m.keys, i32, c)
+    alloc(-> m.vals, i64, c)
+    mut i: u64 <- 0
+    while i < c {
+        m.keys[i] = -2147483648  // sentinel: empty slot (INT32_MIN)
+        m.vals[i] = 0
+        i = i + 1
+    }
+    m.len = 0
+    m.cap = c
+}
+
+/// Insert or update a key-value pair.
+open flow intmap_insert
+    <-> m: IntMap
+    <- key: i32
+    <- value: i64
+{
+    // Resize if load factor too high.
+    if m.len * LOAD_FACTOR_DEN >= m.cap * LOAD_FACTOR_NUM {
+        mut old_keys: [i32] <- give(m.keys)
+        mut old_vals: [i64] <- give(m.vals)
+        mut old_cap: u64 <- m.cap
+        mut new_cap: u64 <- m.cap * 2
+        alloc(-> m.keys, i32, new_cap)
+        alloc(-> m.vals, i64, new_cap)
+        mut i: u64 <- 0
+        while i < new_cap {
+            m.keys[i] = -2147483648
+            m.vals[i] = 0
+            i = i + 1
+        }
+        m.len = 0
+        m.cap = new_cap
+        i = 0
+        while i < old_cap {
+            if old_keys[i] != -2147483648 and old_keys[i] != -2147483647 {
+                mut idx2: u64 <- intmap_hash(old_keys[i], m.cap)
+                while true {
+                    if m.keys[idx2] == -2147483648 {
+                        m.keys[idx2] = old_keys[i]
+                        m.vals[idx2] = old_vals[i]
+                        m.len = m.len + 1
+                        =>
+                    }
+                    idx2 = (idx2 + 1) % m.cap
+                }
+            }
+            i = i + 1
+        }
+    }
+    mut idx: u64 <- intmap_hash(key, m.cap)
+    while true {
+        if m.keys[idx] == -2147483648 or m.keys[idx] == key {
+            m.keys[idx] = key
+            m.vals[idx] = value
+            if m.keys[idx] == key and m.len > 0 {
+                // already existed, just updated
+                =>
+            }
+            m.len = m.len + 1
+            =>
+        }
+        idx = (idx + 1) % m.cap
+    }
+}
+
+/// Get a value by key. Returns 0 if not found (use intmap_contains to check).
+open flow intmap_get
+    <- m: IntMap
+    <- key: i32
+    => i64
+{
+    mut idx: u64 <- intmap_hash(key, m.cap)
+    while true {
+        if m.keys[idx] == -2147483648 {
+            => 0
+        }
+        if m.keys[idx] == key {
+            => m.vals[idx]
+        }
+        idx = (idx + 1) % m.cap
+    }
+    => 0  // unreachable, required by checker
+}
+
+/// True when `key` is present in the map.
+open flow intmap_contains
+    <- m: IntMap
+    <- key: i32
+    => bool
+{
+    mut idx: u64 <- intmap_hash(key, m.cap)
+    while true {
+        if m.keys[idx] == -2147483648 {
+            => false
+        }
+        if m.keys[idx] == key {
+            => true
+        }
+        idx = (idx + 1) % m.cap
+    }
+    => false  // unreachable, required by checker
+}
+
+/// Remove a key. Returns true if the key was present.
+open flow intmap_remove
+    <-> m: IntMap
+    <- key: i32
+    => bool
+{
+    mut idx: u64 <- intmap_hash(key, m.cap)
+    while true {
+        if m.keys[idx] == -2147483648 {
+            => false
+        }
+        if m.keys[idx] == key {
+            m.keys[idx] = -2147483647  // tombstone: deleted slot
+            m.vals[idx] = 0
+            m.len = m.len - 1
+            => true
+        }
+        idx = (idx + 1) % m.cap
+    }
+    => false  // unreachable, required by checker
+}
+
+/// Number of entries in the map.
+open flow intmap_len
+    <- m: IntMap
+    => u64
+{
+    => m.len
+}

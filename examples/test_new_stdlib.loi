@@ -1,0 +1,24 @@
+// Teste de runtime: sha512 (não usa inout, então funciona com move semantics)
+import "../stdlib/crypto/sha512.loi" as sha
+
+flow main => i32
+{
+    // SHA-512 de "abc" = cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e
+    protect {
+        mut input: [u8]
+        alloc(-> input, u8, 3)
+        input[0] = 97   // 'a'
+        input[1] = 98   // 'b'
+        input[2] = 99   // 'c'
+
+        mut digest: [u8] <- sha::sha512(input)
+        if digest.len != 64 { => 1 }
+
+        // SHA-512 string de "abc"
+        mut hex: [u8] <- sha::sha512_str(input)
+        if hex.len != 128 { => 2 }
+    }
+
+    print("sha512 runtime test passed\n")
+    => 0
+}

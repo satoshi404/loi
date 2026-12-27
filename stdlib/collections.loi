@@ -2,3 +2,5 @@
 
 open import "collections/queue.loi"
 open import "collections/intset.loi"
+open import "collections/intmap.loi"
+open import "collections/deque.loi"

@@ -1,0 +1,21 @@
+// Teste de funcionalidades LSP: completion, definition, hover
+
+import "stdlib/std.loi" as std
+
+/// Soma dois números inteiros.
+open flow add
+    <- a: i32
+    <- b: i32
+    => i32
+{
+    => a + b
+}
+
+open flow main
+    => i32
+{
+    // Teste de completion: std::
+    // Teste de definition: add abaixo
+    result <- add(5, 3)
+    => result
+}

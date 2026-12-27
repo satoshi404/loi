@@ -1,0 +1,427 @@
+//! SHA-512 cryptographic hash written entirely in pure Loi.
+//!
+//! Implements FIPS 180-4 SHA-512. All flows are pure and operate on `[u8]`
+//! slices, returning a 64-byte slice as the digest.
+//!
+//! Import it explicitly:
+//!
+//! ```loi
+//! import "stdlib/sha512.loi"
+//! ```
+//!
+//! ```loi
+//! mut digest: [u8] <- sha512("hello" as [u8])
+//! ```
+
+/// Initial hash values (first 64 bits of the fractional parts of the cube
+/// roots of the first 8 primes 2..19).
+open H0: u64 <- 0x6a09e667f3bcc908
+open H1: u64 <- 0xbb67ae8584caa73b
+open H2: u64 <- 0x3c6ef372fe94f82b
+open H3: u64 <- 0xa54ff53a5f1d36f1
+open H4: u64 <- 0x510e527fade682d1
+open H5: u64 <- 0x9b05688c2b3e6c1f
+open H6: u64 <- 0x1f83d9abfb41bd6b
+open H7: u64 <- 0x5be0cd19137e2179
+
+/// Round constants (first 64 bits of the fractional parts of the cube roots
+/// of the first 80 primes 2..311).
+open K0: u64 <- 0x428a2f98d728ae22
+open K1: u64 <- 0x7137449123ef65cd
+open K2: u64 <- 0xb5c0fbcfec4d3b2f
+open K3: u64 <- 0xe9b5dba58189dbbc
+open K4: u64 <- 0x3956c25bf348b538
+open K5: u64 <- 0x59f111f1b605d019
+open K6: u64 <- 0x923f82a4af194f9b
+open K7: u64 <- 0xab1c5ed5da6d8118
+open K8: u64 <- 0xd807aa98a3030242
+open K9: u64 <- 0x12835b0145706fbe
+open K10: u64 <- 0x243185be4ee4b28c
+open K11: u64 <- 0x550c7dc3d5ffb4e2
+open K12: u64 <- 0x72be5d74f27b896f
+open K13: u64 <- 0x80deb1fe3b1696b1
+open K14: u64 <- 0x9bdc06a725c71235
+open K15: u64 <- 0xc19bf174cf692694
+open K16: u64 <- 0xe49b69c19ef14ad2
+open K17: u64 <- 0xefbe4786384f25e3
+open K18: u64 <- 0x0fc19dc68b8cd5b5
+open K19: u64 <- 0x240ca1cc77ac9c65
+open K20: u64 <- 0x2de92c6f592b0275
+open K21: u64 <- 0x4a7484aa6ea6e483
+open K22: u64 <- 0x5cb0a9dcbd41fbd4
+open K23: u64 <- 0x76f988da831153b5
+open K24: u64 <- 0x983e5152ee66dfab
+open K25: u64 <- 0xa831c66d2db43210
+open K26: u64 <- 0xb00327c898fb213f
+open K27: u64 <- 0xbf597fc7beef0ee4
+open K28: u64 <- 0xc6e00bf33da88fc2
+open K29: u64 <- 0xd5a79147930aa725
+open K30: u64 <- 0x06ca6351e003826f
+open K31: u64 <- 0x142929670a0e6e70
+open K32: u64 <- 0x27b70a8546d22ffc
+open K33: u64 <- 0x2e1b21385c26c926
+open K34: u64 <- 0x4d2c6dfc5ac42aed
+open K35: u64 <- 0x53380d139d95b3df
+open K36: u64 <- 0x650a73548baf63de
+open K37: u64 <- 0x766a0abb3c77b2a8
+open K38: u64 <- 0x81c2c92e47edaee6
+open K39: u64 <- 0x92722c851482353b
+open K40: u64 <- 0xa2bfe8a14cf10364
+open K41: u64 <- 0xa81a664bbc423001
+open K42: u64 <- 0xc24b8b70d0f89791
+open K43: u64 <- 0xc76c51a30654be30
+open K44: u64 <- 0xd192e819d6ef5218
+open K45: u64 <- 0xd69906245565a910
+open K46: u64 <- 0xf40e35855771202a
+open K47: u64 <- 0x106aa07032bbd1b8
+open K48: u64 <- 0x19a4c116b8d2d0c8
+open K49: u64 <- 0x1e376c085141ab53
+open K50: u64 <- 0x2748774cdf8eeb99
+open K51: u64 <- 0x34b0bcb5e19b48a8
+open K52: u64 <- 0x391c0cb3c5c95a63
+open K53: u64 <- 0x4ed8aa4ae3418acb
+open K54: u64 <- 0x5b9cca4f7763e373
+open K55: u64 <- 0x682e6ff3d6b2b8a3
+open K56: u64 <- 0x748f82ee5defb2fc
+open K57: u64 <- 0x78a5636f43172f60
+open K58: u64 <- 0x84c87814a1f0ab72
+open K59: u64 <- 0x8cc702081a6439ec
+open K60: u64 <- 0x90befffa23631e28
+open K61: u64 <- 0xa4506cebde82bde9
+open K62: u64 <- 0xbef9a3f7b2c67915
+open K63: u64 <- 0xc67178f2e372532b
+open K64: u64 <- 0xca273eceea26619c
+open K65: u64 <- 0xd186b8c721c0c207
+open K66: u64 <- 0xeada7dd6cde0eb1e
+open K67: u64 <- 0xf57d4f7fee6ed178
+open K68: u64 <- 0x06f067aa72176fba
+open K69: u64 <- 0x0a637dc5a2c898a6
+open K70: u64 <- 0x113f9804bef90dae
+open K71: u64 <- 0x1b710b35131c471b
+open K72: u64 <- 0x28db77f523047d84
+open K73: u64 <- 0x32caab7b40c72493
+open K74: u64 <- 0x3c9ebe0a15c9bebc
+open K75: u64 <- 0x431d67c49c100d4c
+open K76: u64 <- 0x4cc5d4becb3e42b6
+open K77: u64 <- 0x597f299cfc657e2a
+open K78: u64 <- 0x5fcb6fab3ad6faec
+open K79: u64 <- 0x6c44198c4a475817
+
+/// 64-bit rotate right.
+open flow rotr64
+    <- x: u64
+    <- n: u64
+    => u64
+{
+    => (x >> n) | (x << (64 - n))
+}
+
+/// Choose: if e then f else g.
+open flow ch
+    <- e: u64
+    <- f: u64
+    <- g: u64
+    => u64
+{
+    => (e & f) | ((~e) & g)
+}
+
+/// Majority: if at least two of a, b, c are 1, result is 1.
+open flow maj
+    <- a: u64
+    <- b: u64
+    <- c: u64
+    => u64
+{
+    => (a & b) | (a & c) | (b & c)
+}
+
+/// Sigma0: rotr64(x,28) ^ rotr64(x,34) ^ rotr64(x,39).
+open flow sig0
+    <- x: u64
+    => u64
+{
+    => (rotr64(x, 28)) ^ (rotr64(x, 34)) ^ (rotr64(x, 39))
+}
+
+/// Sigma1: rotr64(x,14) ^ rotr64(x,18) ^ rotr64(x,41).
+open flow sig1
+    <- x: u64
+    => u64
+{
+    => (rotr64(x, 14)) ^ (rotr64(x, 18)) ^ (rotr64(x, 41))
+}
+
+/// Sigma0 (message schedule): rotr64(x,1) ^ rotr64(x,8) ^ (x >> 7).
+open flow sig0m
+    <- x: u64
+    => u64
+{
+    => (rotr64(x, 1)) ^ (rotr64(x, 8)) ^ (x >> 7)
+}
+
+/// Sigma1 (message schedule): rotr64(x,19) ^ rotr64(x,61) ^ (x >> 6).
+open flow sig1m
+    <- x: u64
+    => u64
+{
+    => (rotr64(x, 19)) ^ (rotr64(x, 61)) ^ (x >> 6)
+}
+
+/// Round constant K[t] for t in 0..80.
+open flow k_const
+    <- t: u64
+    => u64
+{
+    if t == 0 { => K0 }
+    if t == 1 { => K1 }
+    if t == 2 { => K2 }
+    if t == 3 { => K3 }
+    if t == 4 { => K4 }
+    if t == 5 { => K5 }
+    if t == 6 { => K6 }
+    if t == 7 { => K7 }
+    if t == 8 { => K8 }
+    if t == 9 { => K9 }
+    if t == 10 { => K10 }
+    if t == 11 { => K11 }
+    if t == 12 { => K12 }
+    if t == 13 { => K13 }
+    if t == 14 { => K14 }
+    if t == 15 { => K15 }
+    if t == 16 { => K16 }
+    if t == 17 { => K17 }
+    if t == 18 { => K18 }
+    if t == 19 { => K19 }
+    if t == 20 { => K20 }
+    if t == 21 { => K21 }
+    if t == 22 { => K22 }
+    if t == 23 { => K23 }
+    if t == 24 { => K24 }
+    if t == 25 { => K25 }
+    if t == 26 { => K26 }
+    if t == 27 { => K27 }
+    if t == 28 { => K28 }
+    if t == 29 { => K29 }
+    if t == 30 { => K30 }
+    if t == 31 { => K31 }
+    if t == 32 { => K32 }
+    if t == 33 { => K33 }
+    if t == 34 { => K34 }
+    if t == 35 { => K35 }
+    if t == 36 { => K36 }
+    if t == 37 { => K37 }
+    if t == 38 { => K38 }
+    if t == 39 { => K39 }
+    if t == 40 { => K40 }
+    if t == 41 { => K41 }
+    if t == 42 { => K42 }
+    if t == 43 { => K43 }
+    if t == 44 { => K44 }
+    if t == 45 { => K45 }
+    if t == 46 { => K46 }
+    if t == 47 { => K47 }
+    if t == 48 { => K48 }
+    if t == 49 { => K49 }
+    if t == 50 { => K50 }
+    if t == 51 { => K51 }
+    if t == 52 { => K52 }
+    if t == 53 { => K53 }
+    if t == 54 { => K54 }
+    if t == 55 { => K55 }
+    if t == 56 { => K56 }
+    if t == 57 { => K57 }
+    if t == 58 { => K58 }
+    if t == 59 { => K59 }
+    if t == 60 { => K60 }
+    if t == 61 { => K61 }
+    if t == 62 { => K62 }
+    if t == 63 { => K63 }
+    if t == 64 { => K64 }
+    if t == 65 { => K65 }
+    if t == 66 { => K66 }
+    if t == 67 { => K67 }
+    if t == 68 { => K68 }
+    if t == 69 { => K69 }
+    if t == 70 { => K70 }
+    if t == 71 { => K71 }
+    if t == 72 { => K72 }
+    if t == 73 { => K73 }
+    if t == 74 { => K74 }
+    if t == 75 { => K75 }
+    if t == 76 { => K76 }
+    if t == 77 { => K77 }
+    if t == 78 { => K78 }
+    => K79
+}
+
+/// Compute SHA-512 digest of `data`. Returns a 64-byte slice.
+open flow sha512
+    <- data: [u8]
+    => [u8]
+{
+    // Padding: append 0x80, then zeros, then 128-bit length in big-endian.
+    mut bit_len: u64 <- data.len * 8
+    mut padded_len: u64 <- data.len + 1
+    while (padded_len % 128) != 112 {
+        padded_len = padded_len + 1
+    }
+    padded_len = padded_len + 16  // space for the 128-bit length
+
+    mut padded: [u8]
+    alloc(-> padded, u8, padded_len)
+    mut i: u64 <- 0
+    while i < data.len {
+        padded[i] = data[i]
+        i = i + 1
+    }
+    padded[data.len] = 0x80
+    i = data.len + 1
+    while i < padded_len - 16 {
+        padded[i] = 0x00
+        i = i + 1
+    }
+    // Write 128-bit big-endian length (high 64 bits are zero for small inputs).
+    mut j: u64 <- 0
+    while j < 8 {
+        padded[padded_len - 16 + j] = 0x00
+        j = j + 1
+    }
+    j = 0
+    while j < 8 {
+        mut shift: u64 <- (56 - j * 8)
+        padded[padded_len - 8 + j] = ((bit_len >> shift) & 0xff) as u8
+        j = j + 1
+    }
+
+    // Process each 1024-bit (128-byte) block.
+    mut h0: u64 <- H0
+    mut h1: u64 <- H1
+    mut h2: u64 <- H2
+    mut h3: u64 <- H3
+    mut h4: u64 <- H4
+    mut h5: u64 <- H5
+    mut h6: u64 <- H6
+    mut h7: u64 <- H7
+
+    mut block_offset: u64 <- 0
+    while block_offset < padded_len {
+        // Prepare message schedule: 80 x u64.
+        mut w: [u64]
+        alloc(-> w, u64, 80)
+        mut t: u64 <- 0
+        while t < 16 {
+            mut val: u64 <- 0
+            mut k: u64 <- 0
+            while k < 8 {
+                val = (val << 8) | (padded[block_offset + t * 8 + k] as u64)
+                k = k + 1
+            }
+            w[t] = val
+            t = t + 1
+        }
+        while t < 80 {
+            mut s0: u64 <- sig0m(w[t - 15])
+            mut s1: u64 <- sig1m(w[t - 2])
+            w[t] = w[t - 16] + s0 + w[t - 7] + s1
+            t = t + 1
+        }
+
+        mut a: u64 <- h0
+        mut b: u64 <- h1
+        mut c: u64 <- h2
+        mut d: u64 <- h3
+        mut e: u64 <- h4
+        mut f: u64 <- h5
+        mut g: u64 <- h6
+        mut h: u64 <- h7
+
+        t = 0
+        while t < 80 {
+            mut s1: u64 <- sig1(e)
+            mut ch_val: u64 <- ch(e, f, g)
+            mut temp1: u64 <- h + s1 + ch_val + k_const(t) + w[t]
+            mut s0: u64 <- sig0(a)
+            mut maj_val: u64 <- maj(a, b, c)
+            mut temp2: u64 <- s0 + maj_val
+            h = g
+            g = f
+            f = e
+            e = d + temp1
+            d = c
+            c = b
+            b = a
+            a = temp1 + temp2
+            t = t + 1
+        }
+
+        h0 = h0 + a
+        h1 = h1 + b
+        h2 = h2 + c
+        h3 = h3 + d
+        h4 = h4 + e
+        h5 = h5 + f
+        h6 = h6 + g
+        h7 = h7 + h
+
+        block_offset = block_offset + 128
+    }
+
+    // Serialize final hash as big-endian bytes.
+    mut digest: [u8]
+    alloc(-> digest, u8, 64)
+    mut vals: [u64]
+    alloc(-> vals, u64, 8)
+    vals[0] = h0
+    vals[1] = h1
+    vals[2] = h2
+    vals[3] = h3
+    vals[4] = h4
+    vals[5] = h5
+    vals[6] = h6
+    vals[7] = h7
+
+    mut d: u64 <- 0
+    mut v: u64 <- 0
+    while v < 8 {
+        mut sh: u64 <- 56
+        while sh >= 8 {
+            digest[d] = ((vals[v] >> sh) & 0xff) as u8
+            d = d + 1
+            sh = sh - 8
+        }
+        digest[d] = (vals[v] & 0xff) as u8
+        d = d + 1
+        v = v + 1
+    }
+
+    => digest
+}
+
+/// Convenience: SHA-512 digest as a lowercase hex string.
+open flow sha512_str
+    <- data: [u8]
+    => [u8]
+{
+    mut digest: [u8] <- sha512(data)
+    mut hex: [u8]
+    alloc(-> hex, u8, digest.len * 2)
+    mut i: u64 <- 0
+    while i < digest.len {
+        mut b: u64 <- digest[i] as u64
+        mut hi: u64 <- (b >> 4) & 0x0f
+        mut lo: u64 <- b & 0x0f
+        if hi < 10 {
+            hex[i * 2] = (48 + hi) as u8
+        } else {
+            hex[i * 2] = (87 + hi) as u8
+        }
+        if lo < 10 {
+            hex[i * 2 + 1] = (48 + lo) as u8
+        } else {
+            hex[i * 2 + 1] = (87 + lo) as u8
+        }
+        i = i + 1
+    }
+    => hex
+}
