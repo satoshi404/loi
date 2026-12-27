@@ -111,6 +111,18 @@ PRIMITIVES = {
     "intptr_t": ("i64", "int64_t"),
     "uintptr_t": ("u64", "uint64_t"),
     "ptrdiff_t": ("i64", "int64_t"),
+    # SDL / common C ABI typedefs that are not always collected as separate
+    # typedef declarations (e.g. enum-backed SDL_bool). Map them directly so
+    # functions returning or taking them are not skipped.
+    "SDL_bool": ("i32", "int"),
+    "Sint8": ("i8", "int8_t"),
+    "Uint8": ("u8", "uint8_t"),
+    "Sint16": ("i16", "int16_t"),
+    "Uint16": ("u16", "uint16_t"),
+    "Sint32": ("i32", "int32_t"),
+    "Uint32": ("u32", "uint32_t"),
+    "Sint64": ("i64", "int64_t"),
+    "Uint64": ("u64", "uint64_t"),
 }
 
 C_INT_MIN = -(2 ** 31)
@@ -939,12 +951,9 @@ class Bindgen:
                     )
                     direction = "<-" if is_const else "<->"
                     return (direction, mapped, is_const)
-                if record.complete:
-                    self.skips.append(
-                        f"{function_name}: parameter '{param_name}' points to "
-                        f"unsafe record '{record.c_name or record.tag}'"
-                    )
-                    return None
+                # Complete record that cannot be laid out as a shape (union,
+                # packed, bitfield, anonymous field...). Bind the pointer as an
+                # opaque handle so callers can still pass it through FFI.
                 mapped = self.opaque_for(record)
                 if mapped is None:
                     self.skips.append(
@@ -1035,7 +1044,7 @@ class Bindgen:
             self.skips.append(f"{function_name}: returns a pointer-to-pointer")
             return None
         if pointers == 1:
-            if base == "char" and "const" in qual_type:
+            if base == "char":
                 return Mapped("cstr", "cstr", "const char *")
             if base == "void":
                 return self.void_ptr()

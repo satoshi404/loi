@@ -246,12 +246,9 @@ fn const_ty_to_type(ty: &Ty) -> Type {
             const_ty_to_type(element),
             Expr::new(ExprKind::Int(size.to_string()), Span::default()),
         ),
-        Ty::Ptr(_)
-        | Ty::Callback(_)
-        | Ty::Code
-        | Ty::Void
-        | Ty::Never
-        | Ty::Error => Type::named("i32"),
+        Ty::Ptr(_) | Ty::Callback(_) | Ty::Code | Ty::Void | Ty::Never | Ty::Error => {
+            Type::named("i32")
+        }
     }
 }
 
@@ -930,7 +927,7 @@ impl<'a> ConstEvaluator<'a> {
                         return Err(ConstError::new(
                             count.span,
                             "alloc count must be an integer",
-                        ))
+                        ));
                     }
                 };
                 if self.arena_values + n > self.max_arena_values {
@@ -999,7 +996,7 @@ impl<'a> ConstEvaluator<'a> {
                         return Err(ConstError::new(
                             target.span,
                             "alloc target must be a local binding or field",
-                        ))
+                        ));
                     }
                 }
                 Ok(ConstValue::Void)
@@ -1087,10 +1084,7 @@ impl<'a> ConstEvaluator<'a> {
                     )),
                 }
             }
-            ExprKind::ArrayLiteral {
-                element_type,
-                kind,
-            } => {
+            ExprKind::ArrayLiteral { element_type, kind } => {
                 let literal_element = match element_type {
                     Some(Type::Array(array)) => self.resolve_type(&array.element),
                     _ => None,
@@ -1105,10 +1099,7 @@ impl<'a> ConstEvaluator<'a> {
                             ConstError::new(size.span, "array size must be a compile-time integer")
                         })?;
                         if bytes <= 0 {
-                            return Err(ConstError::new(
-                                size.span,
-                                "array size must be positive",
-                            ));
+                            return Err(ConstError::new(size.span, "array size must be positive"));
                         }
                         let mut value =
                             self.eval_expr_env(value, expected_element.as_ref(), env)?;
@@ -1171,8 +1162,7 @@ impl<'a> ConstEvaluator<'a> {
                 }
                 let value = self.eval_expr_env(&args[0].value, None, env)?;
                 match value {
-                    ConstValue::Slice { values, .. }
-                    | ConstValue::Array { values, .. } => {
+                    ConstValue::Slice { values, .. } | ConstValue::Array { values, .. } => {
                         Ok(ConstValue::UInt(values.len() as u128))
                     }
                     ConstValue::String(text) => Ok(ConstValue::UInt(text.len() as u128)),
@@ -1299,7 +1289,10 @@ impl<'a> ConstEvaluator<'a> {
                     self.comptime_protect = saved_comptime_protect;
                     self.arena_values = saved_arena_values;
                     self.call_depth -= 1;
-                    return Err(ConstError::new(span, "unknown return type in comptime flow"));
+                    return Err(ConstError::new(
+                        span,
+                        "unknown return type in comptime flow",
+                    ));
                 }
             },
             None => None,
@@ -2832,9 +2825,7 @@ fn validate_expr(
 ) {
     match &expr.kind {
         ExprKind::GenericType { .. } => {}
-        ExprKind::Alloc {
-            target, count, ..
-        } => {
+        ExprKind::Alloc { target, count, .. } => {
             if !allow_arena {
                 errors.push(ConstError::new(
                     expr.span,

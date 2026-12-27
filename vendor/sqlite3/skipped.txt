@@ -1,9 +1,9 @@
 Declarations skipped by tools/bindgen/bindgen.py
 Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\sqlite3\bindings.json
-Functions bound: 251
+Functions bound: 261
 Constants bound: 0
 Shapes bound: 1
-Opaque handles bound: 11
+Opaque handles bound: 13
 
 field: parameter 'field' callback has unsupported param type 'sqlite3_value * *)'
 field: parameter 'field' callback has unsupported param type 'sqlite3_value * *)'
@@ -11,12 +11,9 @@ sqlite3_blob_open: parameter 'ppBlob' is a pointer-to-pointer
 sqlite3_column_text: returns unsupported pointer type 'const unsigned char *'
 sqlite3_config: variadic function
 sqlite3_create_filename: parameter 'azParam' is a pointer-to-pointer
-sqlite3_create_module: parameter 'p' points to unsafe record 'struct sqlite3_module'
-sqlite3_create_module_v2: parameter 'p' points to unsafe record 'struct sqlite3_module'
 sqlite3_db_config: variadic function
 sqlite3_drop_modules: parameter 'azKeep' is a pointer-to-pointer
 sqlite3_exec: parameter 'errmsg' is a pointer-to-pointer
-sqlite3_expanded_sql: returns unsupported pointer type 'char *'
 sqlite3_free_table: parameter 'result' is a pointer-to-pointer
 sqlite3_get_table: parameter 'pazResult' is a pointer-to-pointer
 sqlite3_keyword_name: parameter 'arg1' is a pointer-to-pointer
@@ -38,21 +35,14 @@ sqlite3_serialize: returns unsupported pointer type 'unsigned char *'
 sqlite3_snapshot_get: parameter 'ppSnapshot' is a pointer-to-pointer
 sqlite3_snprintf: variadic function
 sqlite3_str_appendf: variadic function
-sqlite3_str_finish: returns unsupported pointer type 'char *'
-sqlite3_str_value: returns unsupported pointer type 'char *'
 sqlite3_str_vappendf: parameter 'arg2' has unsupported type 'va_list'
 sqlite3_table_column_metadata: parameter 'pzDataType' is a pointer-to-pointer
 sqlite3_test_control: variadic function
 sqlite3_update_hook: parameter 'arg1' callback has unsupported param type 'sqlite3_int64'
 sqlite3_value_text: returns unsupported pointer type 'const unsigned char *'
-sqlite3_vfs_register: parameter 'arg0' points to unsafe record 'struct sqlite3_vfs'
-sqlite3_vfs_unregister: parameter 'arg0' points to unsafe record 'struct sqlite3_vfs'
-sqlite3_vmprintf: returns unsupported pointer type 'char *'
-sqlite3_vsnprintf: returns unsupported pointer type 'char *'
-sqlite3_vtab_collation: parameter 'arg0' points to unsafe record 'struct sqlite3_index_info'
+sqlite3_vmprintf: parameter 'arg1' has unsupported type 'va_list'
+sqlite3_vsnprintf: parameter 'arg3' has unsupported type 'va_list'
 sqlite3_vtab_config: variadic function
-sqlite3_vtab_distinct: parameter 'arg0' points to unsafe record 'struct sqlite3_index_info'
-sqlite3_vtab_in: parameter 'arg0' points to unsafe record 'struct sqlite3_index_info'
 sqlite3_vtab_in_first: parameter 'ppOut' is a pointer-to-pointer
 sqlite3_vtab_in_next: parameter 'ppOut' is a pointer-to-pointer
-sqlite3_vtab_rhs_value: parameter 'arg0' points to unsafe record 'struct sqlite3_index_info'
+sqlite3_vtab_rhs_value: parameter 'ppVal' is a pointer-to-pointer

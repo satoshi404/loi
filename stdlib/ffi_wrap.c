@@ -15,7 +15,26 @@ char *loi_ffi_getenv(const char *name) {
 }
 
 int32_t loi_ffi_open(const char *path, int32_t flags, int32_t mode) {
-    return (int32_t)open(path, (int)flags, (mode_t)mode);
+    int f = (int)flags;
+#ifdef _WIN32
+    /* Loi callers pass POSIX-like flags (0=read, 1=write-truncate-create).
+       Translate to Windows CRT flags and force binary mode so byte counts
+       match the C11 backend / POSIX behavior. */
+    if (f == 0) {
+        f = _O_RDONLY | _O_BINARY;
+    } else if (f == 1) {
+        f = _O_WRONLY | _O_CREAT | _O_TRUNC | _O_BINARY;
+        if (mode == 0) mode = 0644;
+    } else {
+#ifdef _O_BINARY
+        f |= _O_BINARY;
+#endif
+    }
+    return (int32_t)_open(path, f, (int)mode);
+#else
+    (void)mode;
+    return (int32_t)open(path, f, (mode_t)mode);
+#endif
 }
 
 int64_t loi_ffi_read(int32_t fd, int8_t *data, uint64_t n) {
@@ -460,7 +479,7 @@ int32_t loi_ffi_process_spawn(const int8_t *command, uint64_t len) {
         return -1;
     }
 
-    /* Wrap the command in cmd.exe /c "..." so shell builtins (echo, dir, …)
+    /* Wrap the command in cmd.exe /c "..." so shell builtins (echo, dir, Ã¢â‚¬Â¦)
      * work on Windows just like /bin/sh -c on POSIX. */
     size_t wrapped_len = strlen(text) + 16;
     char *wrapped = (char *)malloc(wrapped_len);
@@ -468,7 +487,9 @@ int32_t loi_ffi_process_spawn(const int8_t *command, uint64_t len) {
         free(text);
         return -1;
     }
-    sprintf(wrapped, "cmd /c \"%s\"", text);
+    /* Pass through to cmd /c. Don't add extra outer quotes: cmd /c has
+       quirky quote-stripping when the whole argument is quoted. */
+    sprintf(wrapped, "cmd /c %s", text);
 
     char **argv = NULL;
     size_t argc = 0;

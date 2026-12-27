@@ -81,7 +81,7 @@ open flow document_path
 {
     if uri.len > 7 {
         prefix <- view(uri, 0, 7)
-        if eq(prefix, "file://") {
+        if str::eq(prefix, "file://") {
             path <- uri_decode(view(uri, 7, uri.len))
             if path.len >= 3 and path[0] == 47 and is_alpha(path[1]) and path[2] == 58 {
                 => view(path, 1, path.len)
@@ -367,7 +367,7 @@ flow complete_for
         }
         if length > 2 {
             candidate <- view(semantic, 0, length)
-            if not eq(candidate, "[]") {
+            if not str::eq(candidate, "[]") {
                 send_completion(request.id, candidate)
                 =>
             }
@@ -622,30 +622,30 @@ open flow dispatch
     <- request: JsonRpcRequest
     => bool
 {
-    if eq(request.method, "initialize") {
+    if str::eq(request.method, "initialize") {
         send_result(request.id, "{\"capabilities\":{\"textDocumentSync\":{\"openClose\":true,\"change\":1,\"save\":{\"includeText\":true}},\"completionProvider\":{\"resolveProvider\":false,\"triggerCharacters\":[\".\",\":\"]},\"hoverProvider\":true,\"definitionProvider\":true,\"referencesProvider\":true,\"renameProvider\":{\"prepareProvider\":true},\"documentSymbolProvider\":true,\"foldingRangeProvider\":true,\"inlayHintProvider\":true,\"semanticTokensProvider\":{\"legend\":{\"tokenTypes\":[\"keyword\",\"number\",\"string\",\"function\",\"type\",\"variable\",\"comment\"],\"tokenModifiers\":[]},\"full\":true},\"codeActionProvider\":true,\"documentFormattingProvider\":true,\"codeLensProvider\":{\"resolveProvider\":false},\"callHierarchyProvider\":true,\"signatureHelpProvider\":{\"triggerCharacters\":[\"(\",\",\"]}}}")
         => true
     }
-    if eq(request.method, "shutdown") {
+    if str::eq(request.method, "shutdown") {
         send_result(request.id, "null")
         => true
     }
-    if eq(request.method, "exit") {
+    if str::eq(request.method, "exit") {
         => false
     }
-    if eq(request.method, "textDocument/didOpen") {
+    if str::eq(request.method, "textDocument/didOpen") {
         publish_diagnostics_for(request)
         => true
     }
-    if eq(request.method, "textDocument/didChange") {
+    if str::eq(request.method, "textDocument/didChange") {
         publish_diagnostics_for(request)
         => true
     }
-    if eq(request.method, "textDocument/didSave") {
+    if str::eq(request.method, "textDocument/didSave") {
         publish_diagnostics_for(request)
         => true
     }
-    if eq(request.method, "textDocument/didClose") {
+    if str::eq(request.method, "textDocument/didClose") {
         uri <- request_uri(request)
         if uri.len > 0 {
             cache <- completion_cache_path(uri)
@@ -653,71 +653,71 @@ open flow dispatch
         }
         => true
     }
-    if eq(request.method, "textDocument/completion") {
+    if str::eq(request.method, "textDocument/completion") {
         complete_for(request)
         => true
     }
-    if eq(request.method, "textDocument/hover") {
+    if str::eq(request.method, "textDocument/hover") {
         info_for(request, "hover")
         => true
     }
-    if eq(request.method, "textDocument/definition") {
+    if str::eq(request.method, "textDocument/definition") {
         info_for(request, "definition")
         => true
     }
-    if eq(request.method, "textDocument/signatureHelp") {
+    if str::eq(request.method, "textDocument/signatureHelp") {
         info_for(request, "signature")
         => true
     }
-    if eq(request.method, "textDocument/references") {
+    if str::eq(request.method, "textDocument/references") {
         info_for(request, "references")
         => true
     }
-    if eq(request.method, "textDocument/prepareRename") {
+    if str::eq(request.method, "textDocument/prepareRename") {
         info_for(request, "prepareRename")
         => true
     }
-    if eq(request.method, "textDocument/rename") {
+    if str::eq(request.method, "textDocument/rename") {
         info_for_rename(request)
         => true
     }
-    if eq(request.method, "textDocument/documentSymbol") {
+    if str::eq(request.method, "textDocument/documentSymbol") {
         info_for_doc(request, "documentSymbol")
         => true
     }
-    if eq(request.method, "textDocument/codeLens") {
+    if str::eq(request.method, "textDocument/codeLens") {
         info_for_doc(request, "codeLens")
         => true
     }
-    if eq(request.method, "textDocument/prepareCallHierarchy") {
+    if str::eq(request.method, "textDocument/prepareCallHierarchy") {
         info_for(request, "callHierarchyPrepare")
         => true
     }
-    if eq(request.method, "callHierarchy/incomingCalls") {
+    if str::eq(request.method, "callHierarchy/incomingCalls") {
         info_for_call_item(request, "callHierarchyIncomingCalls")
         => true
     }
-    if eq(request.method, "callHierarchy/outgoingCalls") {
+    if str::eq(request.method, "callHierarchy/outgoingCalls") {
         info_for_call_item(request, "callHierarchyOutgoingCalls")
         => true
     }
-    if eq(request.method, "textDocument/semanticTokens/full") {
+    if str::eq(request.method, "textDocument/semanticTokens/full") {
         info_for_doc(request, "semanticTokens")
         => true
     }
-    if eq(request.method, "textDocument/inlayHint") {
+    if str::eq(request.method, "textDocument/inlayHint") {
         info_for_doc(request, "inlayHint")
         => true
     }
-    if eq(request.method, "textDocument/foldingRange") {
+    if str::eq(request.method, "textDocument/foldingRange") {
         info_for_doc(request, "foldingRange")
         => true
     }
-    if eq(request.method, "textDocument/formatting") {
+    if str::eq(request.method, "textDocument/formatting") {
         format_for(request)
         => true
     }
-    if eq(request.method, "textDocument/codeAction") {
+    if str::eq(request.method, "textDocument/codeAction") {
         send_result(request.id, "[]")
         => true
     }

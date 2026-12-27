@@ -48,7 +48,13 @@ fn build(program: &Path, output: &Path, shims: &[&str]) -> Output {
 
 fn run_program(dir: &Path, name: &str, source: &str, shims: &[&str]) -> Output {
     let program = dir.join("main.loi");
-    let checked_source = source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy().replace('\\', "/"));
+    let checked_source = source.replace(
+        "{LIB}",
+        &repo_root()
+            .join("stdlib")
+            .to_string_lossy()
+            .replace('\\', "/"),
+    );
     fs::write(&program, checked_source).expect("program should be writable");
     let checked = check(&program);
     assert!(
@@ -163,7 +169,13 @@ open flow main
 }}
 "#
     )
-    .replace("{LIB}", &repo_root().join("stdlib").to_string_lossy().replace('\\', "/"));
+    .replace(
+        "{LIB}",
+        &repo_root()
+            .join("stdlib")
+            .to_string_lossy()
+            .replace('\\', "/"),
+    );
     let program = dir.join("main.loi");
     fs::write(&program, source).expect("program should be writable");
     let checked = check(&program);
@@ -271,7 +283,13 @@ open flow main
     let program = dir.join("main.loi");
     fs::write(
         &program,
-        source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy().replace('\\', "/")),
+        source.replace(
+            "{LIB}",
+            &repo_root()
+                .join("stdlib")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        ),
     )
     .expect("program should be writable");
     let checked = check(&program);

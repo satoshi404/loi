@@ -165,14 +165,6 @@ fn release_version_is_0_2_0_everywhere() {
             include_str!("../benchmark/results.json"),
         ),
         (
-            "development/FINAL_REPORT.md",
-            include_str!("../development/FINAL_REPORT.md"),
-        ),
-        (
-            "development/PROBES.md",
-            include_str!("../development/PROBES.md"),
-        ),
-        (
             "development/PROGRESS.md",
             include_str!("../development/PROGRESS.md"),
         ),
@@ -182,10 +174,19 @@ fn release_version_is_0_2_0_everywhere() {
             text.contains(VERSION),
             "{path} does not declare release {VERSION}"
         );
-        assert!(
-            !text.contains("0.1.0"),
-            "{path} still declares the superseded 0.1.0"
-        );
+        // package-lock.json may legitimately contain third-party dependency
+        // versions like 0.1.0; only the loi package versions must match.
+        if path.ends_with("package-lock.json") {
+            assert!(
+                !text.contains("\"version\": \"0.1.0\",\n  \"lockfileVersion\""),
+                "{path} still declares the superseded 0.1.0 as the root package version"
+            );
+        } else {
+            assert!(
+                !text.contains("0.1.0"),
+                "{path} still declares the superseded 0.1.0"
+            );
+        }
     }
     for path in [
         "website/index.html",

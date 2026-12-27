@@ -10,7 +10,7 @@
 //! as a declarative alias for the shape layout flag because it changes ABI.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{OnceLock, Mutex};
+use std::sync::{Mutex, OnceLock};
 
 use crate::ast::*;
 use crate::diagnostic::Diagnostic;
@@ -127,8 +127,18 @@ impl Target {
         let os = std::env::consts::OS.to_string();
         let arch = normalize_arch(std::env::consts::ARCH);
         let target_env = default_target_env(&os);
-        let pointer_width = if cfg!(target_pointer_width = "32") { 32 } else { 64 };
-        Self { os, arch, target_env, pointer_width, triple: String::new() }
+        let pointer_width = if cfg!(target_pointer_width = "32") {
+            32
+        } else {
+            64
+        };
+        Self {
+            os,
+            arch,
+            target_env,
+            pointer_width,
+            triple: String::new(),
+        }
     }
 
     /// Parse a `--target` value. Accepts known triples and the legacy wasm32
@@ -204,7 +214,11 @@ impl Target {
     }
 
     pub fn llvm_triple(&self) -> Option<&str> {
-        if self.triple.is_empty() { None } else { Some(self.triple.as_str()) }
+        if self.triple.is_empty() {
+            None
+        } else {
+            Some(self.triple.as_str())
+        }
     }
 
     pub fn llvm_datalayout(&self) -> Option<&'static str> {
@@ -226,11 +240,17 @@ pub struct CfgSet {
 impl CfgSet {
     /// The host target with no optional features enabled.
     pub fn host() -> Self {
-        Self { target: Target::host(), features: HashSet::new() }
+        Self {
+            target: Target::host(),
+            features: HashSet::new(),
+        }
     }
 
     pub fn for_target(target: Target) -> Self {
-        Self { target, features: HashSet::new() }
+        Self {
+            target,
+            features: HashSet::new(),
+        }
     }
 
     pub fn with_feature(mut self, feature: impl Into<String>) -> Self {
@@ -253,9 +273,15 @@ impl CfgSet {
     }
 
     // Convenience accessors kept for existing call sites.
-    pub fn os(&self) -> &str { &self.target.os }
-    pub fn arch(&self) -> &str { &self.target.arch }
-    pub fn target_env(&self) -> &str { &self.target.target_env }
+    pub fn os(&self) -> &str {
+        &self.target.os
+    }
+    pub fn arch(&self) -> &str {
+        &self.target.arch
+    }
+    pub fn target_env(&self) -> &str {
+        &self.target.target_env
+    }
 }
 
 /// The `@cfg` set for this compiler process.
@@ -696,11 +722,19 @@ pub fn item_attributes(item: &Item) -> &[Attribute] {
 }
 
 fn cfg_attr_is_valid(attr: &Attribute) -> bool {
-    if attr.args.is_empty() { return false; }
+    if attr.args.is_empty() {
+        return false;
+    }
     for arg in &attr.args {
-        let Some(key) = arg.key.as_deref() else { return false; };
-        if !CFG_KEYS.contains(&key) { return false; }
-        if attribute_text(arg).is_none() { return false; }
+        let Some(key) = arg.key.as_deref() else {
+            return false;
+        };
+        if !CFG_KEYS.contains(&key) {
+            return false;
+        }
+        if attribute_text(arg).is_none() {
+            return false;
+        }
     }
     true
 }
@@ -735,7 +769,9 @@ pub fn cfg_allows(attrs: &[Attribute], cfg: &CfgSet) -> bool {
 /// True only when there is a well-formed `@cfg` that is inactive for `cfg`.
 /// Malformed `@cfg` returns false so the declaration stays visible for diagnostics.
 pub fn cfg_is_definitely_inactive(attrs: &[Attribute], cfg: &CfgSet) -> bool {
-    let Some(attr) = find(attrs, "cfg") else { return false; };
+    let Some(attr) = find(attrs, "cfg") else {
+        return false;
+    };
     cfg_attr_is_valid(attr) && !cfg_allows(attrs, cfg)
 }
 
@@ -802,7 +838,9 @@ impl UsageScan<'_> {
             ExprKind::Ident(name) => {
                 names.push(name.clone());
                 if let Some(last) = name.rsplit("::").next() {
-                    if last != name { names.push(last.to_string()); }
+                    if last != name {
+                        names.push(last.to_string());
+                    }
                 }
             }
             ExprKind::Member { base, field } => {

@@ -159,7 +159,9 @@ fn main() {
         Some(value) => match loi::attributes::Target::parse(value) {
             Some(t) => t,
             None => {
-                eprintln!("loi: unknown target '{value}' (supported: wasm32-wasi, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin)");
+                eprintln!(
+                    "loi: unknown target '{value}' (supported: wasm32-wasi, x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-apple-darwin)"
+                );
                 process::exit(2);
             }
         },
@@ -3901,7 +3903,9 @@ fn run_bind(options: &Options) {
             process::exit(2);
         }
         other => {
-            eprintln!("loi: unknown 'bind' subcommand '{other}' (expected 'generate', 'verify' or 'list')");
+            eprintln!(
+                "loi: unknown 'bind' subcommand '{other}' (expected 'generate', 'verify' or 'list')"
+            );
             process::exit(2);
         }
     }
@@ -6408,7 +6412,10 @@ fn collect_extern_flows_from(
         if let loi::Item::Import(import) = &item {
             // Use the same file resolution as the loader so a logical import
             // cannot hide an `extern flow` from the linker diagnostic.
-            if loi::attributes::cfg_is_definitely_inactive(&import.attributes, loi::attributes::active_cfg()) {
+            if loi::attributes::cfg_is_definitely_inactive(
+                &import.attributes,
+                loi::attributes::active_cfg(),
+            ) {
                 continue;
             }
             if let Ok(targets) = loi::imports::resolve_import_with(import, path, lib_dirs) {
@@ -7577,11 +7584,7 @@ fn build_config_hash(
     mix(&mut hash, b"\0");
     mix(&mut hash, &cfg.target.pointer_width.to_le_bytes());
     mix(&mut hash, cfg.target.triple.as_bytes());
-    let mut features = cfg
-        .features
-        .iter()
-        .cloned()
-        .collect::<Vec<_>>();
+    let mut features = cfg.features.iter().cloned().collect::<Vec<_>>();
     features.sort();
     for feature in features {
         mix(&mut hash, b"feature:");
@@ -8712,7 +8715,10 @@ fn semantic_stage_key(fingerprints: &[ModuleFingerprint]) -> String {
     mix(&mut hash, cfg.target.triple.as_bytes());
     let mut feats: Vec<_> = cfg.features.iter().cloned().collect();
     feats.sort();
-    for f in feats { mix(&mut hash, f.as_bytes()); mix(&mut hash, b"\0"); }
+    for f in feats {
+        mix(&mut hash, f.as_bytes());
+        mix(&mut hash, b"\0");
+    }
     // The enabled `@cfg(feature = "...")` names are part of the checker input:
     // they decide which declarations reach name resolution and typing, so a
     // result cached for another feature set would skip the gating.
@@ -8878,7 +8884,10 @@ fn load_module(
     let mut aliases = HashMap::new();
     aliases.insert(module_name(path), id);
     for import in imports {
-        if loi::attributes::cfg_is_definitely_inactive(&import.attributes, loi::attributes::active_cfg()) {
+        if loi::attributes::cfg_is_definitely_inactive(
+            &import.attributes,
+            loi::attributes::active_cfg(),
+        ) {
             continue;
         }
         let targets = match loi::imports::resolve_import_with(&import, path, lib_dirs) {

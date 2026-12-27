@@ -457,18 +457,27 @@ mod tests {
     #[test]
     fn windows_x64_small_aggregates_use_a_single_integer_register() {
         let abi = classify(Arch::X86_64Windows, 8, 8, &[int(0, 4), int(4, 4)]).unwrap();
-        assert_eq!(abi.param, Param::Direct(vec![Piece {
-            offset: 0,
-            size: 8,
-            load: Load::Int(8),
-            call: "i64".to_string(),
-        }]));
+        assert_eq!(
+            abi.param,
+            Param::Direct(vec![Piece {
+                offset: 0,
+                size: 8,
+                load: Load::Int(8),
+                call: "i64".to_string(),
+            }])
+        );
         assert!(matches!(abi.ret, Ret::Piece(_)));
     }
 
     #[test]
     fn windows_x64_large_aggregates_go_by_reference() {
-        let abi = classify(Arch::X86_64Windows, 12, 4, &[int(0, 4), int(4, 4), int(8, 4)]).unwrap();
+        let abi = classify(
+            Arch::X86_64Windows,
+            12,
+            4,
+            &[int(0, 4), int(4, 4), int(8, 4)],
+        )
+        .unwrap();
         assert_eq!(abi.param, Param::Indirect { byval: false });
         assert_eq!(abi.ret, Ret::Indirect);
     }

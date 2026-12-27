@@ -1162,16 +1162,21 @@ flow exchange
             <li><code>std::encoding</code> — <code>base64</code>, <code>json</code>, <code>jsonrpc</code></li>
             <li><code>std::lsp</code> — LSP diagnostics and completion bridge</li>
             <li><code>std::process</code> — process spawning with captured output</li>
-            <li><code>std::os</code> and <code>std::net</code> — POSIX bindings with C shims</li>
+            <li><code>std::os</code> and <code>std::net</code> — POSIX bindings over <code>extern flow</code> + <code>stdlib/ffi_wrap.c</code></li>
             <li><code>std::stdio</code> — deterministic byte I/O on standard streams</li>
             <li><code>std::color</code> — <code>paint</code>, <code>rgb</code>, named colors and styles</li>
+            <li><code>std::bytes</code> — byte-slice helpers: <code>starts_with</code>, <code>ends_with</code>, <code>index_of</code>, <code>eq</code>, <code>clone_bytes</code></li>
+            <li><code>std::encoding</code> — <code>base64</code>, <code>hex</code>, <code>json</code>, <code>jsonrpc</code></li>
+            <li><code>crypto</code> — pure-Loi AES-128 and HMAC-SHA256 (<code>stdlib/crypto/aes.loi</code>, <code>stdlib/crypto/hmac_sha256.loi</code>)</li>
+            <li><code>collections</code> — pure-Loi <code>ByteQueue</code> and <code>IntSet</code> (<code>stdlib/collections/queue.loi</code>, <code>stdlib/collections/intset.loi</code>)</li>
+            <li><code>sha256</code> — pure-Loi SHA-256 (<code>stdlib/sha256.loi</code>)</li>
           </ul>
           <p>
             Every module is pure Loi except <code>os</code>, <code>net</code>, <code>stdio</code>,
             <code>process</code> and <code>lsp</code>, which use <code>extern flow</code>
-            declarations and must be linked with their shims in native/trusted builds.
-            Browser-submitted playground programs never link <code>process_shim.c</code> or
-            <code>lsp_shim.c</code>.
+            declarations backed by the single manual wrapper <code>stdlib/ffi_wrap.c</code>
+            (no per-module <code>*_shim.c</code>). Browser-submitted playground programs never
+            link <code>ffi_wrap.c</code>.
           </p>
         </section>
 

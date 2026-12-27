@@ -16,12 +16,7 @@ const SERVER_SOURCE: &str = include_str!("../examples/lsp_server.loi");
 
 // The server imports stdio, process, os and lsp. Other shims (net, the
 // `os/process` variant) use POSIX-only headers and are not needed here.
-const SERVER_SHIMS: &[&str] = &[
-    "stdio_shim.c",
-    "process_shim.c",
-    "os_shim.c",
-    "lsp_shim.c",
-];
+const SERVER_SHIMS: &[&str] = &["stdio_shim.c", "process_shim.c", "os_shim.c", "lsp_shim.c"];
 
 include!(concat!(env!("OUT_DIR"), "/lib_assets.rs"));
 
@@ -162,10 +157,7 @@ fn build_server(
             .map_err(|error| format!("could not write {}: {error}", target.display()))?;
     }
     // Write the .c files the server links through --c-source.
-    for (name, source) in SHIM_FILES
-        .iter()
-        .filter(|(n, _)| SERVER_SHIMS.contains(n))
-    {
+    for (name, source) in SHIM_FILES.iter().filter(|(n, _)| SERVER_SHIMS.contains(n)) {
         let target = lib.join(name);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;

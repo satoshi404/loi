@@ -35,9 +35,15 @@ impl LlvmTarget {
         let host = crate::attributes::Target::host();
         // Treat an explicit host-equivalent triple as Native so IR stays clean,
         // but keep real cross targets (including different env/os/arch) distinct.
-        if target.os == host.os && target.arch == host.arch && target.target_env == host.target_env && target.pointer_width == host.pointer_width {
+        if target.os == host.os
+            && target.arch == host.arch
+            && target.target_env == host.target_env
+            && target.pointer_width == host.pointer_width
+        {
             // If the user explicitly asked for wasm32, it's not native.
-            if target.is_wasm32() { return Self::Target(target.clone()); }
+            if target.is_wasm32() {
+                return Self::Target(target.clone());
+            }
             return Self::Native;
         }
         if target.is_wasm32() {
@@ -61,23 +67,43 @@ impl LlvmTarget {
 
     fn pointer_width(&self) -> u32 {
         match self {
-            Self::Native => if cfg!(target_pointer_width = "32") { 32 } else { 64 },
+            Self::Native => {
+                if cfg!(target_pointer_width = "32") {
+                    32
+                } else {
+                    64
+                }
+            }
             Self::Target(t) => t.pointer_width,
         }
     }
 
     pub fn size_llvm_ty(&self) -> &'static str {
-        if self.pointer_width() == 32 { "i32" } else { "i64" }
+        if self.pointer_width() == 32 {
+            "i32"
+        } else {
+            "i64"
+        }
     }
     pub fn size_ty(&self) -> Ty {
-        if self.pointer_width() == 32 { Ty::U32 } else { Ty::U64 }
+        if self.pointer_width() == 32 {
+            Ty::U32
+        } else {
+            Ty::U64
+        }
     }
     pub fn size_bits(&self) -> u32 {
         self.pointer_width()
     }
     pub fn long_llvm_ty(&self) -> &'static str {
         // C `long` is 32-bit on Windows (LLP64), even on x86_64.
-        if self.is_windows() { "i32" } else if self.pointer_width() == 32 { "i32" } else { "i64" }
+        if self.is_windows() {
+            "i32"
+        } else if self.pointer_width() == 32 {
+            "i32"
+        } else {
+            "i64"
+        }
     }
     pub fn ptr_int_llvm_ty(&self) -> &'static str {
         self.size_llvm_ty()
@@ -86,7 +112,11 @@ impl LlvmTarget {
         match self {
             Self::Native => None,
             Self::Target(t) => t.llvm_triple().map(|s| s.to_string()).or_else(|| {
-                if t.is_wasm32() { Some("wasm32-unknown-wasi".to_string()) } else { None }
+                if t.is_wasm32() {
+                    Some("wasm32-unknown-wasi".to_string())
+                } else {
+                    None
+                }
             }),
         }
     }
@@ -2052,9 +2082,9 @@ impl<'a> Emitter<'a> {
 
     fn gen_expr(&mut self, expr: &Expr, expected: Option<&Ty>) -> Result<String, String> {
         match &expr.kind {
-            ExprKind::GenericType { .. } => Err(
-                "generic choice variant references are not supported yet".to_string(),
-            ),
+            ExprKind::GenericType { .. } => {
+                Err("generic choice variant references are not supported yet".to_string())
+            }
             ExprKind::Int(text) => {
                 let ty = expected
                     .filter(|ty| ty.is_numeric())
@@ -2465,8 +2495,7 @@ impl<'a> Emitter<'a> {
                         let base_code = self.gen_expr(base, Some(&base_ty))?;
                         let inferred = self.infer(index, Some(&self.size_ty()))?;
                         let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
-                        let index_code =
-                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
                         let element_size = self.element_size(element)?;
                         let pointer = self.fresh("%index.ptr");
                         {
@@ -2491,8 +2520,7 @@ impl<'a> Emitter<'a> {
                             .line(format!("store {llvm} {base_code}, ptr {array_ptr}"));
                         let inferred = self.infer(index, Some(&self.size_ty()))?;
                         let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
-                        let index_code =
-                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
                         let sz = self.size_llvm();
                         let out_of_bounds = self.fresh("%array.oob");
                         self.current.line(format!(
@@ -2864,9 +2892,9 @@ impl<'a> Emitter<'a> {
             "ptr_of" | "slice_ptr" => {
                 // `ptr_of(xs)` / `slice_ptr(xs)` extracts the data pointer
                 // from a `%LoiSlice` (field 0).
-                let arg = args
-                    .first()
-                    .ok_or_else(|| "LLVM backend: 'ptr_of/slice_ptr' requires one argument".to_string())?;
+                let arg = args.first().ok_or_else(|| {
+                    "LLVM backend: 'ptr_of/slice_ptr' requires one argument".to_string()
+                })?;
                 let ty = self.infer(&arg.value, None)?;
                 let Ty::Slice(_element) = &ty else {
                     return Err(format!(
@@ -2875,9 +2903,8 @@ impl<'a> Emitter<'a> {
                 };
                 let slice_code = self.gen_expr(&arg.value, Some(&ty))?;
                 let result = self.fresh("%ptr.of");
-                self.current.line(format!(
-                    "{result} = extractvalue %LoiSlice {slice_code}, 0"
-                ));
+                self.current
+                    .line(format!("{result} = extractvalue %LoiSlice {slice_code}, 0"));
                 Ok(result)
             }
             "deref" => {
@@ -3541,9 +3568,7 @@ impl<'a> Emitter<'a> {
             Ty::Named(name) if self.shapes.contains_key(name) => Ok(llvm_type_name(name)),
             Ty::Choice(name) => Ok(llvm_type_name(name)),
             Ty::Slice(_) => Ok("%LoiSlice".to_string()),
-            Ty::Array(element, size) => {
-                Ok(format!("[{size} x {}]", self.llvm_type(element)?))
-            }
+            Ty::Array(element, size) => Ok(format!("[{size} x {}]", self.llvm_type(element)?)),
             // Callback signatures are checked separately; the LLVM ABI is the
             // same opaque function pointer used by the C11 backend.
             Ty::Callback(_) => Ok("ptr".to_string()),
@@ -5363,8 +5388,7 @@ impl<'a> Emitter<'a> {
                 let right = Self::cmp_fresh(counter, "%cmp.b");
                 out.push(format!("{left} = extractvalue {llvm} %loi_a, {index}"));
                 out.push(format!("{right} = extractvalue {llvm} %loi_b, {index}"));
-                let equal =
-                    self.cmp_value(out, counter, element, false, &left, &right)?;
+                let equal = self.cmp_value(out, counter, element, false, &left, &right)?;
                 accumulated = Some(match accumulated {
                     None => equal,
                     Some(previous) => {
@@ -5562,11 +5586,7 @@ impl<'a> Emitter<'a> {
             out.push(format!("{label}:"));
             let Some(payload_ast) = &variant.ty else {
                 // Two values of the same unit variant are always equal.
-                out.push(format!(
-                    "ret {} {}",
-                    ret_ty,
-                    if ord { "0" } else { "true" }
-                ));
+                out.push(format!("ret {} {}", ret_ty, if ord { "0" } else { "true" }));
                 continue;
             };
             let payload_ty = self.ast_type(payload_ast)?;
@@ -5973,7 +5993,7 @@ impl<'a> Emitter<'a> {
         let len = args.len();
         let slice_data = self.fresh("%varargs.slice.data");
         let slice = self.fresh("%varargs.slice");
-                        if len == 0 {
+        if len == 0 {
             let sz = self.size_llvm();
             self.current.line(format!(
                 "{slice_data} = insertvalue %LoiSlice undef, ptr null, 0"
@@ -6092,9 +6112,9 @@ impl<'a> Emitter<'a> {
 
     fn infer(&self, expr: &Expr, expected: Option<&Ty>) -> Result<Ty, String> {
         match &expr.kind {
-            ExprKind::GenericType { .. } => Err(
-                "generic choice variant references are not supported yet".to_string(),
-            ),
+            ExprKind::GenericType { .. } => {
+                Err("generic choice variant references are not supported yet".to_string())
+            }
             ExprKind::Int(_) => Ok(expected
                 .filter(|ty| ty.is_numeric())
                 .cloned()
@@ -6166,9 +6186,9 @@ impl<'a> Emitter<'a> {
                     )));
                 }
                 if name == "ptr_of" || name == "slice_ptr" {
-                    let arg = args
-                        .first()
-                        .ok_or_else(|| "LLVM backend: 'ptr_of/slice_ptr' requires one argument".to_string())?;
+                    let arg = args.first().ok_or_else(|| {
+                        "LLVM backend: 'ptr_of/slice_ptr' requires one argument".to_string()
+                    })?;
                     let ty = self.infer(&arg.value, None)?;
                     return match ty {
                         Ty::Slice(element) => Ok(Ty::Ptr(element)),
@@ -6397,8 +6417,7 @@ impl<'a> Emitter<'a> {
                         let base_code = self.gen_expr(base, Some(&base_ty))?;
                         let inferred = self.infer(index, Some(&self.size_ty()))?;
                         let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
-                        let index_code =
-                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
                         let element_size = self.element_size(element)?;
                         let pointer = self.fresh("%place.ptr");
                         {
@@ -6414,8 +6433,7 @@ impl<'a> Emitter<'a> {
                         let (base_ptr, _) = self.gen_place(base)?;
                         let inferred = self.infer(index, Some(&self.size_ty()))?;
                         let index_code = self.gen_expr(index, Some(&self.size_ty()))?;
-                        let index_code =
-                            self.coerce(&index_code, &inferred, &self.size_ty())?;
+                        let index_code = self.coerce(&index_code, &inferred, &self.size_ty())?;
                         let sz = self.size_llvm();
                         let out_of_bounds = self.fresh("%array.oob");
                         self.current.line(format!(
@@ -6901,10 +6919,7 @@ done:
     );
     s = s.replace("__SZ__", sz).replace("__LG__", lg);
     if lg == "i32" {
-        s = s.replace(
-            "__NANOS_CONVERT__",
-            "  %nanos = trunc i64 %nanos64 to i32",
-        );
+        s = s.replace("__NANOS_CONVERT__", "  %nanos = trunc i64 %nanos64 to i32");
     } else {
         s = s.replace("__NANOS_CONVERT__", "  %nanos = add i64 %nanos64, 0");
     }

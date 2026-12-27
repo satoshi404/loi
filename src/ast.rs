@@ -987,7 +987,6 @@ pub enum BinaryOp {
     Mod,
 }
 
-
 /// Parse an integer literal text into an `i128`.
 ///
 /// Supports decimal, hexadecimal (`0x`/`0X`) and binary (`0b`/`0B`) prefixes.

@@ -70,6 +70,7 @@ extern void sargs_find(void);
 extern void sargs_isvalid(void);
 extern void sargs_key_at(void);
 extern void sargs_num_args(void);
+extern void sargs_setup(void);
 extern void sargs_shutdown(void);
 extern void sargs_value(void);
 extern void sargs_value_at(void);
@@ -386,6 +387,8 @@ int loi_symbol_check_run(void) {
     (void)&sargs_key_at;
     count += 1;
     (void)&sargs_num_args;
+    count += 1;
+    (void)&sargs_setup;
     count += 1;
     (void)&sargs_shutdown;
     count += 1;

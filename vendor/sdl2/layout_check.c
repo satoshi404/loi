@@ -16,6 +16,16 @@ struct loi_t_SDL_atomic_t {
 _Static_assert(sizeof(loi_t_SDL_atomic_t) == sizeof(struct SDL_atomic_t), "bindgen: layout mismatch for SDL_atomic_t");
 _Static_assert(_Alignof(loi_t_SDL_atomic_t) == _Alignof(struct SDL_atomic_t), "bindgen: alignment mismatch for SDL_atomic_t");
 
+typedef struct loi_t_SDL_Rect loi_t_SDL_Rect;
+struct loi_t_SDL_Rect {
+    int32_t loi_f_x;
+    int32_t loi_f_y;
+    int32_t loi_f_w;
+    int32_t loi_f_h;
+};
+_Static_assert(sizeof(loi_t_SDL_Rect) == sizeof(struct SDL_Rect), "bindgen: layout mismatch for SDL_Rect");
+_Static_assert(_Alignof(loi_t_SDL_Rect) == _Alignof(struct SDL_Rect), "bindgen: alignment mismatch for SDL_Rect");
+
 typedef struct loi_t_SDL_GUID loi_t_SDL_GUID;
 struct loi_t_SDL_GUID {
     uint8_t loi_f_data_0;
@@ -64,16 +74,6 @@ struct loi_t_SDL_DisplayMode {
 _Static_assert(sizeof(loi_t_SDL_DisplayMode) == sizeof(struct SDL_DisplayMode), "bindgen: layout mismatch for SDL_DisplayMode");
 _Static_assert(_Alignof(loi_t_SDL_DisplayMode) == _Alignof(struct SDL_DisplayMode), "bindgen: alignment mismatch for SDL_DisplayMode");
 
-typedef struct loi_t_SDL_Rect loi_t_SDL_Rect;
-struct loi_t_SDL_Rect {
-    int32_t loi_f_x;
-    int32_t loi_f_y;
-    int32_t loi_f_w;
-    int32_t loi_f_h;
-};
-_Static_assert(sizeof(loi_t_SDL_Rect) == sizeof(struct SDL_Rect), "bindgen: layout mismatch for SDL_Rect");
-_Static_assert(_Alignof(loi_t_SDL_Rect) == _Alignof(struct SDL_Rect), "bindgen: alignment mismatch for SDL_Rect");
-
 typedef struct loi_t_SDL_Point loi_t_SDL_Point;
 struct loi_t_SDL_Point {
     int32_t loi_f_x;
@@ -117,6 +117,30 @@ struct loi_t_SDL_version {
 };
 _Static_assert(sizeof(loi_t_SDL_version) == sizeof(struct SDL_version), "bindgen: layout mismatch for SDL_version");
 _Static_assert(_Alignof(loi_t_SDL_version) == _Alignof(struct SDL_version), "bindgen: alignment mismatch for SDL_version");
+
+typedef struct loi_t_SDL_VirtualJoystickDesc loi_t_SDL_VirtualJoystickDesc;
+struct loi_t_SDL_VirtualJoystickDesc {
+    uint16_t loi_f_version;
+    uint16_t loi_f_type;
+    uint16_t loi_f_naxes;
+    uint16_t loi_f_nbuttons;
+    uint16_t loi_f_nhats;
+    uint16_t loi_f_vendor_id;
+    uint16_t loi_f_product_id;
+    uint16_t loi_f_padding;
+    uint32_t loi_f_button_mask;
+    uint32_t loi_f_axis_mask;
+    const char * loi_f_name;
+    void * loi_f_userdata;
+    void (*loi_f_Update)(void *) loi_f_Update;
+    void (*loi_f_SetPlayerIndex)(void *, int) loi_f_SetPlayerIndex;
+    int (*loi_f_Rumble)(void *, Uint16, Uint16) loi_f_Rumble;
+    int (*loi_f_RumbleTriggers)(void *, Uint16, Uint16) loi_f_RumbleTriggers;
+    int (*loi_f_SetLED)(void *, Uint8, Uint8, Uint8) loi_f_SetLED;
+    int (*loi_f_SendEffect)(void *, void *, int) loi_f_SendEffect;
+};
+_Static_assert(sizeof(loi_t_SDL_VirtualJoystickDesc) == sizeof(struct SDL_VirtualJoystickDesc), "bindgen: layout mismatch for SDL_VirtualJoystickDesc");
+_Static_assert(_Alignof(loi_t_SDL_VirtualJoystickDesc) == _Alignof(struct SDL_VirtualJoystickDesc), "bindgen: alignment mismatch for SDL_VirtualJoystickDesc");
 
 typedef struct loi_t_SDL_FRect loi_t_SDL_FRect;
 struct loi_t_SDL_FRect {

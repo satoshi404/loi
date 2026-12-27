@@ -32,6 +32,7 @@ pub mod types;
 
 pub use asm::{generate_asm, generate_asm_from_program};
 pub use ast::*;
+pub use attributes::{CfgSet, Target};
 pub use checker::{
     check, check_expanded, check_expanded_with_warnings_from, check_with_warnings,
     check_with_warnings_from,
@@ -53,7 +54,6 @@ pub use llvm::{
     LlvmTarget, generate_llvm_ir, generate_llvm_ir_with, generate_llvm_ir_with_source,
     generate_llvm_ir_with_source_target, generate_llvm_ir_with_subset, helper_symbols_in_c_sources,
 };
-pub use attributes::{CfgSet, Target};
 pub use lsp_info::{InfoKind, info_json as lsp_info_json};
 pub use monomorphize::{
     instantiation_name, monomorphize, monomorphize_for_check, monomorphize_with_instances,

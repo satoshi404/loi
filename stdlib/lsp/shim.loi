@@ -105,7 +105,7 @@ open flow write_document
                 file
             )
         }
-        _ <- ffi_stdio_fclose(file)
+            mut close_rc: i32 <- ffi_stdio_fclose(file)
         => written as i64
     }
 }
@@ -138,9 +138,9 @@ open flow document_len
             => -1
         }
         unsafe {
-            _ <- ffi_stdio_fseek(file, 0, 2)
+            mut seek_rc: i32 <- ffi_stdio_fseek(file, 0, 2)
             mut len: i64 <- ffi_stdio_ftell(file)
-            _ <- ffi_stdio_fclose(file)
+            mut close_rc: i32 <- ffi_stdio_fclose(file)
             => len
         }
     }
@@ -148,35 +148,39 @@ open flow document_len
 
 /// Read a document into a caller-owned buffer. Returns the full length of the
 /// file (which may exceed `data.len`), or -1 when the file does not exist.
+/// Read a whole file into an owned byte slice. Returns an empty slice when the
+/// file cannot be opened or read.
 open flow read_document
     <- path: [u8]
-    <-> data: [u8]
-    => i64
+    => [u8]
 {
+    mut file_len: i64 <- document_len(path)
+    if file_len <= 0 {
+        mut empty: [u8]
+        alloc(-> empty, u8, 0)
+        => empty
+    }
+    mut data: [u8]
+    alloc(-> data, u8, file_len as u64)
     protect {
         mut c_path: ptr<i8> <- path_to_cstr(path)
-        mut file: ptr<i8> <- ffi_stdio_fopen(c_path, "rb")
-        if ptr_is_null(file as ptr<i8>) {
-            => -1
-        }
+        mut file: ptr<i8> <- ptr_null<i8>()
         unsafe {
-            _ <- ffi_stdio_fseek(file, 0, 2)
-            mut file_len: i64 <- ffi_stdio_ftell(file)
-            _ <- ffi_stdio_fseek(file, 0, 0)
-            mut count: u64 <- file_len as u64
-            if count > data.len as u64 {
-                count = data.len as u64
+            file = ffi_stdio_fopen(c_path, "rb")
+        }
+        if not ptr_is_null(file as ptr<i8>) {
+            if data.len > 0 {
+                unsafe {
+                    mut dummy: u64 <- ffi_stdio_fread(
+                        addr_of(data[0]) as ptr<i8>,
+                        1,
+                        data.len as u64,
+                        file
+                    )
+                }
             }
-            if count > 0 {
-                mut dummy: u64 <- ffi_stdio_fread(
-                    addr_of(data[0]) as ptr<i8>,
-                    1,
-                    count,
-                    file
-                )
-            }
-            _ <- ffi_stdio_fclose(file)
-            => file_len
+            mut close_rc: i32 <- ffi_stdio_fclose(file)
         }
     }
+    => data
 }

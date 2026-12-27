@@ -636,10 +636,14 @@ fn generated_source_map_lines_match_their_annotations() {
     let c_lines: Vec<&str> = c.lines().collect();
     let field = |line: &str, key: &str| -> usize {
         let marker = format!("\"{key}\":");
-        let start = line.find(&marker).unwrap_or_else(|| panic!("missing {key}: {line}"))
+        let start = line
+            .find(&marker)
+            .unwrap_or_else(|| panic!("missing {key}: {line}"))
             + marker.len();
         let rest = &line[start..];
-        let end = rest.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(rest.len());
+        let end = rest
+            .find(|ch: char| !ch.is_ascii_digit())
+            .unwrap_or(rest.len());
         rest[..end].parse().expect("numeric source map field")
     };
     for line in map_content.lines().filter(|line| !line.is_empty()) {

@@ -251,10 +251,7 @@ fn resolve_path(from: &Path, requested: &str) -> PathBuf {
     } else {
         // Keep the importing file's spelling for path imports so existing
         // diagnostics still point at `stdlib/os/time.loi`, not an absolute path.
-        let joined = from
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(path);
+        let joined = from.parent().unwrap_or_else(|| Path::new(".")).join(path);
         normalize_path(&joined)
     }
 }
@@ -550,11 +547,19 @@ fn resolve_logical_root(
             if has_package(&lib, &pkg.name) {
                 return Ok((lib, segments[1..].to_vec()));
             }
-            let Some(parent) = dir.parent() else { break; };
-            if parent == dir { break; }
+            let Some(parent) = dir.parent() else {
+                break;
+            };
+            if parent == dir {
+                break;
+            }
             dir = parent.to_path_buf();
         }
-        return Err(ResolveError::UnknownPackage { name: pkg.name.clone(), span: pkg.span, searched });
+        return Err(ResolveError::UnknownPackage {
+            name: pkg.name.clone(),
+            span: pkg.span,
+            searched,
+        });
     }
     if segments.len() >= 2 && segments[0].name == "stdlib" {
         // Explicit stdlib root alias.
@@ -567,16 +572,28 @@ fn resolve_logical_root(
             if has_package(&lib, &pkg.name) {
                 return Ok((lib, segments[1..].to_vec()));
             }
-            let Some(parent) = dir.parent() else { break; };
-            if parent == dir { break; }
+            let Some(parent) = dir.parent() else {
+                break;
+            };
+            if parent == dir {
+                break;
+            }
             dir = parent.to_path_buf();
         }
         // fall back to extra roots
         for root in extra_roots {
-            if !searched.contains(root) { searched.push(root.clone()); }
-            if has_package(root, &pkg.name) { return Ok((root.clone(), segments[1..].to_vec())); }
+            if !searched.contains(root) {
+                searched.push(root.clone());
+            }
+            if has_package(root, &pkg.name) {
+                return Ok((root.clone(), segments[1..].to_vec()));
+            }
         }
-        return Err(ResolveError::UnknownPackage { name: pkg.name.clone(), span: pkg.span, searched });
+        return Err(ResolveError::UnknownPackage {
+            name: pkg.name.clone(),
+            span: pkg.span,
+            searched,
+        });
     }
     let root = find_library_root(from, &segments[0], extra_roots)?;
     Ok((root, segments.to_vec()))

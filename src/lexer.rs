@@ -755,8 +755,12 @@ mod tests {
     #[test]
     fn rejects_unexpected_character() {
         // Use a character that is not valid in Loi (e.g., '#')
-        let error = tokenize("mut x: i32
-#", "sample.loi").unwrap_err();
+        let error = tokenize(
+            "mut x: i32
+#",
+            "sample.loi",
+        )
+        .unwrap_err();
         assert_eq!((error.line, error.column), (2, 1));
         assert!(error.to_string().contains("sample.loi:2:1"));
     }

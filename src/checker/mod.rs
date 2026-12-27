@@ -764,9 +764,19 @@ impl Checker {
 
         // Classify intrinsics as I/O or allocating so that `pure flow` rejects
         // them, matching the declared effect of the equivalent stdlib flow.
-        for name in ["print", "eprint", "panic", "print_int", "print_float",
-                     "read_file", "write_file", "read_stdin", "read_line",
-                     "clock_time", "sleep_ms"] {
+        for name in [
+            "print",
+            "eprint",
+            "panic",
+            "print_int",
+            "print_float",
+            "read_file",
+            "write_file",
+            "read_stdin",
+            "read_line",
+            "clock_time",
+            "sleep_ms",
+        ] {
             if let Some(sig) = self.functions.get_mut(name) {
                 sig.io = true;
             }
@@ -2006,8 +2016,7 @@ impl Checker {
                         // Contracts are transitive: a helper cannot hide the
                         // `protect`/`unsafe` requirements of what it calls.
                         next.requires_protect |= callee_summary.requires_protect;
-                        next.requires_comptime_protect |=
-                            callee_summary.requires_comptime_protect;
+                        next.requires_comptime_protect |= callee_summary.requires_comptime_protect;
                         next.requires_unsafe |= callee_summary.requires_unsafe;
                     }
                 }
@@ -4146,8 +4155,13 @@ impl Checker {
         // checked here instead of being registered with a fixed signature.
         if matches!(
             name.as_str(),
-            "addr_of" | "deref" | "ptr_offset" | "ptr_is_null" | "ptr_null"
-                | "ptr_of" | "slice_ptr"
+            "addr_of"
+                | "deref"
+                | "ptr_offset"
+                | "ptr_is_null"
+                | "ptr_null"
+                | "ptr_of"
+                | "slice_ptr"
         ) {
             return self.check_pointer_call(name, type_args, args, span);
         }
@@ -4291,8 +4305,8 @@ impl Checker {
             || summary.is_some_and(|summary| summary.requires_protect);
         let requires_comptime_protect = signature.comptime_protect
             || summary.is_some_and(|summary| summary.requires_comptime_protect);
-        let requires_unsafe = signature.unsafe_
-            || summary.is_some_and(|summary| summary.requires_unsafe);
+        let requires_unsafe =
+            signature.unsafe_ || summary.is_some_and(|summary| summary.requires_unsafe);
         if requires_protect
             && self.current_protect_region().is_none()
             && self.protect_grant_depth == 0
@@ -6799,27 +6813,50 @@ impl Checker {
                             attr.span,
                         ));
                     } else {
-                        for issue in crate::attributes::validate(std::slice::from_ref(attr), AttrTarget::Flow) {
+                        for issue in crate::attributes::validate(
+                            std::slice::from_ref(attr),
+                            AttrTarget::Flow,
+                        ) {
                             // validate() will complain about wrong target; validate cfg manually.
                             let _ = issue;
                         }
                         // manual cfg validation (reuse validate_cfg logic via validate on a fake flow is wrong)
                         // so just check unknown keys/shape directly:
                         if attr.args.is_empty() {
-                            self.diagnostics.push(Diagnostic::error("'@cfg' needs at least one condition".to_string(), attr.span));
+                            self.diagnostics.push(Diagnostic::error(
+                                "'@cfg' needs at least one condition".to_string(),
+                                attr.span,
+                            ));
                         }
                         for arg in &attr.args {
                             let Some(key) = arg.key.as_deref() else {
-                                self.diagnostics.push(Diagnostic::error("'@cfg' conditions must be named, e.g. os = \"linux\"".to_string(), arg.span));
+                                self.diagnostics.push(Diagnostic::error(
+                                    "'@cfg' conditions must be named, e.g. os = \"linux\""
+                                        .to_string(),
+                                    arg.span,
+                                ));
                                 continue;
                             };
-                            if !["os","arch","feature","target_env"].contains(&key) {
-                                self.diagnostics.push(Diagnostic::error(format!("unknown '@cfg' key '{key}'"), arg.span).with_help("valid keys: os, arch, feature, target_env"));
+                            if !["os", "arch", "feature", "target_env"].contains(&key) {
+                                self.diagnostics.push(
+                                    Diagnostic::error(
+                                        format!("unknown '@cfg' key '{key}'"),
+                                        arg.span,
+                                    )
+                                    .with_help("valid keys: os, arch, feature, target_env"),
+                                );
                                 continue;
                             }
-                            let ok = matches!(&arg.value, crate::ast::AttributeValue::String(_) | crate::ast::AttributeValue::Identifier(_));
+                            let ok = matches!(
+                                &arg.value,
+                                crate::ast::AttributeValue::String(_)
+                                    | crate::ast::AttributeValue::Identifier(_)
+                            );
                             if !ok {
-                                self.diagnostics.push(Diagnostic::error(format!("'@cfg' key '{key}' expects a string or identifier"), arg.span));
+                                self.diagnostics.push(Diagnostic::error(
+                                    format!("'@cfg' key '{key}' expects a string or identifier"),
+                                    arg.span,
+                                ));
                             }
                         }
                     }

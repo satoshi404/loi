@@ -54,11 +54,7 @@ fn assert_build(dir: &Path, source: &str, args: &[&str]) {
         .current_dir(dir)
         .output()
         .expect("loi should run");
-    assert!(
-        output.status.success(),
-        "build failed: {}",
-        stderr(&output)
-    );
+    assert!(output.status.success(), "build failed: {}", stderr(&output));
 }
 
 #[test]
@@ -148,8 +144,16 @@ open flow main
 "#,
     );
 
-    let shim = repo_lib().join("process_shim.c").to_str().unwrap().to_string();
-    assert_build(&dir, "main.loi", &["-o", "app", "--c-source", &shim, "--c-source", &shim]);
+    let shim = repo_lib()
+        .join("process_shim.c")
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert_build(
+        &dir,
+        "main.loi",
+        &["-o", "app", "--c-source", &shim, "--c-source", &shim],
+    );
 
     let run = Command::new(dir.join("app"))
         .output()

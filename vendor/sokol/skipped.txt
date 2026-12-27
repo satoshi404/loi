@@ -1,8 +1,8 @@
 Declarations skipped by tools/bindgen/bindgen.py
 Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\sokol\bindings.json
-Functions bound: 251
+Functions bound: 252
 Constants bound: 1398
 Shapes bound: 162
-Opaque handles bound: 1
+Opaque handles bound: 2
 
-sargs_setup: parameter 'desc' points to unsafe record 'struct sargs_desc'
+(none)

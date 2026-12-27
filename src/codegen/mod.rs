@@ -1337,12 +1337,7 @@ impl ComparisonEnv for Generator<'_> {
         self.choices.get(name).map(|decl| {
             decl.variants
                 .iter()
-                .filter_map(|variant| {
-                    variant
-                        .ty
-                        .as_ref()
-                        .map(|ty| self.resolve_type(ty))
-                })
+                .filter_map(|variant| variant.ty.as_ref().map(|ty| self.resolve_type(ty)))
                 .collect()
         })
     }
@@ -2000,10 +1995,11 @@ impl<'a> Generator<'a> {
         let mut steps = Vec::new();
         let mut values = Vec::new();
         for (index, arg) in args.iter().enumerate() {
-            let (direction, expected, c_pass) = params
-                .get(index)
-                .cloned()
-                .unwrap_or((arg.direction, Ty::Error, None));
+            let (direction, expected, c_pass) =
+                params
+                    .get(index)
+                    .cloned()
+                    .unwrap_or((arg.direction, Ty::Error, None));
             if direction == Direction::In {
                 let (mut arg_steps, value) =
                     self.ordered_expr(&arg.value, Some(&expected), snapshot);
@@ -2432,7 +2428,13 @@ impl<'a> Generator<'a> {
                 .iter()
                 .map(|name| TypeDecl::Choice(name.clone())),
         );
-        decls.extend(self.array_types.borrow().iter().cloned().map(TypeDecl::Array));
+        decls.extend(
+            self.array_types
+                .borrow()
+                .iter()
+                .cloned()
+                .map(TypeDecl::Array),
+        );
         for decl in &decls {
             self.visit_type_decl(decl, &mut state, &mut order)?;
         }
@@ -2484,16 +2486,14 @@ impl<'a> Generator<'a> {
                     }
                 }
             }
-            TypeDecl::Array(Ty::Array(element, _)) => {
-                match &**element {
-                    Ty::Array(_, _) => dependencies.push(TypeDecl::Array((**element).clone())),
-                    Ty::Named(name) if self.interfaces.contains_key(name) => {
-                        dependencies.push(TypeDecl::Shape(name.clone()));
-                    }
-                    Ty::Choice(name) => dependencies.push(TypeDecl::Choice(name.clone())),
-                    _ => {}
+            TypeDecl::Array(Ty::Array(element, _)) => match &**element {
+                Ty::Array(_, _) => dependencies.push(TypeDecl::Array((**element).clone())),
+                Ty::Named(name) if self.interfaces.contains_key(name) => {
+                    dependencies.push(TypeDecl::Shape(name.clone()));
                 }
-            }
+                Ty::Choice(name) => dependencies.push(TypeDecl::Choice(name.clone())),
+                _ => {}
+            },
             TypeDecl::Array(_) => {}
         }
         dependencies
@@ -2661,7 +2661,7 @@ impl<'a> Generator<'a> {
                     body.push_str(&format!(
                         "    {element_c}* loi_out = ({element_c}*)loi_result.data;\n"
                     ));
-                    body.push_str("    for (size_t loi_i = 0; loi_i < " );
+                    body.push_str("    for (size_t loi_i = 0; loi_i < ");
                     body.push_str(&size.to_string());
                     body.push_str("; ++loi_i) {\n");
                     body.push_str(&format!("        loi_out[loi_i] = {element_helper}(loi_in[loi_i], loi_line, loi_column);\n"));
@@ -2906,23 +2906,23 @@ impl<'a> Generator<'a> {
                 }
             }
             Ty::Choice(choice) => {
-                let variants = self
-                    .choices
-                    .get(choice)
-                    .map(|decl| {
-                        // Keep the declaration index in the tag: skipping unit
-                        // variants must not shift later `case` labels.
-                        decl.variants
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(index, variant)| {
-                                variant.ty.as_ref().map(|ty| {
-                                    (index, variant.name.clone(), self.resolve_type(ty))
+                let variants =
+                    self.choices
+                        .get(choice)
+                        .map(|decl| {
+                            // Keep the declaration index in the tag: skipping unit
+                            // variants must not shift later `case` labels.
+                            decl.variants
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(index, variant)| {
+                                    variant.ty.as_ref().map(|ty| {
+                                        (index, variant.name.clone(), self.resolve_type(ty))
+                                    })
                                 })
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default();
+                                .collect::<Vec<_>>()
+                        })
+                        .unwrap_or_default();
                 if ord {
                     body.push_str("    if (loi_a.loi_f_tag != loi_b.loi_f_tag) {\n");
                     body.push_str("        return (loi_a.loi_f_tag > loi_b.loi_f_tag) - (loi_a.loi_f_tag < loi_b.loi_f_tag);\n");

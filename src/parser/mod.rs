@@ -395,7 +395,12 @@ impl Parser {
         }
     }
 
-    fn parse_import(&mut self, start: Span, public: bool, attributes: Vec<Attribute>) -> ParseResult<Item> {
+    fn parse_import(
+        &mut self,
+        start: Span,
+        public: bool,
+        attributes: Vec<Attribute>,
+    ) -> ParseResult<Item> {
         self.expect(TokenKind::Import, "'import'")?;
         let kind = if self.at(TokenKind::String) {
             let path = self.expect(TokenKind::String, "an import path string")?;
@@ -972,9 +977,7 @@ impl Parser {
                     if let WithValue::String(s) = &attr.value {
                         c_pass = Some(s.clone());
                     } else {
-                        return Err(self.error_current(
-                            "c_pass expects a string value".to_string(),
-                        ));
+                        return Err(self.error_current("c_pass expects a string value".to_string()));
                     }
                 }
             }
@@ -2598,4 +2601,3 @@ fn const_int(expr: &Expr) -> Option<i128> {
         _ => None,
     }
 }
-

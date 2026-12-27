@@ -1,43 +1,27 @@
 Declarations skipped by tools/bindgen/bindgen.py
 Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\sdl2\bindings.json
-Functions bound: 577
+Functions bound: 684
 Constants bound: 1145
-Shapes bound: 12
-Opaque handles bound: 25
+Shapes bound: 13
+Opaque handles bound: 30
 
-SDL_AddTimer: parameter 'callback' callback has unsupported return type 'Uint32'
 SDL_AtomicCAS: returns unsupported type 'SDL_bool'
 SDL_AtomicCASPtr: returns unsupported type 'SDL_bool'
 SDL_AtomicGetPtr: parameter 'a' is a pointer-to-pointer
 SDL_AtomicSetPtr: parameter 'a' is a pointer-to-pointer
 SDL_AtomicTryLock: returns unsupported type 'SDL_bool'
-SDL_BuildAudioCVT: parameter 'cvt' points to unsafe record 'struct SDL_AudioCVT'
 SDL_CaptureMouse: parameter 'enabled' has unsupported type 'SDL_bool'
-SDL_ConvertAudio: parameter 'cvt' points to unsafe record 'struct SDL_AudioCVT'
-SDL_ConvertSurface: parameter 'src' points to unsafe record 'struct SDL_Surface'
-SDL_ConvertSurfaceFormat: parameter 'src' points to unsafe record 'struct SDL_Surface'
-SDL_CreateColorCursor: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_CreateSoftwareRenderer: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_CreateTextureFromSurface: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_CreateThread: parameter 'pfnBeginThread' callback has unsupported return type 'uintptr_t ( *)(void *, unsigned int, unsigned int'
 SDL_CreateThreadWithStackSize: parameter 'pfnBeginThread' callback has unsupported return type 'uintptr_t ( *)(void *, unsigned int, unsigned int'
 SDL_CreateWindowAndRenderer: parameter 'window' is a pointer-to-pointer
 SDL_DXGIGetOutputInfo: returns unsupported type 'SDL_bool'
-SDL_DuplicateSurface: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_EncloseFPoints: returns unsupported type 'SDL_bool'
 SDL_EnclosePoints: returns unsupported type 'SDL_bool'
 SDL_Error: parameter 'code' has unsupported type 'SDL_errorcode'
 SDL_FRectEmpty: static or inline function
 SDL_FRectEquals: static or inline function
 SDL_FRectEqualsEpsilon: static or inline function
-SDL_FillRect: parameter 'dst' points to unsafe record 'struct SDL_Surface'
-SDL_FillRects: parameter 'dst' points to unsafe record 'struct SDL_Surface'
-SDL_FreeFormat: parameter 'format' points to unsafe record 'struct SDL_PixelFormat'
-SDL_FreePalette: parameter 'palette' points to unsafe record 'struct SDL_Palette'
-SDL_FreeRW: parameter 'area' points to unsafe record 'struct SDL_RWops'
-SDL_FreeSurface: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_GL_ExtensionSupported: returns unsupported type 'SDL_bool'
-SDL_GameControllerAddMappingsFromRW: parameter 'rw' points to unsafe record 'struct SDL_RWops'
 SDL_GameControllerGetAttached: returns unsupported type 'SDL_bool'
 SDL_GameControllerGetBindForAxis: returns unsafe record 'struct SDL_GameControllerButtonBind' by value
 SDL_GameControllerGetBindForButton: returns unsafe record 'struct SDL_GameControllerButtonBind' by value
@@ -48,46 +32,26 @@ SDL_GameControllerHasRumble: returns unsupported type 'SDL_bool'
 SDL_GameControllerHasRumbleTriggers: returns unsupported type 'SDL_bool'
 SDL_GameControllerHasSensor: returns unsupported type 'SDL_bool'
 SDL_GameControllerIsSensorEnabled: returns unsupported type 'SDL_bool'
-SDL_GameControllerMapping: returns unsupported pointer type 'char *'
-SDL_GameControllerMappingForDeviceIndex: returns unsupported pointer type 'char *'
-SDL_GameControllerMappingForGUID: returns unsupported pointer type 'char *'
-SDL_GameControllerMappingForIndex: returns unsupported pointer type 'char *'
 SDL_GameControllerSetSensorEnabled: parameter 'enabled' has unsupported type 'SDL_bool'
 SDL_GetAssertionHandler: returns a function pointer
 SDL_GetAudioDeviceStatus: returns unsupported type 'SDL_AudioStatus'
 SDL_GetAudioStatus: returns unsupported type 'SDL_AudioStatus'
-SDL_GetBasePath: returns unsupported pointer type 'char *'
-SDL_GetClipRect: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_GetClipboardText: returns unsupported pointer type 'char *'
 SDL_GetClosestDisplayMode: returns a pointer to record 'struct SDL_DisplayMode'
-SDL_GetColorKey: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_GetDefaultAssertionHandler: returns a function pointer
 SDL_GetDefaultAudioInfo: parameter 'name' is a pointer-to-pointer
-SDL_GetErrorMsg: returns unsupported pointer type 'char *'
 SDL_GetEventFilter: returns unsupported type 'SDL_bool'
 SDL_GetHintBoolean: returns unsupported type 'SDL_bool'
 SDL_GetKeyboardState: returns unsupported pointer type 'const Uint8 *'
 SDL_GetMemoryFunctions: parameter 'malloc_func' has unsupported pointer type 'SDL_malloc_func *'
 SDL_GetOriginalMemoryFunctions: parameter 'malloc_func' has unsupported pointer type 'SDL_malloc_func *'
-SDL_GetPrefPath: returns unsupported pointer type 'char *'
 SDL_GetPreferredLocales: returns a pointer to record 'struct SDL_Locale'
-SDL_GetPrimarySelectionText: returns unsupported pointer type 'char *'
-SDL_GetRGB: parameter 'format' points to unsafe record 'struct SDL_PixelFormat'
-SDL_GetRGBA: parameter 'format' points to unsafe record 'struct SDL_PixelFormat'
 SDL_GetRelativeMouseMode: returns unsupported type 'SDL_bool'
-SDL_GetShapedWindowMode: parameter 'shape_mode' points to unsafe record 'struct SDL_WindowShapeMode'
-SDL_GetSurfaceAlphaMod: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_GetSurfaceBlendMode: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_GetSurfaceColorMod: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_GetTouchDeviceType: returns unsupported type 'SDL_TouchDeviceType'
 SDL_GetTouchFinger: returns a pointer to record 'struct SDL_Finger'
 SDL_GetWindowGrab: returns unsupported type 'SDL_bool'
 SDL_GetWindowKeyboardGrab: returns unsupported type 'SDL_bool'
 SDL_GetWindowMouseGrab: returns unsupported type 'SDL_bool'
 SDL_GetWindowMouseRect: returns a pointer to record 'struct SDL_Rect'
-SDL_HapticEffectSupported: parameter 'effect' points to unsafe record 'struct SDL_HapticEffect'
-SDL_HapticNewEffect: parameter 'effect' points to unsafe record 'struct SDL_HapticEffect'
-SDL_HapticUpdateEffect: parameter 'data' points to unsafe record 'struct SDL_HapticEffect'
 SDL_Has3DNow: returns unsupported type 'SDL_bool'
 SDL_HasARMSIMD: returns unsupported type 'SDL_bool'
 SDL_HasAVX2: returns unsupported type 'SDL_bool'
@@ -126,7 +90,6 @@ SDL_IsTablet: returns unsupported type 'SDL_bool'
 SDL_IsTextInputActive: returns unsupported type 'SDL_bool'
 SDL_IsTextInputShown: returns unsupported type 'SDL_bool'
 SDL_JoystickAttachVirtual: parameter 'type' has unsupported type 'SDL_JoystickType'
-SDL_JoystickAttachVirtualEx: parameter 'desc' points to unsafe record 'struct SDL_VirtualJoystickDesc'
 SDL_JoystickCurrentPowerLevel: returns unsupported type 'SDL_JoystickPowerLevel'
 SDL_JoystickGetAttached: returns unsupported type 'SDL_bool'
 SDL_JoystickGetAxisInitialState: returns unsupported type 'SDL_bool'
@@ -136,11 +99,7 @@ SDL_JoystickHasLED: returns unsupported type 'SDL_bool'
 SDL_JoystickHasRumble: returns unsupported type 'SDL_bool'
 SDL_JoystickHasRumbleTriggers: returns unsupported type 'SDL_bool'
 SDL_JoystickIsVirtual: returns unsupported type 'SDL_bool'
-SDL_LoadBMP_RW: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_LoadDollarTemplates: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_LoadFile_RW: parameter 'src' points to unsafe record 'struct SDL_RWops'
 SDL_LoadWAV_RW: returns a pointer to record 'struct SDL_AudioSpec'
-SDL_LockSurface: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_LockTexture: parameter 'pixels' is a pointer-to-pointer
 SDL_LockTextureToSurface: parameter 'surface' is a pointer-to-pointer
 SDL_Log: variadic function
@@ -153,30 +112,10 @@ SDL_LogMessage: variadic function
 SDL_LogMessageV: parameter 'ap' has unsupported type 'va_list'
 SDL_LogVerbose: variadic function
 SDL_LogWarn: variadic function
-SDL_LowerBlit: parameter 'src' points to unsafe record 'struct SDL_Surface'
-SDL_LowerBlitScaled: parameter 'src' points to unsafe record 'struct SDL_Surface'
-SDL_MapRGB: parameter 'format' points to unsafe record 'struct SDL_PixelFormat'
-SDL_MapRGBA: parameter 'format' points to unsafe record 'struct SDL_PixelFormat'
-SDL_PeepEvents: parameter 'events' points to unsafe record 'struct SDL_Event'
 SDL_PixelFormatEnumToMasks: returns unsupported type 'SDL_bool'
 SDL_PointInFRect: static or inline function
 SDL_PointInRect: static or inline function
-SDL_PollEvent: parameter 'event' points to unsafe record 'struct SDL_Event'
-SDL_PushEvent: parameter 'event' points to unsafe record 'struct SDL_Event'
 SDL_RWFromFP: parameter 'fp' has unsupported pointer type 'FILE *'
-SDL_RWclose: parameter 'context' points to unsafe record 'struct SDL_RWops'
-SDL_RWread: parameter 'context' points to unsafe record 'struct SDL_RWops'
-SDL_RWseek: parameter 'context' points to unsafe record 'struct SDL_RWops'
-SDL_RWsize: parameter 'context' points to unsafe record 'struct SDL_RWops'
-SDL_RWtell: parameter 'context' points to unsafe record 'struct SDL_RWops'
-SDL_RWwrite: parameter 'context' points to unsafe record 'struct SDL_RWops'
-SDL_ReadBE16: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_ReadBE32: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_ReadBE64: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_ReadLE16: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_ReadLE32: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_ReadLE64: parameter 'src' points to unsafe record 'struct SDL_RWops'
-SDL_ReadU8: parameter 'src' points to unsafe record 'struct SDL_RWops'
 SDL_RectEmpty: static or inline function
 SDL_RectEquals: static or inline function
 SDL_RemoveTimer: returns unsupported type 'SDL_bool'
@@ -186,62 +125,27 @@ SDL_RenderSetIntegerScale: parameter 'enable' has unsupported type 'SDL_bool'
 SDL_RenderTargetSupported: returns unsupported type 'SDL_bool'
 SDL_ReportAssertion: returns unsupported type 'SDL_AssertState'
 SDL_ResetHint: returns unsupported type 'SDL_bool'
-SDL_SaveAllDollarTemplates: parameter 'dst' points to unsafe record 'struct SDL_RWops'
-SDL_SaveBMP_RW: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_SaveDollarTemplate: parameter 'dst' points to unsafe record 'struct SDL_RWops'
 SDL_SetAssertionHandler: parameter 'handler' callback has unsupported return type 'SDL_AssertState'
 SDL_SetClipRect: returns unsupported type 'SDL_bool'
-SDL_SetColorKey: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_SetError: variadic function
 SDL_SetHint: returns unsupported type 'SDL_bool'
 SDL_SetHintWithPriority: returns unsupported type 'SDL_bool'
-SDL_SetPaletteColors: parameter 'palette' points to unsafe record 'struct SDL_Palette'
-SDL_SetPixelFormatPalette: parameter 'format' points to unsafe record 'struct SDL_PixelFormat'
 SDL_SetRelativeMouseMode: parameter 'enabled' has unsupported type 'SDL_bool'
-SDL_SetSurfaceAlphaMod: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_SetSurfaceBlendMode: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_SetSurfaceColorMod: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_SetSurfacePalette: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_SetSurfaceRLE: parameter 'surface' points to unsafe record 'struct SDL_Surface'
 SDL_SetWindowAlwaysOnTop: parameter 'on_top' has unsupported type 'SDL_bool'
 SDL_SetWindowBordered: parameter 'bordered' has unsupported type 'SDL_bool'
 SDL_SetWindowGrab: parameter 'grabbed' has unsupported type 'SDL_bool'
-SDL_SetWindowIcon: parameter 'icon' points to unsafe record 'struct SDL_Surface'
 SDL_SetWindowKeyboardGrab: parameter 'grabbed' has unsupported type 'SDL_bool'
 SDL_SetWindowMouseGrab: parameter 'grabbed' has unsupported type 'SDL_bool'
 SDL_SetWindowResizable: parameter 'resizable' has unsupported type 'SDL_bool'
-SDL_SetWindowShape: parameter 'shape' points to unsafe record 'struct SDL_Surface'
-SDL_SetWindowsMessageHook: parameter 'callback' callback has unsupported param type 'Uint64'
-SDL_ShowMessageBox: parameter 'messageboxdata' points to unsafe record 'struct SDL_MessageBoxData'
-SDL_SoftStretch: parameter 'src' points to unsafe record 'struct SDL_Surface'
-SDL_SoftStretchLinear: parameter 'src' points to unsafe record 'struct SDL_Surface'
 SDL_SwapFloat: static or inline function
-SDL_UnlockSurface: parameter 'surface' points to unsafe record 'struct SDL_Surface'
-SDL_UpperBlit: parameter 'src' points to unsafe record 'struct SDL_Surface'
-SDL_UpperBlitScaled: parameter 'src' points to unsafe record 'struct SDL_Surface'
-SDL_WaitEvent: parameter 'event' points to unsafe record 'struct SDL_Event'
-SDL_WaitEventTimeout: parameter 'event' points to unsafe record 'struct SDL_Event'
-SDL_WriteBE16: parameter 'dst' points to unsafe record 'struct SDL_RWops'
-SDL_WriteBE32: parameter 'dst' points to unsafe record 'struct SDL_RWops'
-SDL_WriteBE64: parameter 'dst' points to unsafe record 'struct SDL_RWops'
-SDL_WriteLE16: parameter 'dst' points to unsafe record 'struct SDL_RWops'
-SDL_WriteLE32: parameter 'dst' points to unsafe record 'struct SDL_RWops'
-SDL_WriteLE64: parameter 'dst' points to unsafe record 'struct SDL_RWops'
-SDL_WriteU8: parameter 'dst' points to unsafe record 'struct SDL_RWops'
 SDL_asprintf: variadic function
-SDL_getenv: returns unsupported pointer type 'char *'
 SDL_hid_ble_scan: parameter 'active' has unsupported type 'SDL_bool'
-SDL_hid_free_enumeration: parameter 'devs' points to unsafe record 'struct SDL_hid_device_info'
 SDL_hid_get_indexed_string: parameter 'string' has unsupported pointer type 'wchar_t *'
 SDL_hid_get_manufacturer_string: parameter 'string' has unsupported pointer type 'wchar_t *'
 SDL_hid_get_product_string: parameter 'string' has unsupported pointer type 'wchar_t *'
 SDL_hid_get_serial_number_string: parameter 'string' has unsupported pointer type 'wchar_t *'
 SDL_hid_open: parameter 'serial_number' has unsupported pointer type 'const wchar_t *'
 SDL_iconv: parameter 'inbuf' is a pointer-to-pointer
-SDL_iconv_string: returns unsupported pointer type 'char *'
-SDL_itoa: returns unsupported pointer type 'char *'
-SDL_lltoa: returns unsupported pointer type 'char *'
-SDL_ltoa: returns unsupported pointer type 'char *'
 SDL_main: entry point
 SDL_memcpy4: static or inline function
 SDL_memset4: static or inline function
@@ -249,23 +153,12 @@ SDL_size_add_overflow: static or inline function
 SDL_size_mul_overflow: static or inline function
 SDL_snprintf: variadic function
 SDL_sscanf: variadic function
-SDL_strcasestr: returns unsupported pointer type 'char *'
-SDL_strchr: returns unsupported pointer type 'char *'
-SDL_strdup: returns unsupported pointer type 'char *'
-SDL_strlwr: returns unsupported pointer type 'char *'
-SDL_strrchr: returns unsupported pointer type 'char *'
-SDL_strrev: returns unsupported pointer type 'char *'
-SDL_strstr: returns unsupported pointer type 'char *'
 SDL_strtod: parameter 'endp' is a pointer-to-pointer
-SDL_strtokr: returns unsupported pointer type 'char *'
+SDL_strtokr: parameter 'saveptr' is a pointer-to-pointer
 SDL_strtol: parameter 'endp' is a pointer-to-pointer
 SDL_strtoll: parameter 'endp' is a pointer-to-pointer
 SDL_strtoul: parameter 'endp' is a pointer-to-pointer
 SDL_strtoull: parameter 'endp' is a pointer-to-pointer
-SDL_strupr: returns unsupported pointer type 'char *'
-SDL_uitoa: returns unsupported pointer type 'char *'
-SDL_ulltoa: returns unsupported pointer type 'char *'
-SDL_ultoa: returns unsupported pointer type 'char *'
 SDL_vasprintf: parameter 'strp' is a pointer-to-pointer
 SDL_vsnprintf: parameter 'ap' has unsupported type 'va_list'
 SDL_vsscanf: parameter 'ap' has unsupported type 'va_list'
@@ -335,39 +228,6 @@ _vsprintf_p_l: static or inline function
 _vsprintf_s_l: static or inline function
 _vsscanf_l: static or inline function
 _vsscanf_s_l: static or inline function
-field: parameter 'field' callback has unsupported param type 'Uint16'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
-field: parameter 'field' callback has unsupported return type 'Sint64'
 fprintf_s: static or inline function
 fscanf_s: static or inline function
 macro SDL_AUDIOCVT_PACKED: unsupported token near ''

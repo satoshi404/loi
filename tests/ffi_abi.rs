@@ -761,7 +761,10 @@ open flow main
         String::from_utf8_lossy(&llvm_out)
     );
 
-    assert_eq!(c11_out, llvm_out, "ptr_ptr_param: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, llvm_out,
+        "ptr_ptr_param: C11 and LLVM output differ"
+    );
     assert_eq!(
         c11_out, c_out,
         "ptr_ptr_param: Loi and C reference output differ"
@@ -849,7 +852,10 @@ open flow main
         String::from_utf8_lossy(&llvm_out)
     );
 
-    assert_eq!(c11_out, llvm_out, "out_inout_extern_flow: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, llvm_out,
+        "out_inout_extern_flow: C11 and LLVM output differ"
+    );
     assert_eq!(
         c11_out, c_out,
         "out_inout_extern_flow: Loi and C reference output differ"
@@ -933,7 +939,10 @@ open flow main
         String::from_utf8_lossy(&llvm_out)
     );
 
-    assert_eq!(c11_out, llvm_out, "ptr_of_slice: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, llvm_out,
+        "ptr_of_slice: C11 and LLVM output differ"
+    );
     assert_eq!(
         c11_out, c_out,
         "ptr_of_slice: Loi and C reference output differ"
