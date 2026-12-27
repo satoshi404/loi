@@ -1,0 +1,30 @@
+{
+  "schema": 2,
+  "package": "zlib",
+  "module": "zlib",
+  "headers": ["zlib.h"],
+  "include_dirs": ["C:/msys64/ucrt64/include"],
+  "defines": [],
+  "prefixes": [],
+  "clang_flags": [],
+  "cc_flags": [],
+  "source": {
+    "kind": "system"
+  },
+  "link": {
+    "kind": "system",
+    "libs": ["z"],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": [],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "zlib.loi",
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
+  },
+  "provenance": {},
+  "tests": []
+}

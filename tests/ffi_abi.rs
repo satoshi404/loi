@@ -13,8 +13,8 @@ fn loi() -> PathBuf {
 }
 
 fn has_tool(name: &str) -> bool {
-    Command::new("which")
-        .arg(name)
+    Command::new(name)
+        .arg("--version")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false)
@@ -577,5 +577,450 @@ open flow main
     assert_eq!(
         c11_out, c_out,
         "ptr_return: Loi and C reference output differ"
+    );
+}
+
+#[test]
+fn array_param_passed_by_pointer() {
+    // [T; N] passed to extern flow decays to T* in the C ABI (both backends).
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping array_param_passed_by_pointer: cc/clang not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap().keep();
+    let loi_bin = loi();
+
+    let fixture_c = write_fixture(
+        &dir,
+        "fixture.c",
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+
+int32_t sum_arr_i32(const int32_t *a, int32_t n) {
+    int32_t s = 0;
+    for (int32_t i = 0; i < n; i++) s += a[i];
+    return s;
+}
+
+int32_t sum_arr_i32_fixed(int32_t a[3]) { return a[0] + a[1] + a[2]; }
+
+double sum_arr_f64(const double *a, int32_t n) {
+    double s = 0.0;
+    for (int32_t i = 0; i < n; i++) s += a[i];
+    return s;
+}
+"#,
+    );
+
+    let input = write_program(
+        &dir,
+        r#"
+extern flow sum_arr_i32_fixed as sum_arr_i32_fixed
+    <- a: [i32; 3]
+    => i32
+
+extern flow sum_arr_i32 as sum_arr_i32
+    <- a: ptr<i32>
+    <- n: i32
+    => i32
+
+extern flow sum_arr_f64 as sum_arr_f64
+    <- a: ptr<f64>
+    <- n: i32
+    => f64
+
+open flow main
+    => i32
+{
+    unsafe {
+        mut xs: [i32; 3] <- [i32; 3: 10, 20, 30]
+        print_int(sum_arr_i32_fixed(xs))
+        print(" ")
+        print_int(sum_arr_i32(addr_of(xs[0]), 3))
+        print(" ")
+        print_int(sum_arr_i32_fixed(xs))
+        print("\n")
+    }
+    => 0
+}
+"#,
+    );
+
+    let c_exe = dir.join("ref");
+    gen_c(&loi_bin, &input, &dir);
+    build_c(&dir, &fixture_c, &c_exe);
+    let (c_code, c_out) = run_exe(&c_exe);
+    assert_eq!(
+        c_code,
+        0,
+        "C reference failed: {}",
+        String::from_utf8_lossy(&c_out)
+    );
+
+    let c11_exe = dir.join("c11");
+    build_loi(&loi_bin, &input, "c", &c11_exe, Some(&fixture_c));
+    let (c11_code, c11_out) = run_exe(&c11_exe);
+    assert_eq!(
+        c11_code,
+        0,
+        "C11 failed: {}",
+        String::from_utf8_lossy(&c11_out)
+    );
+
+    let llvm_exe = dir.join("llvm");
+    build_loi(&loi_bin, &input, "llvm", &llvm_exe, Some(&fixture_c));
+    let (llvm_code, llvm_out) = run_exe(&llvm_exe);
+    assert_eq!(
+        llvm_code,
+        0,
+        "LLVM failed: {}",
+        String::from_utf8_lossy(&llvm_out)
+    );
+
+    assert_eq!(c11_out, llvm_out, "array_param: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, c_out,
+        "array_param: Loi and C reference output differ"
+    );
+}
+
+#[test]
+fn ptr_ptr_param() {
+    // ptr<ptr<T>>: a double pointer passed to extern flow.
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping ptr_ptr_param: cc/clang not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap().keep();
+    let loi_bin = loi();
+
+    let fixture_c = write_fixture(
+        &dir,
+        "fixture.c",
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+
+int32_t sum_through_ptr(int32_t **pp) { return *pp[0] + *pp[1]; }
+"#,
+    );
+
+    let input = write_program(
+        &dir,
+        r#"
+extern flow sum_through_ptr as sum_through_ptr
+    <- pp: ptr<ptr<i32>>
+    => i32
+
+open flow main
+    => i32
+{
+    unsafe {
+        mut a: i32 <- 10
+        mut b: i32 <- 20
+        mut pa: ptr<i32> <- addr_of(a)
+        mut pb: ptr<i32> <- addr_of(b)
+        mut arr: [ptr<i32>; 2] <- [ptr<i32>; 2: pa, pb]
+        print_int(sum_through_ptr(addr_of(arr[0])))
+        print("\n")
+    }
+    => 0
+}
+"#,
+    );
+
+    let c_exe = dir.join("ref");
+    gen_c(&loi_bin, &input, &dir);
+    build_c(&dir, &fixture_c, &c_exe);
+    let (c_code, c_out) = run_exe(&c_exe);
+    assert_eq!(
+        c_code,
+        0,
+        "C reference failed: {}",
+        String::from_utf8_lossy(&c_out)
+    );
+
+    let c11_exe = dir.join("c11");
+    build_loi(&loi_bin, &input, "c", &c11_exe, Some(&fixture_c));
+    let (c11_code, c11_out) = run_exe(&c11_exe);
+    assert_eq!(
+        c11_code,
+        0,
+        "C11 failed: {}",
+        String::from_utf8_lossy(&c11_out)
+    );
+
+    let llvm_exe = dir.join("llvm");
+    build_loi(&loi_bin, &input, "llvm", &llvm_exe, Some(&fixture_c));
+    let (llvm_code, llvm_out) = run_exe(&llvm_exe);
+    assert_eq!(
+        llvm_code,
+        0,
+        "LLVM failed: {}",
+        String::from_utf8_lossy(&llvm_out)
+    );
+
+    assert_eq!(c11_out, llvm_out, "ptr_ptr_param: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, c_out,
+        "ptr_ptr_param: Loi and C reference output differ"
+    );
+}
+
+#[test]
+fn out_inout_extern_flow() {
+    // `->` (out) and `<->` (inout) parameters in extern flow.
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping out_inout_extern_flow: cc/clang not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap().keep();
+    let loi_bin = loi();
+
+    let fixture_c = write_fixture(
+        &dir,
+        "fixture.c",
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+
+void set_value(int32_t *out, int32_t v) { *out = v; }
+void add_to(int32_t *inout, int32_t v) { *inout += v; }
+"#,
+    );
+
+    let input = write_program(
+        &dir,
+        r#"
+extern flow set_value as set_value
+    -> out: i32
+    <- v: i32
+
+extern flow add_to as add_to
+    <-> inout: i32
+    <- v: i32
+
+open flow main
+    => i32
+{
+    unsafe {
+        mut x: i32 <- 0
+        set_value(-> x, 7)
+        print_int(x)
+        print(" ")
+        add_to(<-> x, 3)
+        print_int(x)
+        print("\n")
+    }
+    => 0
+}
+"#,
+    );
+
+    let c_exe = dir.join("ref");
+    gen_c(&loi_bin, &input, &dir);
+    build_c(&dir, &fixture_c, &c_exe);
+    let (c_code, c_out) = run_exe(&c_exe);
+    assert_eq!(
+        c_code,
+        0,
+        "C reference failed: {}",
+        String::from_utf8_lossy(&c_out)
+    );
+
+    let c11_exe = dir.join("c11");
+    build_loi(&loi_bin, &input, "c", &c11_exe, Some(&fixture_c));
+    let (c11_code, c11_out) = run_exe(&c11_exe);
+    assert_eq!(
+        c11_code,
+        0,
+        "C11 failed: {}",
+        String::from_utf8_lossy(&c11_out)
+    );
+
+    let llvm_exe = dir.join("llvm");
+    build_loi(&loi_bin, &input, "llvm", &llvm_exe, Some(&fixture_c));
+    let (llvm_code, llvm_out) = run_exe(&llvm_exe);
+    assert_eq!(
+        llvm_code,
+        0,
+        "LLVM failed: {}",
+        String::from_utf8_lossy(&llvm_out)
+    );
+
+    assert_eq!(c11_out, llvm_out, "out_inout_extern_flow: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, c_out,
+        "out_inout_extern_flow: Loi and C reference output differ"
+    );
+}
+
+#[test]
+fn ptr_of_slice() {
+    // `ptr_of(xs)` extracts the data pointer from a slice.
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping ptr_of_slice: cc/clang not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap().keep();
+    let loi_bin = loi();
+
+    let fixture_c = write_fixture(
+        &dir,
+        "fixture.c",
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+
+int32_t sum_ptr(const int32_t *a, int32_t n) {
+    int32_t s = 0;
+    for (int32_t i = 0; i < n; i++) s += a[i];
+    return s;
+}
+"#,
+    );
+
+    let input = write_program(
+        &dir,
+        r#"
+extern flow sum_ptr as sum_ptr
+    <- a: ptr<i32>
+    <- n: i32
+    => i32
+
+open flow main
+    => i32
+{
+    unsafe {
+        mut xs: [i32] <- [i32: 10, 20, 30]
+        print_int(sum_ptr(ptr_of(xs), 3))
+        print("\n")
+    }
+    => 0
+}
+"#,
+    );
+
+    let c_exe = dir.join("ref");
+    gen_c(&loi_bin, &input, &dir);
+    build_c(&dir, &fixture_c, &c_exe);
+    let (c_code, c_out) = run_exe(&c_exe);
+    assert_eq!(
+        c_code,
+        0,
+        "C reference failed: {}",
+        String::from_utf8_lossy(&c_out)
+    );
+
+    let c11_exe = dir.join("c11");
+    build_loi(&loi_bin, &input, "c", &c11_exe, Some(&fixture_c));
+    let (c11_code, c11_out) = run_exe(&c11_exe);
+    assert_eq!(
+        c11_code,
+        0,
+        "C11 failed: {}",
+        String::from_utf8_lossy(&c11_out)
+    );
+
+    let llvm_exe = dir.join("llvm");
+    build_loi(&loi_bin, &input, "llvm", &llvm_exe, Some(&fixture_c));
+    let (llvm_code, llvm_out) = run_exe(&llvm_exe);
+    assert_eq!(
+        llvm_code,
+        0,
+        "LLVM failed: {}",
+        String::from_utf8_lossy(&llvm_out)
+    );
+
+    assert_eq!(c11_out, llvm_out, "ptr_of_slice: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, c_out,
+        "ptr_of_slice: Loi and C reference output differ"
+    );
+}
+
+#[test]
+fn c_pass_data() {
+    // `with { c_pass: "data" }` passes a slice buffer pointer (T *) instead of
+    // LoiSlice to an extern flow.
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping c_pass_data: cc/clang not available");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap().keep();
+    let loi_bin = loi();
+
+    let fixture_c = write_fixture(
+        &dir,
+        "fixture.c",
+        r#"
+#include <stdint.h>
+#include <stdio.h>
+
+int32_t sum_data(const int32_t *a, int32_t n) {
+    int32_t s = 0;
+    for (int32_t i = 0; i < n; i++) s += a[i];
+    return s;
+}
+"#,
+    );
+
+    let input = write_program(
+        &dir,
+        r#"
+extern flow sum_data as sum_data
+    <- a: [i32] { c_pass: "data" }
+    <- n: i32
+    => i32
+
+open flow main
+    => i32
+{
+    unsafe {
+        mut xs: [i32] <- [i32: 10, 20, 30]
+        print_int(sum_data(xs, 3))
+        print("\n")
+    }
+    => 0
+}
+"#,
+    );
+
+    let c_exe = dir.join("ref");
+    gen_c(&loi_bin, &input, &dir);
+    build_c(&dir, &fixture_c, &c_exe);
+    let (c_code, c_out) = run_exe(&c_exe);
+    assert_eq!(
+        c_code,
+        0,
+        "C reference failed: {}",
+        String::from_utf8_lossy(&c_out)
+    );
+
+    let c11_exe = dir.join("c11");
+    build_loi(&loi_bin, &input, "c", &c11_exe, Some(&fixture_c));
+    let (c11_code, c11_out) = run_exe(&c11_exe);
+    assert_eq!(
+        c11_code,
+        0,
+        "C11 failed: {}",
+        String::from_utf8_lossy(&c11_out)
+    );
+
+    let llvm_exe = dir.join("llvm");
+    build_loi(&loi_bin, &input, "llvm", &llvm_exe, Some(&fixture_c));
+    let (llvm_code, llvm_out) = run_exe(&llvm_exe);
+    assert_eq!(
+        llvm_code,
+        0,
+        "LLVM failed: {}",
+        String::from_utf8_lossy(&llvm_out)
+    );
+
+    assert_eq!(c11_out, llvm_out, "c_pass_data: C11 and LLVM output differ");
+    assert_eq!(
+        c11_out, c_out,
+        "c_pass_data: Loi and C reference output differ"
     );
 }

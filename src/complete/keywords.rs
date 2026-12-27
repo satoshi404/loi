@@ -5,5 +5,5 @@ pub const KEYWORDS: &[&str] = &[
     "alloc", "and", "as", "break", "choice", "clone", "comptime", "continue", "else", "extern",
     "false", "flow", "for", "give", "guard", "if", "import", "in", "is", "mark", "mut", "not",
     "opaque", "open", "or", "protect", "quote", "region", "sealed", "shape", "splice", "true",
-    "unquote", "unsafe", "low", "while",
+    "unquote", "unsafe", "while",
 ];

@@ -1,29 +1,54 @@
-//! Deterministic byte I/O on the process's standard streams.
+//! Deterministic byte I/O on the process's standard streams. Bound directly
+//! to libc stdio symbols via `extern flow` - no C shim is involved. The
+//! linker resolves `fread`, `fwrite`, `fflush`, `fopen`, `fclose` directly
+//! against libc.
 //!
 //! Unlike `read_stdin()`, which waits for EOF, these helpers stop as soon as
 //! the requested number of bytes has been read. That makes them suitable for
 //! length-prefixed protocols such as LSP. All calls use the C stdio streams,
-//! so the same buffer backs `print`, `printf` and these flows. Each shim call
-//! sits in an explicit `unsafe` block at the FFI edge.
+//! so the same buffer backs `print`, `printf` and these flows.
 //!
-//! Import explicitly and compile the matching shim:
+//! Import explicitly:
 //!
 //! ```loi
 //! import "stdlib/stdio.loi"
 //! ```
 //!
 //! ```sh
-//! loi build main.loi -o main --c-source stdlib/stdio_shim.c
+//! loi build main.loi -o main
 //! ```
-extern flow loi_stdio_read_exact
-    <-> data: [u8]
-    => i64
 
-extern flow loi_stdio_write_all
-    <- data: [u8]
-    => i64
+/// Opaque type for a C `FILE*`.
+open opaque FILE
 
-extern flow loi_stdio_flush
+/// Return the standard input stream.
+extern flow ffi_stdio_stdin as loi_ffi_stdin
+    => ptr<i8>
+
+/// Return the standard output stream.
+extern flow ffi_stdio_stdout as loi_ffi_stdout
+    => ptr<i8>
+
+/// Read from a stream into `data`. Returns the byte count.
+extern flow ffi_stdio_fread as loi_ffi_fread
+    <- data: ptr<i8>
+    <- size: u64
+    <- count: u64
+    <- stream: ptr<i8>
+    => u64
+
+/// Write `data` to a stream. Returns the byte count.
+extern flow ffi_stdio_fwrite as loi_ffi_fwrite
+    <- data: ptr<i8>
+    <- size: u64
+    <- count: u64
+    <- stream: ptr<i8>
+    => u64
+
+/// Flush a stream. Returns 0 on success.
+extern flow ffi_stdio_fflush as loi_ffi_fflush
+    <- stream: ptr<i8>
+    => i32
 
 /// Read into `data` until it is full, stdin reaches EOF, or an error occurs.
 /// Returns the number of bytes actually read, or -1 on error. A short non-
@@ -32,20 +57,53 @@ open flow read_exact
     <-> data: [u8]
     => i64
 {
-    unsafe {
-        => loi_stdio_read_exact(<-> data)
+    protect {
+        mut stdin: ptr<i8> <- ffi_stdio_stdin()
+        mut total: u64 <- 0
+        while total < data.len as u64 {
+            mut got: u64 <- 0
+            unsafe {
+                got = ffi_stdio_fread(
+                    addr_of(data[total as u64]) as ptr<i8>,
+                    1,
+                    data.len as u64 - total,
+                    stdin
+                )
+            }
+            if got == 0 {
+                break
+            }
+            total += got
+        }
+        => total as i64
     }
 }
 
 /// Write every byte of `data` to stdout. Returns the byte count, or -1 on
-/// error. Keep the result and check it when partial output would corrupt a
-/// protocol stream.
+/// error.
 open flow write_all
     <- data: [u8]
     => i64
 {
-    unsafe {
-        => loi_stdio_write_all(data)
+    protect {
+        mut stdout: ptr<i8> <- ffi_stdio_stdout()
+        mut total: u64 <- 0
+        while total < data.len as u64 {
+            mut put: u64 <- 0
+            unsafe {
+                put = ffi_stdio_fwrite(
+                    addr_of(data[total as u64]) as ptr<i8>,
+                    1,
+                    data.len as u64 - total,
+                    stdout
+                )
+            }
+            if put == 0 {
+                break
+            }
+            total += put
+        }
+        => total as i64
     }
 }
 
@@ -53,6 +111,7 @@ open flow write_all
 /// request: C stdio buffers output when stdout is a pipe.
 open flow flush {
     unsafe {
-        loi_stdio_flush()
+        mut stdout: ptr<i8> <- ffi_stdio_stdout()
+        _ <- ffi_stdio_fflush(stdout)
     }
 }

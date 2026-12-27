@@ -961,12 +961,32 @@ impl Parser {
         self.expect(TokenKind::Colon, "':'")?;
         let ty = self.parse_type()?;
 
+        // Optional `with { ... }` block on an extern flow parameter, e.g.
+        // `<- xs: [i32] with { c_pass: "data" }`.
+        let mut c_pass: Option<String> = None;
+        if self.matches(TokenKind::LBrace) {
+            // Reuse the with-block parser, then extract `c_pass`.
+            let with = self.parse_with_block_inner()?;
+            for attr in &with.attrs {
+                if attr.key == "c_pass" {
+                    if let WithValue::String(s) = &attr.value {
+                        c_pass = Some(s.clone());
+                    } else {
+                        return Err(self.error_current(
+                            "c_pass expects a string value".to_string(),
+                        ));
+                    }
+                }
+            }
+        }
+
         Ok(Param {
             span,
             direction,
             name,
             ty,
             variadic,
+            c_pass,
         })
     }
 
@@ -1174,6 +1194,44 @@ impl Parser {
     fn parse_with_block(&mut self) -> ParseResult<WithBlock> {
         let start_span = self.span_here();
         self.expect(TokenKind::LBrace, "'{'")?;
+        self.skip_newlines();
+
+        let mut attrs = Vec::new();
+        while !self.at(TokenKind::RBrace) {
+            if self.at(TokenKind::Eof) {
+                return Err(self.error_current("unterminated with block"));
+            }
+
+            let attr_span = self.span_here();
+            let key = self.parse_identifier("attribute key")?;
+            self.expect(TokenKind::Colon, "':'")?;
+
+            let value = self.parse_with_value()?;
+            attrs.push(WithAttr {
+                span: attr_span,
+                key,
+                value,
+            });
+
+            self.skip_newlines();
+            if self.matches(TokenKind::Comma) {
+                self.skip_newlines();
+            }
+        }
+
+        let close = self.expect(TokenKind::RBrace, "'}'")?;
+        let end_span = Span::new(close.line, close.column)
+            .with_end(close.line, close.column + close.lexeme.chars().count());
+        Ok(WithBlock {
+            span: start_span.with_end(end_span.end_line(), end_span.end_column()),
+            attrs,
+        })
+    }
+
+    /// Parse the contents of a `with` block, assuming the opening `{` has
+    /// already been consumed. Used for parameter-level `with` blocks.
+    fn parse_with_block_inner(&mut self) -> ParseResult<WithBlock> {
+        let start_span = self.span_here();
         self.skip_newlines();
 
         let mut attrs = Vec::new();

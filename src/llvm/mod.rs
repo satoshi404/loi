@@ -1249,9 +1249,40 @@ impl<'a> Emitter<'a> {
             self.target.long_llvm_ty()
         ));
         header.push_str("declare i32 @close(i32)\n");
-        header.push_str("@stdin = external global ptr\n");
-        header.push_str("@stdout = external global ptr\n");
-        header.push_str("@stderr = external global ptr\n");
+        // Windows CRTs (MSVC UCRT and MinGW-w64 UCRT) do not export
+        // `stdin`/`stdout`/`stderr` as addressable globals; `FILE*` streams are
+        // obtained through `__acrt_iob_func`. On POSIX the C standard streams
+        // are globals. `@loi_stream` hides the difference from every generated
+        // helper and intrinsic.
+        if self.target.is_windows() {
+            header.push_str("declare ptr @__acrt_iob_func(i32)\n");
+            header.push_str("define internal ptr @loi_stream(i32 %idx) {\n");
+            header.push_str("  %p = call ptr @__acrt_iob_func(i32 %idx)\n");
+            header.push_str("  ret ptr %p\n");
+            header.push_str("}\n");
+        } else {
+            header.push_str("@stdin = external global ptr\n");
+            header.push_str("@stdout = external global ptr\n");
+            header.push_str("@stderr = external global ptr\n");
+            header.push_str("define internal ptr @loi_stream(i32 %idx) {\n");
+            header.push_str("  switch i32 %idx, label %null [");
+            header.push_str("i32 0, label %in i32 1, label %out i32 2, label %err ]\n");
+            header.push_str("in:\n  %s0 = load ptr, ptr @stdin\n  ret ptr %s0\n");
+            header.push_str("out:\n  %s1 = load ptr, ptr @stdout\n  ret ptr %s1\n");
+            header.push_str("err:\n  %s2 = load ptr, ptr @stderr\n  ret ptr %s2\n");
+            header.push_str("null:\n  ret ptr null\n}\n");
+        }
+        // Match the C11 backend's exact-byte stdout/stderr on Windows.
+        if self.target.is_windows() {
+            header.push_str("declare i32 @_setmode(i32, i32)\n");
+            header.push_str("define internal void @loi_init_streams() {\n");
+            header.push_str("  %out = call i32 @_setmode(i32 1, i32 32768)\n");
+            header.push_str("  %err = call i32 @_setmode(i32 2, i32 32768)\n");
+            header.push_str("  ret void\n");
+            header.push_str("}\n");
+        } else {
+            header.push_str("define internal void @loi_init_streams() {\n  ret void\n}\n");
+        }
         // Checked signed arithmetic needs the overflow intrinsics. Declaring
         // all widths up front keeps the emitted IR self-contained.
         for width in [8, 16, 32, 64] {
@@ -1420,12 +1451,14 @@ impl<'a> Emitter<'a> {
                 helpers.push_str(&loi_env_helpers(
                     self.size_llvm(),
                     self.target.long_llvm_ty(),
+                    self.target.is_windows(),
                 ));
             }
             if uses_file_helpers {
                 helpers.push_str(&loi_file_helpers(
                     self.size_llvm(),
                     self.target.long_llvm_ty(),
+                    self.target.is_windows(),
                 ));
             }
             if uses_net_helpers {
@@ -1478,6 +1511,9 @@ impl<'a> Emitter<'a> {
 
     fn emit_function(&mut self, decl: &FunctionDecl, out: &mut String) -> Result<(), String> {
         self.current = BasicBlock::new("entry".to_string());
+        if decl.name == "main" {
+            self.current.line("call void @loi_init_streams()");
+        }
         self.finished.clear();
         self.scopes.clear();
         self.loops.clear();
@@ -2824,6 +2860,25 @@ impl<'a> Emitter<'a> {
                     .ok_or_else(|| "LLVM backend: 'addr_of' requires one place".to_string())?;
                 let (address, _) = self.gen_place(&arg.value)?;
                 Ok(address)
+            }
+            "ptr_of" | "slice_ptr" => {
+                // `ptr_of(xs)` / `slice_ptr(xs)` extracts the data pointer
+                // from a `%LoiSlice` (field 0).
+                let arg = args
+                    .first()
+                    .ok_or_else(|| "LLVM backend: 'ptr_of/slice_ptr' requires one argument".to_string())?;
+                let ty = self.infer(&arg.value, None)?;
+                let Ty::Slice(_element) = &ty else {
+                    return Err(format!(
+                        "LLVM backend: 'ptr_of/slice_ptr' expects a slice, found {ty}"
+                    ));
+                };
+                let slice_code = self.gen_expr(&arg.value, Some(&ty))?;
+                let result = self.fresh("%ptr.of");
+                self.current.line(format!(
+                    "{result} = extractvalue %LoiSlice {slice_code}, 0"
+                ));
+                Ok(result)
             }
             "deref" => {
                 let arg = args
@@ -4620,6 +4675,10 @@ impl<'a> Emitter<'a> {
 
     fn extern_value_abi(&self, ty: &Ty) -> Result<ExternValueAbi, String> {
         match ty {
+            Ty::Array(..) => {
+                // C array parameters decay to pointers in the extern ABI.
+                Ok(ExternValueAbi::Plain("ptr".to_string()))
+            }
             Ty::Named(name) if self.shapes.contains_key(name) => Ok(ExternValueAbi::Aggregate {
                 llvm: self.llvm_type(ty)?,
                 abi: self.record_abi(name)?,
@@ -4640,6 +4699,10 @@ impl<'a> Emitter<'a> {
                 params.push(ExternValueAbi::Plain("ptr".to_string()));
             } else if param.variadic {
                 params.push(ExternValueAbi::Plain("%LoiSlice".to_string()));
+            } else if let Some("data") = param.c_pass.as_deref() {
+                // `c_pass: "data"`: pass the slice buffer pointer (ptr) instead
+                // of the full %LoiSlice struct.
+                params.push(ExternValueAbi::Plain("ptr".to_string()));
             } else {
                 let ty = self.ast_type(&param.ty)?;
                 params.push(self.extern_value_abi(&ty)?);
@@ -4875,9 +4938,32 @@ impl<'a> Emitter<'a> {
                 operands.push(format!("ptr {address}"));
                 continue;
             }
+            // `c_pass: "data"`: pass the slice buffer pointer, not the whole
+            // %LoiSlice struct. Extract field 0 (the data pointer).
+            if let Some("data") = param.c_pass.as_deref() {
+                let ty = self.ast_type(&param.ty)?;
+                let Ty::Slice(_) = &ty else {
+                    return Err(format!(
+                        "LLVM backend: 'c_pass: \"data\"' requires a slice parameter, found {ty}"
+                    ));
+                };
+                let slice_code = self.gen_expr(&arg.value, Some(&ty))?;
+                let result = self.fresh("%c_pass.data");
+                self.current
+                    .line(format!("{result} = extractvalue %LoiSlice {slice_code}, 0"));
+                operands.push(format!("ptr {result}"));
+                continue;
+            }
             match &abi.params[index] {
                 ExternValueAbi::Plain(ty) => {
                     let expected = self.ast_type(&param.ty)?;
+                    // C array parameters decay to pointers: pass the address,
+                    // not the loaded value.
+                    if ty == "ptr" && matches!(expected, Ty::Array(..)) {
+                        let (address, _) = self.gen_place(&arg.value)?;
+                        operands.push(format!("ptr {address}"));
+                        continue;
+                    }
                     let inferred = self.infer(&arg.value, Some(&expected))?;
                     let code = self.gen_expr(&arg.value, Some(&expected))?;
                     let code = self.coerce(&code, &inferred, &expected)?;
@@ -6079,6 +6165,18 @@ impl<'a> Emitter<'a> {
                         self.infer(&arg.value, None)?.concretize(),
                     )));
                 }
+                if name == "ptr_of" || name == "slice_ptr" {
+                    let arg = args
+                        .first()
+                        .ok_or_else(|| "LLVM backend: 'ptr_of/slice_ptr' requires one argument".to_string())?;
+                    let ty = self.infer(&arg.value, None)?;
+                    return match ty {
+                        Ty::Slice(element) => Ok(Ty::Ptr(element)),
+                        other => Err(format!(
+                            "LLVM backend: 'ptr_of/slice_ptr' expects a slice, found {other}"
+                        )),
+                    };
+                }
                 if name == "deref" {
                     let arg = args
                         .first()
@@ -6417,12 +6515,18 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    /// `stdout`/`stderr` are globals holding a `FILE*`, so the pointer must be
-    /// loaded before it is passed to `fwrite`/`fprintf`.
+    /// Resolve a standard `FILE*` stream through `@loi_stream` (globals on
+    /// POSIX, `__acrt_iob_func` on Windows).
     fn load_stream(&mut self, global: &str) -> String {
+        let index = match global {
+            "@stdin" => 0,
+            "@stdout" => 1,
+            "@stderr" => 2,
+            other => return other.to_string(),
+        };
         let stream = self.fresh("%stream");
         self.current
-            .line(format!("{stream} = load ptr, ptr {global}"));
+            .line(format!("{stream} = call ptr @loi_stream(i32 {index})"));
         stream
     }
 
@@ -6517,6 +6621,8 @@ const SUPPORTED_INTRINSICS: &[&str] = &[
     "ptr_offset",
     "ptr_is_null",
     "ptr_null",
+    "ptr_of",
+    "slice_ptr",
     "zeroed",
 ];
 
@@ -6724,13 +6830,13 @@ next:
 
 fallback:
   %final = getelementptr inbounds [32 x i8], ptr %buf, i64 0, i64 0
-  %stdout = load ptr, ptr @stdout
+  %stdout = call ptr @loi_stream(i32 1)
   call i32 @fputs(ptr %final, ptr %stdout)
   ret void
 
 done:
   %donebuf = getelementptr inbounds [32 x i8], ptr %buf, i64 0, i64 0
-  %donestream = load ptr, ptr @stdout
+  %donestream = call ptr @loi_stream(i32 1)
   call i32 @fputs(ptr %donebuf, ptr %donestream)
   ret void
 }
@@ -6849,7 +6955,7 @@ loop:
 
 read:
   %dest = getelementptr i8, ptr %buffer, __SZ__ %total
-  %stream = load ptr, ptr @stdin
+  %stream = call ptr @loi_stream(i32 0)
   %got_bytes = call __SZ__ @fread(ptr %dest, __SZ__ 1, __SZ__ %remaining, ptr %stream)
   %stalled = icmp eq __SZ__ %got_bytes, 0
   br i1 %stalled, label %eof, label %got
@@ -6888,7 +6994,7 @@ loop:
 
 write:
   %source = getelementptr i8, ptr %buffer, __SZ__ %total
-  %stream = load ptr, ptr @stdout
+  %stream = call ptr @loi_stream(i32 1)
   %put_bytes = call __SZ__ @fwrite(ptr %source, __SZ__ 1, __SZ__ %remaining, ptr %stream)
   %stalled = icmp eq __SZ__ %put_bytes, 0
   br i1 %stalled, label %eof, label %got
@@ -6909,7 +7015,7 @@ done:
 
 define void @loi_stdio_flush() {
 entry:
-  %stream = load ptr, ptr @stdout
+  %stream = call ptr @loi_stream(i32 1)
   %result = call i32 @fflush(ptr %stream)
   ret void
 }
@@ -6937,12 +7043,9 @@ const LLVM_ENV_HELPERS: &[&str] = &[
 
 /// Environment access that mirrors `stdlib/os_shim.c`. `loi_os_pid` and
 /// `loi_os_exit` already bind to libc directly and need no local helper.
-fn loi_env_helpers(sz: &str, lg: &str) -> String {
+fn loi_env_helpers(sz: &str, lg: &str, windows: bool) -> String {
     let mut s = String::from(
         r#"
-declare extern_weak ptr @__errno_location()
-declare extern_weak ptr @__errno()
-
 define i1 @loi_os_has_env(ptr %name) {
 entry:
   %missing_name = icmp eq ptr %name, null
@@ -6974,7 +7077,8 @@ first_byte:
 
 convert:
   %end = alloca ptr
-  %value = call __SZ__ @strtol(ptr %text, ptr %end, i32 10)
+  %raw = call __LG__ @strtol(ptr %text, ptr %end, i32 10)
+  %value = __STRTOL_EXTEND__
   %endptr = load ptr, ptr %end
   %no_digits = icmp eq ptr %endptr, %text
   %terminator = load i8, ptr %endptr
@@ -7050,24 +7154,44 @@ invalid:
   ret i64 -1
 }
 
-define i32 @loi_os_errno() {
-entry:
-  %glibc = icmp ne ptr @__errno_location, null
-  br i1 %glibc, label %glibc_call, label %bionic_call
-
-glibc_call:
-  %location = call ptr @__errno_location()
-  %value = load i32, ptr %location
-  ret i32 %value
-
-bionic_call:
-  %bionic_location = call ptr @__errno()
-  %bionic_value = load i32, ptr %bionic_location
-  ret i32 %bionic_value
-}
+__ERRNO_DEFINITION__
 "#,
     );
-    s = s.replace("__SZ__", sz).replace("__SZ__", lg);
+    let errno_definition = if windows {
+        "declare ptr @_errno()\n\
+         define i32 @loi_os_errno() {\n\
+         entry:\n\
+           %location = call ptr @_errno()\n\
+           %value = load i32, ptr %location\n\
+           ret i32 %value\n\
+         }\n"
+    } else {
+        "declare extern_weak ptr @__errno_location()\n\
+         declare extern_weak ptr @__errno()\n\
+         define i32 @loi_os_errno() {\n\
+         entry:\n\
+           %glibc = icmp ne ptr @__errno_location, null\n\
+           br i1 %glibc, label %glibc_call, label %bionic_call\n\
+         glibc_call:\n\
+           %location = call ptr @__errno_location()\n\
+           %value = load i32, ptr %location\n\
+           ret i32 %value\n\
+         bionic_call:\n\
+           %bionic_location = call ptr @__errno()\n\
+           %bionic_value = load i32, ptr %bionic_location\n\
+           ret i32 %bionic_value\n\
+         }\n"
+    };
+    let strtol_extend = if sz == lg {
+        format!("add {sz} %raw, 0")
+    } else {
+        format!("sext {lg} %raw to {sz}")
+    };
+    s = s
+        .replace("__ERRNO_DEFINITION__", errno_definition)
+        .replace("__STRTOL_EXTEND__", &strtol_extend)
+        .replace("__SZ__", sz)
+        .replace("__LG__", lg);
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
@@ -7090,9 +7214,9 @@ const LLVM_FILE_HELPERS: &[&str] = &[
     "loi_io_write",
 ];
 
-/// POSIX file helpers mirroring `stdlib/os_shim.c`. Paths arrive as Loi slices
-/// and are copied into NUL-terminated buffers before entering libc.
-fn loi_file_helpers(sz: &str, lg: &str) -> String {
+/// POSIX/Windows file helpers mirroring `stdlib/os_shim.c`. Paths arrive as
+/// Loi slices and are copied into NUL-terminated buffers before entering libc.
+fn loi_file_helpers(sz: &str, lg: &str, windows: bool) -> String {
     let mut s = String::from(
         r#"
 declare i32 @open(ptr, i32, ...)
@@ -7237,6 +7361,42 @@ __IO_WRITE_DONE_RETURN__
 "#,
     );
     s = s.replace("__SZ__", sz).replace("__LG__", lg);
+    if windows {
+        // UCRT spells the POSIX names with a leading underscore, uses Windows
+        // `_O_*` flags and returns `int` (32-bit `long` is not used here).
+        s = s
+            .replace("declare i32 @open(ptr, i32, ...)", "declare i32 @_open(ptr, i32, i32)")
+            .replace("declare i32 @access(ptr, i32)", "declare i32 @_access(ptr, i32)")
+            .replace(
+                &format!("declare {sz} @read(i32, ptr, {sz})"),
+                "declare i32 @_read(i32, ptr, i32)",
+            )
+            .replace(
+                &format!("declare {sz} @write(i32, ptr, {sz})"),
+                "declare i32 @_write(i32, ptr, i32)",
+            )
+            .replace(
+                "select i1 %writing, i32 577, i32 0",
+                "select i1 %writing, i32 33537, i32 32768",
+            )
+            .replace(
+                "@open(ptr %path, i32 %read_flags, i32 420)",
+                "@_open(ptr %path, i32 %read_flags, i32 384)",
+            )
+            .replace("@access(ptr %buffer, i32 0)", "@_access(ptr %buffer, i32 0)")
+            .replace(
+                &format!("  %got_bytes = call {sz} @read(i32 %fd, ptr %dest, {sz} %remaining)"),
+                &format!(
+                    "  %remaining32 = trunc {sz} %remaining to i32\n  %raw_got = call i32 @_read(i32 %fd, ptr %dest, i32 %remaining32)\n  %got_bytes = sext i32 %raw_got to {sz}"
+                ),
+            )
+            .replace(
+                &format!("  %put_bytes = call {sz} @write(i32 %fd, ptr %source, {sz} %remaining)"),
+                &format!(
+                    "  %remaining32 = trunc {sz} %remaining to i32\n  %raw_put = call i32 @_write(i32 %fd, ptr %source, i32 %remaining32)\n  %put_bytes = sext i32 %raw_put to {sz}"
+                ),
+            );
+    }
     if sz == "i32" {
         s = s.replace("trunc i32 %length to i32", "add i32 %length, 0");
         s = s.replace("trunc i32 %value to i32", "add i32 %value, 0");
@@ -7470,7 +7630,7 @@ append:
   br label %read_loop
 
 finish:
-  %stream = load ptr, ptr @stdin
+  %stream = call ptr @loi_stream(i32 0)
   %read_error = call i32 @ferror(ptr %stream)
   %failed = icmp ne i32 %read_error, 0
   br i1 %failed, label %fail_error, label %strip_cr
@@ -7731,7 +7891,7 @@ read:
   %slot = getelementptr inbounds i8, ptr %read_buf, __SZ__ %read_len
   %cur_cap2 = load __SZ__, ptr %cap
   %remaining = sub __SZ__ %cur_cap2, %read_len
-  %stream = load ptr, ptr @stdin
+  %stream = call ptr @loi_stream(i32 0)
   %count = call __SZ__ @fread(ptr %slot, __SZ__ 1, __SZ__ %remaining, ptr %stream)
   %new_len = add __SZ__ %read_len, %count
   store __SZ__ %new_len, ptr %len
@@ -7739,7 +7899,7 @@ read:
   br i1 %done, label %finish, label %read_loop
 
 finish:
-  %finish_stream = load ptr, ptr @stdin
+  %finish_stream = call ptr @loi_stream(i32 0)
   %read_error = call i32 @ferror(ptr %finish_stream)
   %failed = icmp ne i32 %read_error, 0
   br i1 %failed, label %fail_error, label %copy
@@ -7826,7 +7986,7 @@ define void @loi_runtime_fail(ptr %message, i64 %line, i64 %column) {
 entry:
   %fmt = getelementptr inbounds [30 x i8], ptr @.loi_fail_fmt, __SZ__ 0, __SZ__ 0
   %file = getelementptr inbounds i8, ptr @.loi_source_file, __SZ__ 0
-  %stream = load ptr, ptr @stderr
+  %stream = call ptr @loi_stream(i32 2)
   %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, ptr %message, ptr %file, i64 %line, i64 %column)
   call void @exit(i32 1)
   unreachable
@@ -7836,7 +7996,7 @@ define void @loi_panic(ptr %message, __SZ__ %length, i64 %line, i64 %column) {
 entry:
   %fmt = getelementptr inbounds [32 x i8], ptr @.loi_panic_fmt, __SZ__ 0, __SZ__ 0
   %file = getelementptr inbounds i8, ptr @.loi_source_file, __SZ__ 0
-  %stream = load ptr, ptr @stderr
+  %stream = call ptr @loi_stream(i32 2)
   %length32 = trunc __SZ__ %length to i32
   %result = call i32 (ptr, ptr, ...) @fprintf(ptr %stream, ptr %fmt, i32 %length32, ptr %message, ptr %file, i64 %line, i64 %column)
   call void @exit(i32 1)

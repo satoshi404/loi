@@ -1,4 +1,6 @@
-//! Thin socket bridge backed by `stdlib/net_shim.c`.
+//! Thin socket bridge backed by `stdlib/ffi_wrap.c`. No C shim is involved:
+//! the linker resolves `socket`, `connect`, `send`, `recv`, `close` directly
+//! against the system socket library (Winsock on Windows, libc on POSIX).
 //!
 //! Import through the package root or directly:
 //!
@@ -8,30 +10,44 @@
 //! ```
 //!
 //! ```sh
-//! loi build main.loi -o main --c-source stdlib/net_shim.c
+//! loi build main.loi -o main --c-source stdlib/ffi_wrap.c
 //! ```
-//!
-//! Prefer `net/tcp.loi` for application code; these flows are the FFI edge.
 import "address.loi"
 
-extern flow loi_net_tcp_connect
+// ---------------------------------------------------------------------------
+// Low-level socket bindings
+// ---------------------------------------------------------------------------
+
+/// Connect to a numeric IPv4 host and port. Returns a socket fd or -1 on
+/// failure.
+extern flow loi_ffi_socket_connect as loi_ffi_socket_connect
     <- host: cstr
     <- port: u32
     => i32
 
-extern flow loi_net_close as close
+/// Send bytes on a socket. Returns the byte count, or -1 on error.
+extern flow loi_ffi_socket_send as loi_ffi_socket_send
+    <- fd: i32
+    <- data: ptr<i8>
+    <- n: u64
+    => i64
+
+/// Receive bytes from a socket into a buffer. Returns the byte count, 0 on
+/// EOF, or -1 on error.
+extern flow loi_ffi_socket_recv as loi_ffi_socket_recv
+    <- fd: i32
+    <- data: ptr<i8>
+    <- n: u64
+    => i64
+
+/// Close a socket. Returns 0 on success.
+extern flow loi_ffi_socket_close as loi_ffi_socket_close
     <- fd: i32
     => i32
 
-extern flow loi_net_send
-    <- fd: i32
-    <- data: [u8]
-    => i64
-
-open extern flow loi_net_recv
-    <- fd: i32
-    <-> data: [u8]
-    => i64
+// ---------------------------------------------------------------------------
+// TCP helpers
+// ---------------------------------------------------------------------------
 
 /// Connect to a numeric IPv4 host. Returns -1 on failure.
 open flow tcp_connect
@@ -43,16 +59,17 @@ open flow tcp_connect
         => -1
     }
     unsafe {
-        => loi_net_tcp_connect(host, port)
+        => loi_ffi_socket_connect(host, port)
     }
 }
 
+/// Close a socket descriptor.
 open flow close
     <- fd: i32
 {
     if fd >= 0 {
         unsafe {
-            _ <- loi_net_close(fd)
+            _ <- loi_ffi_socket_close(fd)
         }
     }
 }
@@ -68,7 +85,7 @@ open flow send
     }
     mut written: i64 <- 0
     unsafe {
-        written = loi_net_send(fd, data)
+        written = loi_ffi_socket_send(fd, addr_of(data[0]) as ptr<i8>, data.len as u64)
     }
     => written == data.len as i64
 }
@@ -84,6 +101,6 @@ open flow recv
         => 0
     }
     unsafe {
-        => loi_net_recv(fd, <-> data)
+        => loi_ffi_socket_recv(fd, addr_of(data[0]) as ptr<i8>, data.len as u64)
     }
 }

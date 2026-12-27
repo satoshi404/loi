@@ -941,6 +941,10 @@ impl Options {
                 "--check" => {
                     bind_check = true;
                 }
+                // `--strict` is accepted for `loi bind verify --strict`; verify is
+                // always strict.
+                "--strict" => {}
+
                 "--feature" => {
                     index += 1;
                     let Some(value) = args.get(index) else {
@@ -3891,12 +3895,13 @@ fn run_bind(options: &Options) {
     match subcommand.as_str() {
         "generate" | "gen" => bind_generate(&options.paths[1..], options.bind_check),
         "list" => bind_list(&options.paths[1..]),
+        "verify" => bind_verify(&options.paths[1..]),
         "" => {
-            eprintln!("loi: 'bind' requires 'generate' or 'list'");
+            eprintln!("loi: 'bind' requires 'generate', 'verify' or 'list'");
             process::exit(2);
         }
         other => {
-            eprintln!("loi: unknown 'bind' subcommand '{other}' (expected 'generate' or 'list')");
+            eprintln!("loi: unknown 'bind' subcommand '{other}' (expected 'generate', 'verify' or 'list')");
             process::exit(2);
         }
     }
@@ -3958,6 +3963,93 @@ fn bind_generate(targets: &[PathBuf], check: bool) {
         eprintln!("loi: run 'loi bind generate' to regenerate");
         process::exit(1);
     }
+}
+
+/// `loi bind verify --strict`: ensure zero C shims exist and all bindings
+/// regenerate reproducibly. Exits non-zero on any violation.
+fn bind_verify(targets: &[PathBuf]) {
+    let mut failures: Vec<String> = Vec::new();
+
+    // Gate 1: zero *_shim.c anywhere in the repo.
+    let shims = collect_shim_files(&std::env::current_dir().unwrap_or_default());
+    if !shims.is_empty() {
+        failures.push(format!(
+            "zero-shim violation: {} *_shim.c file(s) still exist",
+            shims.len()
+        ));
+        for shim in &shims {
+            failures.push(format!("  {}", shim.display()));
+        }
+    }
+
+    // Gate 2: every bindings.json regenerates reproducibly.
+    let manifests = match resolve_bind_targets(targets) {
+        Ok(manifests) => manifests,
+        Err(message) => {
+            eprintln!("loi: {message}");
+            process::exit(2);
+        }
+    };
+    if manifests.is_empty() {
+        eprintln!("loi: no bindings.json found");
+        return;
+    }
+
+    let script = match find_bindgen_script() {
+        Ok(script) => script,
+        Err(message) => {
+            eprintln!("loi: {message}");
+            process::exit(2);
+        }
+    };
+
+    for manifest in manifests {
+        let loaded = match loi::bindings::load_manifest(&manifest) {
+            Ok(loaded) => loaded,
+            Err(message) => {
+                eprintln!("loi: {message}");
+                process::exit(1);
+            }
+        };
+        match generate_one(&loaded, &script, true) {
+            Ok(outdated) => {
+                if !outdated.is_empty() {
+                    let name = &loaded.package.package;
+                    failures.push(format!("{name}: bindings are out of date"));
+                }
+            }
+            Err(message) => {
+                failures.push(format!("{}: {message}", display_path(&manifest)));
+            }
+        }
+    }
+
+    if !failures.is_empty() {
+        for f in &failures {
+            eprintln!("loi bind verify --strict: {f}");
+        }
+        eprintln!("loi bind verify --strict: FAILED");
+        process::exit(1);
+    }
+    eprintln!("loi bind verify --strict: OK (zero shims, all bindings reproducible)");
+}
+
+/// Recursively collect all `*_shim.c` files under `root`.
+fn collect_shim_files(root: &Path) -> Vec<PathBuf> {
+    let mut shims = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                shims.extend(collect_shim_files(&path));
+            } else if let Some(name) = path.file_name() {
+                if name.to_string_lossy().ends_with("_shim.c") {
+                    shims.push(path);
+                }
+            }
+        }
+    }
+    shims
 }
 
 fn bind_list(targets: &[PathBuf]) {
@@ -4396,86 +4488,60 @@ fn generate_one(
 ) -> Result<Vec<PathBuf>, String> {
     let directory = &loaded.package.directory;
     let file = loaded.file.merged_for_target(&loi::bindings::target_key());
-    let header = file
-        .headers
-        .first()
-        .ok_or_else(|| "bindings.json has no 'headers' entry".to_string())?;
-    let header = package_path(directory, header);
-    let module = file
-        .module
-        .clone()
-        .or_else(|| file.package.clone())
-        .unwrap_or_else(|| loaded.package.package.clone());
     let output_name = file
         .generated
         .loi
         .clone()
-        .unwrap_or_else(|| format!("{module}.loi"));
+        .unwrap_or_else(|| format!("{}.loi", loaded.package.package));
     let output = package_path(directory, &output_name);
-    let shim_name = file
-        .generated
-        .shim
-        .clone()
-        .or_else(|| file.shim.clone())
-        .or_else(|| {
-            if file.shims.len() == 1 {
-                file.shims.first().cloned()
-            } else {
-                None
-            }
-        });
-    if file.shims.len() > 1 && file.generated.shim.is_none() && file.shim.is_none() {
-        return Err("bindings.json declares multiple shims; set generated.shim".to_string());
-    }
-    let shim = shim_name
-        .as_deref()
-        .map(|name| package_path(directory, name));
     let skipped = file
         .generated
         .skipped
+        .as_deref()
+        .map(|name| package_path(directory, name));
+    let layout_check = file
+        .generated
+        .layout_check
+        .as_deref()
+        .map(|name| package_path(directory, name));
+    let symbol_check = file
+        .generated
+        .symbol_check
         .as_deref()
         .map(|name| package_path(directory, name));
 
     // `--check` writes siblings of the real files. They share the package
     // directory, so --reproducible labels stay identical, and the comparison
     // covers the exact committed bytes.
-    let (target_output, target_shim, target_skipped) = if check {
+    let (target_output, target_skipped, target_layout_check, target_symbol_check) = if check {
         (
             check_sibling(&output),
-            shim.as_deref().map(check_sibling),
             skipped.as_deref().map(check_sibling),
+            layout_check.as_deref().map(check_sibling),
+            symbol_check.as_deref().map(check_sibling),
         )
     } else {
-        (output.clone(), shim.clone(), skipped.clone())
+        (
+            output.clone(),
+            skipped.clone(),
+            layout_check.clone(),
+            symbol_check.clone(),
+        )
     };
 
     let python = env::var("PYTHON").unwrap_or_else(|_| "python3".to_string());
     let mut command = Command::new(&python);
     command.arg(script);
-    command.arg("--header").arg(&header);
-    for include in &file.include_dirs {
-        command
-            .arg("--include")
-            .arg(package_path(directory, include));
-    }
-    for define in &file.defines {
-        command.arg("--define").arg(define);
-    }
-    for flag in &file.clang_flags {
-        // clang flags often begin with '-', which argparse would read as a
-        // separate option unless the value uses the `--flag=...` form.
-        command.arg(format!("--flag={flag}"));
-    }
+    command.arg("--bindings").arg(&loaded.package.manifest);
     command.arg("--output").arg(&target_output);
-    if let Some(shim) = &target_shim {
-        command.arg("--shim").arg(shim);
-    }
     if let Some(skipped) = &target_skipped {
         command.arg("--skipped").arg(skipped);
     }
-    command.arg("--module").arg(&module);
-    for prefix in &file.prefixes {
-        command.arg("--prefix").arg(prefix);
+    if let Some(layout_check) = &target_layout_check {
+        command.arg("--layout-check").arg(layout_check);
+    }
+    if let Some(symbol_check) = &target_symbol_check {
+        command.arg("--symbol-check").arg(symbol_check);
     }
     command.arg("--reproducible");
 
@@ -4486,11 +4552,14 @@ fn generate_one(
         let stderr = String::from_utf8_lossy(&run.stderr);
         if check {
             remove_if_exists(&target_output);
-            if let Some(shim) = &target_shim {
-                remove_if_exists(shim);
-            }
             if let Some(skipped) = &target_skipped {
                 remove_if_exists(skipped);
+            }
+            if let Some(layout_check) = &target_layout_check {
+                remove_if_exists(layout_check);
+            }
+            if let Some(symbol_check) = &target_symbol_check {
+                remove_if_exists(symbol_check);
             }
         }
         return Err(format!("bindgen failed\n{}", stderr.trim_end_matches('\n')));
@@ -4508,20 +4577,22 @@ fn generate_one(
     if file_differs(&output, &target_output) {
         stale.push(output.clone());
     }
-    if let (Some(committed), Some(fresh)) = (&shim, &target_shim)
-        && file_differs(committed, fresh)
-    {
-        stale.push(committed.clone());
-    }
     if let (Some(committed), Some(fresh)) = (&skipped, &target_skipped)
         && file_differs(committed, fresh)
     {
         stale.push(committed.clone());
     }
-    remove_if_exists(&target_output);
-    if let Some(shim) = &target_shim {
-        remove_if_exists(shim);
+    if let (Some(committed), Some(fresh)) = (&layout_check, &target_layout_check)
+        && file_differs(committed, fresh)
+    {
+        stale.push(committed.clone());
     }
+    if let (Some(committed), Some(fresh)) = (&symbol_check, &target_symbol_check)
+        && file_differs(committed, fresh)
+    {
+        stale.push(committed.clone());
+    }
+    remove_if_exists(&target_output);
     if let Some(skipped) = &target_skipped {
         remove_if_exists(skipped);
     }

@@ -20,6 +20,7 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#include <fcntl.h>
 #include <io.h>
 #include <windows.h>
 #define LOI_ISATTY _isatty
@@ -55,6 +56,21 @@ static inline int loi_color_enabled(void) {
     }
 #endif
     return 1;
+}
+
+/* On Windows the CRT defaults to text mode, which translates every '\n'
+ * written to stdout/stderr into '\r\n'. Both Loi backends instead emit exact
+ * bytes so print("\n") is portable across platforms. On Windows this runs
+ * before main (also when generated C is embedded in a C harness); the call in
+ * generated main keeps the switch idempotent. */
+#ifdef _WIN32
+static void loi_init_streams(void) __attribute__((constructor));
+#endif
+static inline void loi_init_streams(void) {
+#ifdef _WIN32
+    _setmode(_fileno(stdout), _O_BINARY);
+    _setmode(_fileno(stderr), _O_BINARY);
+#endif
 }
 
 /* Shared types are guarded so a generated C file can link with callers that
@@ -744,6 +760,7 @@ static inline int32_t loi_fn_add(int32_t loi_v_a, int32_t loi_v_b)  // loi:1:1
 
 int main(void)  // loi:9:1
 {
+    loi_init_streams();
     {
         int32_t loi_v_x = loi_fn_add(20, 22);
         int32_t loi_tmp_ret_2 = loi_v_x;

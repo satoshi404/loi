@@ -1,0 +1,30 @@
+{
+  "schema": 2,
+  "package": "libm",
+  "module": "libm",
+  "headers": ["math.h"],
+  "include_dirs": ["C:/msys64/ucrt64/include"],
+  "defines": [],
+  "prefixes": ["sin","cos","tan","sqrt","pow","floor","ceil","fabs","log","exp","fmod","atan2"],
+  "clang_flags": [],
+  "cc_flags": [],
+  "source": {
+    "kind": "system"
+  },
+  "link": {
+    "kind": "system",
+    "libs": ["m"],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": [],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "libm.loi",
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
+  },
+  "provenance": {},
+  "tests": []
+}

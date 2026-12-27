@@ -1,69 +1,182 @@
-//! Document-cache bridge backed by `stdlib/lsp_shim.c`.
+//! Document-cache bridge bound directly to libc stdio via `extern flow` - no
+//! C shim is involved. The linker resolves `fopen`, `fwrite`, `fclose`,
+//! `fseek`, `ftell`, `fread` and `remove` directly against libc.
 //!
-//! Re-exported by `stdlib/lsp.loi`. The shadow-file path is chosen by the host;
-//! the shim only performs byte-safe writes and reads.
+//! Re-exported by `stdlib/lsp.loi`. The shadow-file path is chosen by the
+//! host; the bridge only performs byte-safe writes and reads.
 //!
 //! ```sh
-//! loi build main.loi -o main --c-source stdlib/lsp_shim.c
+//! loi build main.loi -o main
 //! ```
 
-extern flow loi_lsp_write_document
-    <- path: [u8]
-    <- text: [u8]
+/// Return the standard input stream.
+extern flow ffi_stdio_stdin as loi_ffi_stdin
+    => ptr<i8>
+
+/// Return the standard output stream.
+extern flow ffi_stdio_stdout as loi_ffi_stdout
+    => ptr<i8>
+
+/// Open a file. `mode` is a NUL-terminated string like "r", "w", "rb", "wb".
+extern flow ffi_stdio_fopen as loi_ffi_fopen
+    <- path: ptr<i8>
+    <- mode: cstr
+    => ptr<i8>
+
+/// Close a stream. Returns 0 on success.
+extern flow ffi_stdio_fclose as loi_ffi_fclose
+    <- stream: ptr<i8>
+    => i32
+
+/// Read from a stream into `data`. Returns the byte count.
+extern flow ffi_stdio_fread as loi_ffi_fread
+    <- data: ptr<i8>
+    <- size: u64
+    <- count: u64
+    <- stream: ptr<i8>
+    => u64
+
+/// Write `data` to a stream. Returns the byte count.
+extern flow ffi_stdio_fwrite as loi_ffi_fwrite
+    <- data: ptr<i8>
+    <- size: u64
+    <- count: u64
+    <- stream: ptr<i8>
+    => u64
+
+/// Flush a stream. Returns 0 on success.
+extern flow ffi_stdio_fflush as loi_ffi_fflush
+    <- stream: ptr<i8>
+    => i32
+
+/// Seek to an offset in a stream. Returns 0 on success.
+extern flow ffi_stdio_fseek as loi_ffi_fseek
+    <- stream: ptr<i8>
+    <- offset: i64
+    <- whence: i32
+    => i32
+
+/// Tell the current position in a stream.
+extern flow ffi_stdio_ftell as loi_ffi_ftell
+    <- stream: ptr<i8>
     => i64
 
-extern flow loi_lsp_remove_document
-    <- path: [u8]
-    => i64
+/// Delete a file. Returns 0 on success.
+extern flow ffi_stdio_remove as loi_ffi_remove
+    <- path: ptr<i8>
+    => i32
 
-extern flow loi_lsp_document_len
+/// Convert a `[u8]` path to a NUL-terminated buffer in a `protect` region.
+flow path_to_cstr
     <- path: [u8]
-    => i64
+    => ptr<i8>
+{
+    protect {
+        mut len: u64 <- path.len as u64
+        mut buf: [u8]
+        alloc(-> buf, u8, len + 1)
+        for i in 0..len {
+            buf[i] = path[i]
+        }
+        buf[len] = 0
+        => addr_of(buf[0]) as ptr<i8>
+    }
+}
 
-extern flow loi_lsp_read_document
-    <- path: [u8]
-    <-> data: [u8]
-    => i64
-
-/// Write the current text of a document to `path`, so the compiler checks the
-/// client's buffer instead of whatever happens to be on disk. Returns false
-/// when the file cannot be created or written.
+/// Write the current text of a document to `path`. Returns the byte count,
+/// or -1 when the file cannot be created or written.
 open flow write_document
     <- path: [u8]
     <- text: [u8]
-    => bool
+    => i64
 {
-    unsafe {
-        => loi_lsp_write_document(path, text) >= 0
+    protect {
+        mut c_path: ptr<i8> <- path_to_cstr(path)
+        mut file: ptr<i8> <- ffi_stdio_fopen(c_path, "wb")
+        if ptr_is_null(file as ptr<i8>) {
+            => -1
+        }
+        mut written: u64 <- 0
+        unsafe {
+            written = ffi_stdio_fwrite(
+                addr_of(text[0]) as ptr<i8>,
+                1,
+                text.len as u64,
+                file
+            )
+        }
+        _ <- ffi_stdio_fclose(file)
+        => written as i64
     }
 }
 
-/// Delete a shadow written by `write_document`. Returns false when the
-/// file does not exist or cannot be removed.
+/// Delete a shadow written by `write_document`. Returns 0 on success.
 open flow remove_document
     <- path: [u8]
-    => bool
+    => i64
 {
-    unsafe {
-        => loi_lsp_remove_document(path) == 0
+    protect {
+        mut c_path: ptr<i8> <- path_to_cstr(path)
+        mut result: i32 <- 0
+        unsafe {
+            result = ffi_stdio_remove(c_path)
+        }
+        => result as i64
     }
 }
 
-/// Read a document cache written by `write_document`. The caller's active
-/// `protect` region owns the returned buffer; a missing file returns `""`.
+/// Return the length of a document at `path`, or -1 when the file does not
+/// exist.
+open flow document_len
+    <- path: [u8]
+    => i64
+{
+    protect {
+        mut c_path: ptr<i8> <- path_to_cstr(path)
+        mut file: ptr<i8> <- ffi_stdio_fopen(c_path, "rb")
+        if ptr_is_null(file as ptr<i8>) {
+            => -1
+        }
+        unsafe {
+            _ <- ffi_stdio_fseek(file, 0, 2)
+            mut len: i64 <- ffi_stdio_ftell(file)
+            _ <- ffi_stdio_fclose(file)
+            => len
+        }
+    }
+}
+
+/// Read a document into a caller-owned buffer. Returns the full length of the
+/// file (which may exceed `data.len`), or -1 when the file does not exist.
 open flow read_document
     <- path: [u8]
-    => [u8]
+    <-> data: [u8]
+    => i64
 {
-    length <- loi_lsp_document_len(path)
-    if length <= 0 {
-        => ""
+    protect {
+        mut c_path: ptr<i8> <- path_to_cstr(path)
+        mut file: ptr<i8> <- ffi_stdio_fopen(c_path, "rb")
+        if ptr_is_null(file as ptr<i8>) {
+            => -1
+        }
+        unsafe {
+            _ <- ffi_stdio_fseek(file, 0, 2)
+            mut file_len: i64 <- ffi_stdio_ftell(file)
+            _ <- ffi_stdio_fseek(file, 0, 0)
+            mut count: u64 <- file_len as u64
+            if count > data.len as u64 {
+                count = data.len as u64
+            }
+            if count > 0 {
+                mut dummy: u64 <- ffi_stdio_fread(
+                    addr_of(data[0]) as ptr<i8>,
+                    1,
+                    count,
+                    file
+                )
+            }
+            _ <- ffi_stdio_fclose(file)
+            => file_len
+        }
     }
-    mut data: [u8]
-    alloc(-> data, u8, length as u64)
-    got <- loi_lsp_read_document(path, <-> data)
-    if got != length {
-        => ""
-    }
-    => data
 }

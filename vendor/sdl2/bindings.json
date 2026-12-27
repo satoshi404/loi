@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "package": "sdl2",
   "module": "sdl2",
   "headers": ["include/SDL2/SDL.h"],
@@ -13,11 +13,10 @@
   ],
   "prefixes": ["SDL_"],
   "clang_flags": [],
+  "cc_flags": [],
   "source": {
-    "kind": "vendored",
-    "pkg_config": null
+    "kind": "vendored"
   },
-  "shim": "sdl2_shim.c",
   "link": {
     "kind": "system",
     "libs": ["SDL2"],
@@ -28,13 +27,14 @@
   },
   "generated": {
     "loi": "sdl2.loi",
-    "shim": "sdl2_shim.c",
-    "skipped": "skipped.txt"
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
   },
+  "provenance": {},
   "targets": {
     "windows-x86_64": {
       "link": {
-        "kind": "system",
         "libs": ["SDL2", "SDL2main"]
       }
     }

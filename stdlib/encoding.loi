@@ -9,5 +9,6 @@
 //! keeps its C shim at the OS boundary.
 
 open import "encoding/base64.loi"
+open import "encoding/hex.loi"
 open import "encoding/json.loi"
 open import "encoding/jsonrpc.loi"

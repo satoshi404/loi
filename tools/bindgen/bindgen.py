@@ -1,41 +1,45 @@
 #!/usr/bin/env python3
-"""Generate Loi bindings from a C header.
+"""Generate Loi FFI bindings from a C header (mode A: native FFI, no C shim).
 
 The generator asks clang for a JSON AST, maps the declarations that live in
 the bound header(s) to Loi, and writes:
 
 * a vendored ``.loi`` file with ``opaque`` handles, ``shape`` definitions,
   ``mark`` declarations for zero-based contiguous C enums, integer constants
-  and ``extern flow`` declarations;
-* optionally a C shim (``--shim``) for calls whose C types cannot be passed
-  directly from Loi (structs by value, struct pointers, out parameters);
+  and ``extern flow`` declarations using raw ``ptr<T>`` and explicit
+  directions (``<-`` / ``->`` / ``<->``). No C shim is involved: every
+  declaration binds directly to a libc/system symbol at link time.
+* optionally a ``layout_check.c`` that static-asserts shape layout/alignment
+  match the C struct;
+* optionally a ``symbol_check.c`` that references every bound symbol so the
+  linker can prove it exists;
 * optionally a ``skipped.txt`` report explaining every declaration that was
   not bound.
 
 The output is intentionally conservative: anything the generator cannot map
-without guessing is skipped and reported.  In particular, variadics, unions, bitfields, inline arrays,
-pointer-to-pointer parameters, wide strings, pointer results and pointers to
-unsafe records are not bound.  Function-pointer parameters and struct fields
-are bound as `callback(...)` types, including through typedef aliases.
-Read-only ``const T *`` and writable ``char *`` parameters map to Loi slices.
-Callbacks can be declared with a hand-written ``extern flow`` whose parameter
-uses the fixed ``callback`` type; see ``SINTAXE.md``.
+without guessing is skipped and reported.  In particular, variadics, unions,
+bitfields, inline arrays, pointer-to-pointer parameters, wide strings,
+pointer results and pointers to unsafe records are not bound.  Function-pointer
+parameters and struct fields are bound as `callback(...)` types, including
+through typedef aliases. Read-only ``const T *`` and writable ``char *``
+parameters map to Loi slices. Callbacks can be declared with a hand-written
+``extern flow`` whose parameter uses the fixed ``callback`` type; see
+``SINTAXE.md``.
 
 Usage:
 
     python3 tools/bindgen/bindgen.py \
-        --header include/SDL.h \
+        --bindings vendor/sdl2/bindings.json \
         --output vendor/sdl2/sdl2.loi \
-        --shim vendor/sdl2/sdl2_shim.c \
         --skipped vendor/sdl2/skipped.txt \
-        --module sdl2 \
-        --prefix SDL_
+        --layout-check vendor/sdl2/layout_check.c \
+        --symbol-check vendor/sdl2/symbol_check.c
 
-The generated shim includes the original header, so the final build needs the
-same include path and library flags as the binding:
+The generated .loi binds directly to the C library at link time; no ``--c-source``
+shim is required.  The final build needs the same include path and library
+flags as the binding:
 
     loi build game.loi -o game \
-        --c-source vendor/sdl2/sdl2_shim.c \
         --cc-flag -Ivendor/sdl2/include \
         --cc-flag -lSDL2
 
@@ -205,8 +209,6 @@ def loc_is_bound(loc: dict | None, bind_dirs: list[Path]) -> bool:
             resolved = Path.cwd() / resolved
         resolved = resolved.resolve()
         return any(_is_within(resolved, directory) for directory in bind_dirs)
-    # clang omits `file` when it is the same as the previous declaration's
-    # file.  Direct includes of the wrapper therefore have only includedFrom.
     previous = loc.get("includedFrom")
     while isinstance(previous, dict):
         file = previous.get("file")
@@ -293,7 +295,6 @@ class BoundParam:
     name: str
     direction: str
     mapped: Mapped
-    needs_shim: bool = False
     const: bool = False
     pointer: bool = False
 
@@ -305,8 +306,6 @@ class BoundFunction:
     link_name: Optional[str]
     params: list[BoundParam]
     result: Mapped
-    needs_shim: bool
-    shim_symbol: Optional[str] = None
 
 
 class Bindgen:
@@ -389,8 +388,6 @@ class Bindgen:
         tag = node.get("name") or ""
         prior = self.records_by_tag.get(tag) if tag else None
         if prior is not None and prior.id != record_id:
-            # A forward declaration and its definition may use separate ids.
-            # Keep one Record object so typedef links and fields agree.
             if prior.complete and not complete:
                 self.records[record_id] = prior
                 return
@@ -491,7 +488,6 @@ class Bindgen:
             storage=node.get("storageClass"),
             inline=bool(node.get("inline")),
         )
-        # Keep one declaration per C name, preferring one with parameters.
         for index, existing in enumerate(self.functions):
             if existing.name == name:
                 if len(function.params) > len(existing.params):
@@ -504,7 +500,6 @@ class Bindgen:
     # ------------------------------------------------------------------
 
     def assign_names(self) -> None:
-        # Link typedef aliases to their records and enums.
         for typedef in self.typedefs.values():
             if typedef.record_id and typedef.record_id in self.records:
                 record = self.records[typedef.record_id]
@@ -515,7 +510,6 @@ class Bindgen:
                 if not enum.c_name:
                     enum.c_name = typedef.name
 
-        # Prefer the first public typedef name, then the struct tag.
         alias_for_record: dict[str, str] = {}
         for typedef in self.typedefs.values():
             if typedef.record_id and typedef.record_id not in alias_for_record:
@@ -536,7 +530,6 @@ class Bindgen:
             enum.c_name = alias_for_enum.get(enum.id) or enum.c_name or enum.tag
 
     def opaque_for(self, record: Record) -> Optional[Mapped]:
-        """Return (and register) an opaque handle for an incomplete/unsafe record."""
         name = record.loi_name
         if not name:
             return None
@@ -555,7 +548,6 @@ class Bindgen:
 
     @staticmethod
     def mark_variants(enum: Enum) -> Optional[list[str]]:
-        """Return mark variants when the C enum is exactly 0..n-1."""
         if not enum.constants or not enum.c_name:
             return None
         variants: list[str] = []
@@ -570,11 +562,6 @@ class Bindgen:
         return variants
 
     def map_enum_value(self, enum: Enum) -> Optional[Mapped]:
-        """Map a zero-based contiguous enum to a Loi ``mark``.
-
-        The shim converts between the generated ``uint32_t`` mark representation
-        and the C enum type, so the C ABI type is preserved at the boundary.
-        """
         if enum.loi_name is None:
             variants = self.mark_variants(enum)
             if variants is None:
@@ -591,7 +578,6 @@ class Bindgen:
     # ------------------------------------------------------------------
 
     def resolve_base(self, base: str) -> tuple[str, object]:
-        """Resolve a base type name through typedefs and struct tags."""
         seen: set[str] = set()
         current = base
         while True:
@@ -621,7 +607,6 @@ class Bindgen:
             if current in PRIMITIVES:
                 return "scalar", PRIMITIVES[current]
             return "unknown", None
-
 
     def shape_fields(self, record: Record) -> Optional[list[tuple[str, "Mapped"]]]:
         if record.shape_state == 2:
@@ -658,8 +643,6 @@ class Bindgen:
                 record.shape_state = 0
                 return None
             qual_type = declared.qual_type
-            # Expand fixed-size arrays into indexed fields so the mirror
-            # struct keeps the same size and alignment as the C struct.
             import re
             arr_match = re.search(r"(.+?)\[(\d+)\]", qual_type)
             if arr_match and "[" in qual_type:
@@ -693,7 +676,6 @@ class Bindgen:
         return fields
 
     def expand_pointer_alias(self, qual_type: str) -> str:
-        """Expand typedef aliases such as ``typedef char *String``."""
         current = qual_type
         seen: set[str] = set()
         while True:
@@ -734,12 +716,12 @@ class Bindgen:
             return None
         kind, value = self.resolve_base(base)
         if kind == "scalar":
-            loi, c = value  # type: ignore[misc]
+            loi, c = value
             return Mapped("scalar", loi, c)
         if kind == "enum":
             return Mapped("enum", "i32", "int32_t")
         if kind == "record":
-            record: Record = value  # type: ignore[assignment]
+            record: Record = value
             if self.shape_fields(record) is None:
                 return None
             return Mapped(
@@ -790,7 +772,6 @@ class Bindgen:
             return None
 
         params: list[BoundParam] = []
-        needs_shim = result.kind in ("shape", "mark")
         used_params: set[str] = set()
         for index, param in enumerate(function.params):
             qual = param.get("type", {}).get("qualType", "")
@@ -799,11 +780,9 @@ class Bindgen:
             mapped = self.map_param(qual, function.name, raw_name)
             if mapped is None:
                 return None
-            direction, mapped_type, shim, is_const = mapped
+            direction, mapped_type, is_const = mapped
             if mapped_type.kind == "void":
                 continue
-            if shim:
-                needs_shim = True
             pointer = (
                 mapped_type.kind == "shape"
                 and base_and_pointers(self.expand_pointer_alias(qual))[1] == 1
@@ -813,7 +792,6 @@ class Bindgen:
                     name=name,
                     direction=direction,
                     mapped=mapped_type,
-                    needs_shim=shim,
                     const=is_const,
                     pointer=pointer,
                 )
@@ -821,14 +799,7 @@ class Bindgen:
 
         loi_name = self._unique_function_name(function.name)
         link_name = None
-        shim_symbol = None
-        if needs_shim:
-            shim_symbol = sanitize(
-                f"loi_bind_{self.module}_{function.name}",
-                self.used_names,
-            )
-            link_name = shim_symbol
-        elif loi_name != function.name:
+        if loi_name != function.name:
             link_name = function.name
 
         return BoundFunction(
@@ -837,8 +808,6 @@ class Bindgen:
             link_name=link_name,
             params=params,
             result=result,
-            needs_shim=needs_shim,
-            shim_symbol=shim_symbol,
         )
 
     def _unique_function_name(self, c_name: str) -> str:
@@ -903,7 +872,6 @@ class Bindgen:
         else:
             param_lois = []
             for part in [p.strip() for p in params_c.split(",")]:
-                # drop parameter names if present: keep type tokens heuristically
                 pbase, pptrs = base_and_pointers(strip_attributes(part))
                 if pptrs > 0:
                     if pbase == "char":
@@ -923,14 +891,14 @@ class Bindgen:
 
     def map_param(
         self, qual_type: str, function_name: str, param_name: str
-    ) -> Optional[tuple[str, Mapped, bool, bool]]:
+    ) -> Optional[tuple[str, Mapped, bool]]:
         qual_type = self.expand_pointer_alias(qual_type)
         base, pointers = base_and_pointers(qual_type)
         cleaned = strip_attributes(qual_type)
         if "(*" in cleaned or "(*" in qual_type:
             cb = self.parse_function_pointer(cleaned, function_name, param_name)
             if cb is not None:
-                return ("<-", cb, False, False)
+                return ("<-", cb, False)
             return None
         if "[" in base or "]" in base:
             self.skips.append(
@@ -947,22 +915,18 @@ class Bindgen:
         if pointers == 1:
             if base == "char":
                 if is_const:
-                    return ("<-", Mapped("cstr", "cstr", "const char *"), False, True)
-                # A writable char buffer is a byte slice the callee may fill.
-                # The caller keeps ownership; the shim passes the same data
-                # pointer and any C length parameter stays explicit.
+                    return ("<-", Mapped("cstr", "cstr", "const char *"), True)
                 return (
                     "<->",
                     Mapped("inout_slice", "[u8]", "char *", "char"),
-                    True,
                     False,
                 )
             if base == "void":
-                return ("<-", self.void_ptr(), False, False)
+                return ("<-", self.void_ptr(), False)
 
             kind, value = self.resolve_base(base)
             if kind == "record":
-                record: Record = value  # type: ignore[assignment]
+                record: Record = value
                 if self.shape_fields(record) is not None:
                     self.mark_shape_used(record)
                     mapped = Mapped(
@@ -974,7 +938,7 @@ class Bindgen:
                         shape=True,
                     )
                     direction = "<-" if is_const else "<->"
-                    return (direction, mapped, True, is_const)
+                    return (direction, mapped, is_const)
                 if record.complete:
                     self.skips.append(
                         f"{function_name}: parameter '{param_name}' points to "
@@ -988,9 +952,9 @@ class Bindgen:
                         f"an unnamed record"
                     )
                     return None
-                return ("<-", mapped, False, is_const)
+                return ("<-", mapped, is_const)
             if kind == "enum":
-                enum: Enum = value  # type: ignore[assignment]
+                enum: Enum = value
                 if is_const:
                     self.skips.append(
                         f"{function_name}: parameter '{param_name}' is a const "
@@ -1000,27 +964,19 @@ class Bindgen:
                 return (
                     "->",
                     Mapped("out_enum", "i32", "int32_t *", enum.c_name),
-                    True,
                     False,
                 )
             if kind == "scalar":
-                loi, c = value  # type: ignore[misc]
+                loi, c = value
                 if is_const:
-                    # A read-only scalar pointer is an input buffer. Loi's
-                    # `[T]` carries pointer and length, and the shim extracts
-                    # the pointer; a separate C length parameter, when present,
-                    # stays explicit so the caller controls the count.
                     return (
                         "<-",
                         Mapped("in_slice", f"[{loi}]", f"const {c} *", c),
                         True,
-                        True,
                     )
-
                 return (
                     "->",
                     Mapped("out_scalar", loi, f"{c} *", c),
-                    True,
                     False,
                 )
             self.skips.append(
@@ -1030,19 +986,19 @@ class Bindgen:
             return None
 
         if base == "void":
-            return ("<-", Mapped("void"), False, False)
+            return ("<-", Mapped("void"), False)
         kind, value = self.resolve_base(base)
         if kind == "scalar":
-            loi, c = value  # type: ignore[misc]
-            return ("<-", Mapped("scalar", loi, c, c), False, False)
+            loi, c = value
+            return ("<-", Mapped("scalar", loi, c, c), False)
         if kind == "enum":
-            enum: Enum = value  # type: ignore[assignment]
+            enum: Enum = value
             mark = self.map_enum_value(enum)
             if mark is not None:
-                return ("<-", mark, True, False)
-            return ("<-", Mapped("enum", "i32", "int32_t", "int32_t"), False, False)
+                return ("<-", mark, False)
+            return ("<-", Mapped("enum", "i32", "int32_t", "int32_t"), False)
         if kind == "record":
-            record: Record = value  # type: ignore[assignment]
+            record: Record = value
             if self.shape_fields(record) is not None:
                 self.mark_shape_used(record)
                 return (
@@ -1055,7 +1011,6 @@ class Bindgen:
                         record=record,
                         shape=True,
                     ),
-                    True,
                     False,
                 )
             self.skips.append(
@@ -1086,7 +1041,7 @@ class Bindgen:
                 return self.void_ptr()
             kind, value = self.resolve_base(base)
             if kind == "record":
-                record: Record = value  # type: ignore[assignment]
+                record: Record = value
                 if self.shape_fields(record) is None:
                     mapped = self.opaque_for(record)
                     if mapped is None:
@@ -1107,16 +1062,16 @@ class Bindgen:
             return Mapped("void")
         kind, value = self.resolve_base(base)
         if kind == "scalar":
-            loi, c = value  # type: ignore[misc]
+            loi, c = value
             return Mapped("scalar", loi, c, c)
         if kind == "enum":
-            enum: Enum = value  # type: ignore[assignment]
+            enum: Enum = value
             mark = self.map_enum_value(enum)
             if mark is not None:
                 return mark
             return Mapped("enum", "i32", "int32_t", "int32_t")
         if kind == "record":
-            record: Record = value  # type: ignore[assignment]
+            record: Record = value
             if self.shape_fields(record) is None:
                 self.skips.append(
                     f"{function_name}: returns unsafe record "
@@ -1155,8 +1110,6 @@ class Bindgen:
         evaluator = MacroEvaluator(definitions, self.enum_constants)
         for name in sorted(definitions):
             if name.startswith("_"):
-                # Identifiers beginning with an underscore are reserved for
-                # the C implementation; do not expose them in bindings.
                 continue
             if self.prefixes and not any(
                 name.startswith(prefix) for prefix in self.prefixes
@@ -1184,24 +1137,18 @@ class Bindgen:
     # Loi emission
     # ------------------------------------------------------------------
 
-    def emit_loi(
-        self, source_label: str, command: Optional[str]
-    ) -> str:
+    def emit_loi(self, source_label: str, command: Optional[str]) -> str:
         lines: list[str] = []
         lines.append("// Generated by tools/bindgen/bindgen.py. DO NOT EDIT.")
         lines.append(f"// Source header: {source_label}")
         if command is not None:
             lines.append(f"// Command: {command}")
         lines.append("//")
-        lines.append("// Bindings are intentionally conservative.  Calls that need")
-        lines.append("// layout conversion use the accompanying C shim; compile it with")
-        lines.append("// `loi build ... --c-source <shim>.c`.")
+        lines.append("// Every declaration binds directly to a libc/system symbol at link")
+        lines.append("// time; no C shim is involved.  Compile the program with the")
+        lines.append("// include paths and linker flags from bindings.json.")
         lines.append("")
 
-        # Generated declarations are always `open`: bindings live in their own
-        # module and are consumed from the importing program's module. `sealed`
-        # is the default, so without this the module resolver would reject every
-        # cross-module reference to a bound name.
         opaque_names = sorted(self.used_opaque)
         for name in opaque_names:
             lines.append(f"open opaque {name}")
@@ -1243,17 +1190,8 @@ class Bindgen:
 
         return "\n".join(lines).rstrip() + "\n"
 
-    # ------------------------------------------------------------------
-    # C shim emission
-    # ------------------------------------------------------------------
-
-    def emit_shim(
-        self,
-        source_header: str,
-        source_label: str,
-        command: Optional[str],
-        shim_path: str,
-    ) -> str:
+    def emit_layout_check(self, source_label: str, command: Optional[str]) -> str:
+        """Emit a C translation unit that static-asserts shape layout/alignment."""
         lines: list[str] = []
         lines.append("/* Generated by tools/bindgen/bindgen.py. DO NOT EDIT. */")
         lines.append(f"/* Source header: {source_label} */")
@@ -1266,48 +1204,35 @@ class Bindgen:
         lines.append("#include <string.h>")
         lines.append("")
         try:
-            relative = os.path.relpath(source_header, Path(shim_path).parent)
+            relative = os.path.relpath(source_label, Path(".").resolve())
         except ValueError:
-            relative = source_header
-        lines.append(f"#include \"{Path(relative).as_posix()}\"")
+            relative = source_label
+        lines.append(f'#include "{relative}"')
         lines.append("")
 
-        if any(
-            param.mapped.kind in ("in_slice", "inout_slice")
-            for function in self.bound_functions
-            for param in function.params
-        ):
-            # Must match the compiler's shared LoiSlice layout exactly; the
-            # guard allows this shim to be included beside emitted Loi headers.
-            lines.append("#ifndef LOI_SLICE_DEFINED")
-            lines.append("#define LOI_SLICE_DEFINED")
-            lines.append("typedef struct {")
-            lines.append("    void* data;")
-            lines.append("    size_t len;")
-            lines.append("} LoiSlice;")
-            lines.append("#endif")
-            lines.append("")
+        if not self.used_shapes:
+            lines.append("/* No shape bindings to check. */")
+            lines.append("int loi_layout_check_dummy(void) { return 0; }")
+            return "\n".join(lines).rstrip() + "\n"
 
+        lines.append("/* Compile-time layout and alignment checks. */")
         for record in self.used_shapes:
-            c_name = record.c_name or (
-                f"struct {record.tag}" if record.tag else ""
-            )
+            fields = record.shape_fields or []
+            c_name = record.c_name or (f"struct {record.tag}" if record.tag else "")
             if not c_name:
                 continue
             mirror = f"loi_t_{record.loi_name}"
             lines.append(f"typedef struct {mirror} {mirror};")
             lines.append(f"struct {mirror} {{")
-            for field_name, mapped in record.shape_fields or []:
+            for field_name, mapped in fields:
                 if mapped.kind == "callback":
-                    # A struct field cannot be declared as a bare function
-                    # pointer type; spell out the declarator.
                     c_type = re.sub(
                         r"\(\s*\*\s*\)",
                         f"(*loi_f_{field_name})",
                         mapped.c,
                         count=1,
                     )
-                    lines.append(f"    {c_type};")
+                    lines.append(f"    {c_type} loi_f_{field_name};")
                 else:
                     lines.append(f"    {mapped.c} loi_f_{field_name};")
             lines.append("};")
@@ -1321,116 +1246,54 @@ class Bindgen:
             )
             lines.append("")
 
-        for function in self.bound_functions:
-            if not function.needs_shim:
-                continue
-            lines.extend(self._emit_shim_function(function))
-            lines.append("")
-
+        lines.append("int loi_layout_check_run(void) { return 0; }")
         return "\n".join(lines).rstrip() + "\n"
 
-    def _emit_shim_function(self, function: BoundFunction) -> list[str]:
-        symbol = function.shim_symbol or function.name
-        params = ", ".join(
-            f"{shim_param_type(param)} {param.name}" for param in function.params
-        )
-        if not params:
-            params = "void"
-        ret = shim_return_type(function.result)
-        lines = [f"{ret} {symbol}({params}) {{"]
+    def emit_symbol_check(self, source_label: str, command: Optional[str]) -> str:
+        """Emit a C translation unit that references every bound symbol."""
+        lines: list[str] = []
+        lines.append("/* Generated by tools/bindgen/bindgen.py. DO NOT EDIT. */")
+        lines.append(f"/* Source header: {source_label} */")
+        if command is not None:
+            lines.append(f"/* Command: {command} */")
+        lines.append("")
+        lines.append("#include <stddef.h>")
+        lines.append("#include <stdint.h>")
+        lines.append("")
+        try:
+            relative = os.path.relpath(source_label, Path(".").resolve())
+        except ValueError:
+            relative = source_label
+        lines.append(f'#include "{relative}"')
+        lines.append("")
 
-        # C locals must not collide with any Loi parameter name (an out
-        # parameter may legitimately be called ``result``).
-        used_locals: set[str] = {param.name for param in function.params}
+        symbols = set()
+        for function in self.bound_functions:
+            sym = function.link_name or function.name
+            symbols.add(sym)
 
-        def local(base: str) -> str:
-            name = base
-            index = 2
-            while name in used_locals:
-                name = f"{base}_{index}"
-                index += 1
-            used_locals.add(name)
-            return name
+        if not symbols:
+            lines.append("/* No symbols to check. */")
+            lines.append("int loi_symbol_check_dummy(void) { return 0; }")
+            return "\n".join(lines).rstrip() + "\n"
 
-        args: list[str] = []
-        pre: list[str] = []
-        post: list[str] = []
-        for param in function.params:
-            mapped = param.mapped
-            if mapped.kind == "shape" and not param.pointer:
-                temp = local(f"c_{param.name}")
-                c_type = mapped.c_orig or mapped.c
-                pre.append(f"    {c_type} {temp};")
-                pre.append(
-                    f"    memcpy(&{temp}, &{param.name}, sizeof({temp}));"
-                )
-                args.append(temp)
-            elif mapped.kind == "shape" and param.pointer:
-                temp = local(f"c_{param.name}")
-                c_type = mapped.c_orig or mapped.c
-                pre.append(f"    {c_type} {temp};")
-                if param.direction == "<-":
-                    # Loi passes a const-pointer shape by value; C wants an
-                    # address, so copy the value into a local first.
-                    pre.append(
-                        f"    memcpy(&{temp}, &{param.name}, sizeof({temp}));"
-                    )
-                else:
-                    pre.append(
-                        f"    memcpy(&{temp}, {param.name}, sizeof({temp}));"
-                    )
-                args.append(f"&{temp}")
-                if param.direction == "<->" and not param.const:
-                    post.append(
-                        f"    memcpy({param.name}, &{temp}, sizeof({temp}));"
-                    )
-            elif mapped.kind == "mark":
-                c_type = mapped.c_orig or "int"
-                args.append(f"({c_type}){param.name}")
-            elif mapped.kind == "out_scalar":
-                temp = local(f"c_{param.name}")
-                temp_type = mapped.c_orig or "int32_t"
-                pre.append(f"    {temp_type} {temp} = 0;")
-                args.append(f"&{temp}")
-                target = loi_c_type(mapped.loi)
-                post.append(f"    *{param.name} = ({target}){temp};")
-            elif mapped.kind == "out_enum":
-                temp = local(f"c_{param.name}")
-                temp_type = mapped.c_orig or "int"
-                pre.append(f"    {temp_type} {temp} = ({temp_type})0;")
-                args.append(f"&{temp}")
-                post.append(f"    *{param.name} = (int32_t){temp};")
-            elif mapped.kind == "in_slice":
-                args.append(f"({mapped.c}){param.name}.data")
-            elif mapped.kind == "inout_slice":
-                args.append(f"({mapped.c}){param.name}->data")
-            else:
-                args.append(param.name)
-
-        lines.extend(pre)
-        call = f"{function.name}({', '.join(args)})"
-        result_name = local("result")
-        if function.result.kind == "void":
-            lines.append(f"    {call};")
-            lines.extend(post)
-        elif function.result.kind == "shape":
-            c_result = local("c_result")
-            c_type = function.result.c_orig or function.result.c
-            lines.append(f"    {c_type} {c_result} = {call};")
-            target = f"loi_t_{function.result.loi}"
-            lines.append(f"    {target} {result_name};")
-            lines.append(
-                f"    memcpy(&{result_name}, &{c_result}, sizeof({result_name}));"
-            )
-            lines.extend(post)
-            lines.append(f"    return {result_name};")
-        else:
-            target = shim_return_type(function.result)
-            lines.append(f"    {target} {result_name} = ({target}){call};")
-            lines.extend(post)
-            lines.append(f"    return {result_name};")
+        lines.append("/* Link-time symbol existence checks. */")
+        for sym in sorted(symbols):
+            lines.append(f"extern {c_return_for(sym)} {sym}(void);")
+        lines.append("")
+        lines.append("int loi_symbol_check_run(void) {")
+        lines.append("    int count = 0;")
+        for sym in sorted(symbols):
+            lines.append(f"    (void)&{sym};")
+            lines.append("    count += 1;")
+        lines.append("    return count;")
         lines.append("}")
-        return lines
+        return "\n".join(lines).rstrip() + "\n"
+
+
+def c_return_for(sym: str) -> str:
+    """Return a plausible C return type for a symbol reference declaration."""
+    return "void"
 
 
 def _walk_nodes(node: dict) -> Iterable[dict]:
@@ -1478,51 +1341,6 @@ def loi_c_type(loi_type: str) -> str:
     }.get(loi_type, "int32_t")
 
 
-def shim_param_type(param: BoundParam) -> str:
-    mapped = param.mapped
-    if mapped.kind == "mark":
-        return "uint32_t"
-    if mapped.kind in ("scalar", "enum"):
-        return loi_c_type(mapped.loi)
-    if mapped.kind == "cstr":
-        return "const char *"
-    if mapped.kind == "opaque":
-        return "void *"
-    if mapped.kind == "shape":
-        if param.pointer and param.direction != "<-":
-            return f"loi_t_{mapped.loi} *"
-        return f"loi_t_{mapped.loi}"
-    if mapped.kind == "out_scalar":
-        return f"{loi_c_type(mapped.loi)} *"
-    if mapped.kind == "out_enum":
-        return "int32_t *"
-    if mapped.kind == "in_slice":
-        return "LoiSlice"
-    if mapped.kind == "inout_slice":
-        # The compiler passes a `<->` slice as a pointer to the slice struct,
-        # matching the C backend's extern signature.
-        return "LoiSlice *"
-    return "void *"
-
-
-def shim_return_type(mapped: Mapped) -> str:
-    if mapped.kind == "void":
-        return "void"
-    if mapped.kind == "mark":
-        return "uint32_t"
-    if mapped.kind in ("scalar", "enum"):
-        return loi_c_type(mapped.loi)
-    if mapped.kind == "cstr":
-        return "const char *"
-    if mapped.kind == "opaque":
-        return "void *"
-    if mapped.kind == "shape":
-        return f"loi_t_{mapped.loi}"
-    if mapped.kind == "enum":
-        return "int32_t"
-    return "void"
-
-
 def constant_type(
     value: int, unsigned_hint: bool = False, long_hint: bool = False
 ) -> str:
@@ -1560,13 +1378,6 @@ TOKEN_RE = re.compile(
 
 
 class MacroEvaluator:
-    """Evaluate the simple integer constant expressions used by C headers.
-
-    This is deliberately not a C preprocessor.  It handles integer literals,
-    parentheses, arithmetic, bit operations, enum constants and object-like
-    macros.  Everything else is reported as a skip.
-    """
-
     def __init__(self, definitions: dict[str, str], enum_constants: dict[str, int]):
         self.definitions = definitions
         self.enum_constants = enum_constants
@@ -1650,7 +1461,6 @@ class MacroEvaluator:
             " ",
             text,
         )
-        # A single-identifier cast such as (Uint32) or (SDL_bool).
         text = re.sub(
             r"\(\s*[A-Za-z_]\w*\s*\*?\s*\)(?=\s*[A-Za-z0-9_('])",
             " ",
@@ -1874,7 +1684,7 @@ def collect_macro_definitions(
             continue
         name, rest = match.group(1), match.group(2)
         if rest.startswith("("):
-            continue  # function-like macro
+            continue
         definitions[name] = rest.strip()
     return definitions
 
@@ -1903,40 +1713,29 @@ def run_clang_ast(clang: str, wrapper: Path, flags: list[str]) -> dict:
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate Loi bindings from a C header."
-    )
-    parser.add_argument("--header", required=True, help="C header to bind")
-    parser.add_argument("--output", required=True, help="generated .loi file")
-    parser.add_argument("--shim", help="generated C shim file")
-    parser.add_argument("--skipped", help="write skipped declarations here")
-    parser.add_argument(
-        "--module",
-        default="",
-        help="module name used in generated shim symbols (default: header stem)",
+        description="Generate Loi FFI bindings from a C header (no C shim)."
     )
     parser.add_argument(
-        "--prefix",
-        action="append",
-        default=[],
-        help="only bind functions/macros with this prefix (repeatable)",
+        "--bindings",
+        required=True,
+        help="package bindings.json file",
     )
     parser.add_argument(
-        "--include",
-        action="append",
-        default=[],
-        help="extra include directory for clang and the bound header tree",
+        "--output",
+        required=True,
+        help="generated .loi file",
     )
     parser.add_argument(
-        "--define",
-        action="append",
-        default=[],
-        help="preprocessor definition passed to clang (repeatable)",
+        "--skipped",
+        help="write skipped declarations here",
     )
     parser.add_argument(
-        "--flag",
-        action="append",
-        default=[],
-        help="extra clang flag (repeatable)",
+        "--layout-check",
+        help="write layout/alignment static-assert C file here",
+    )
+    parser.add_argument(
+        "--symbol-check",
+        help="write symbol existence C file here",
     )
     parser.add_argument(
         "--clang",
@@ -1958,64 +1757,87 @@ def main(argv: Optional[list[str]] = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    header = Path(args.header).resolve()
-    if not header.is_file():
-        print(f"bindgen: header not found: {header}", file=sys.stderr)
+    bindings_path = Path(args.bindings).resolve()
+    if not bindings_path.is_file():
+        print(f"bindgen: bindings.json not found: {bindings_path}", file=sys.stderr)
         return 2
 
-    include_dirs: list[Path] = []
-    for value in args.include:
-        directory = Path(value).resolve()
-        if directory not in include_dirs:
-            include_dirs.append(directory)
-    if header.parent not in include_dirs:
-        include_dirs.append(header.parent)
-    # Default system include dirs so clang can find stddef.h etc. in this VM.
+    directory = bindings_path.parent
+    try:
+        text = bindings_path.read_text(encoding="utf-8")
+    except OSError as error:
+        print(f"bindgen: cannot read {bindings_path}: {error}", file=sys.stderr)
+        return 2
+
+    try:
+        bindings = json.loads(text)
+    except json.JSONDecodeError as error:
+        print(f"bindgen: invalid JSON in {bindings_path}: {error}", file=sys.stderr)
+        return 2
+
+    schema = bindings.get("schema", 1)
+    if schema != 2:
+        print(
+            f"bindgen: {bindings_path} has schema {schema}; this bindgen requires schema 2",
+            file=sys.stderr,
+        )
+        return 2
+
+    headers = bindings.get("headers", [])
+    include_dirs = bindings.get("include_dirs", [])
+    defines = bindings.get("defines", [])
+    prefixes = bindings.get("prefixes", [])
+    clang_flags = bindings.get("clang_flags", [])
+    cc_flags = bindings.get("cc_flags", [])
+    package = bindings.get("package", bindings_path.parent.name)
+    module = bindings.get("module", package)
+
+    clang_include_dirs: list[Path] = []
+    vendor_root = directory
+    for value in include_dirs:
+        included = (vendor_root / value).resolve()
+        if included not in clang_include_dirs:
+            clang_include_dirs.append(included)
+    if vendor_root not in clang_include_dirs:
+        clang_include_dirs.append(vendor_root)
     for candidate in (
         Path("/usr/lib/gcc/x86_64-linux-gnu/13/include"),
         Path(__file__).resolve().parent / "include",
     ):
-        if candidate.exists() and candidate not in include_dirs:
-            include_dirs.append(candidate)
+        if candidate.exists() and candidate not in clang_include_dirs:
+            clang_include_dirs.append(candidate)
 
-    module = args.module or sanitize(
-        re.sub(r"\.h$", "", header.name), set()
-    )
-    flags = [f"-I{directory}" for directory in include_dirs]
-    flags.extend(f"-D{value}" for value in args.define)
-    flags.extend(args.flag)
-
-    import shlex
+    flags = [f"-I{directory}" for directory in clang_include_dirs]
+    flags.extend(f"-D{value}" for value in defines)
+    flags.extend(clang_flags)
+    flags.extend(cc_flags)
 
     try:
         script_path = os.path.relpath(__file__, os.getcwd())
     except ValueError:
         script_path = os.path.basename(__file__)
     command: Optional[str] = " ".join(
-        shlex.quote(part)
-        for part in [sys.executable, script_path, *sys.argv[1:]]
+        part for part in [sys.executable, script_path, *sys.argv[1:]]
     )
-    source_label = args.header
+    source_label = ", ".join(headers)
     if args.reproducible:
-        # The command line and any checkout-specific absolute path would make
-        # the generated files differ between machines. Label the header
-        # relative to the generated file instead, which is stable.
         command = None
         try:
             source_label = os.path.relpath(
-                header, Path(args.output).resolve().parent
-            )
+                directory / headers[0], Path(args.output).resolve().parent
+            ) if headers else bindings_path.name
         except ValueError:
-            source_label = header.name
+            source_label = bindings_path.name
 
     with tempfile.TemporaryDirectory(prefix="loi-bindgen-") as temporary:
         temporary_path = Path(temporary)
+        header_list = "\n".join(f'#include "{h}"' for h in headers)
         wrapper = temporary_path / "bindgen_wrapper.c"
-        wrapper.write_text(f'#include "{header}"\n', encoding="utf-8")
-        bind_dirs = [*include_dirs, temporary_path]
+        wrapper.write_text(f"{header_list}\n", encoding="utf-8")
+        bind_dirs = [*clang_include_dirs, temporary_path]
 
         ast = run_clang_ast(args.clang, wrapper, flags)
-        generator = Bindgen(bind_dirs, args.prefix, module)
+        generator = Bindgen(bind_dirs, prefixes, module)
         for node in ast.get("inner", []):
             generator.collect(node)
         generator.assign_names()
@@ -2035,30 +1857,25 @@ def main(argv: Optional[list[str]] = None) -> int:
             }
             generator.add_macros(definitions)
 
-        needs_shim = any(
-            function.needs_shim for function in generator.bound_functions
-        )
-        if needs_shim and not args.shim:
-            print(
-                "bindgen: this header needs a C shim for safe struct/out-parameter "
-                "conversion; pass --shim FILE",
-                file=sys.stderr,
-            )
-            return 2
-
         output_path = Path(args.output)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         output_path.write_text(
             generator.emit_loi(source_label, command), encoding="utf-8"
         )
 
-        if args.shim:
-            shim_path = Path(args.shim)
-            shim_path.parent.mkdir(parents=True, exist_ok=True)
-            shim_path.write_text(
-                generator.emit_shim(
-                    args.header, source_label, command, args.shim
-                ),
+        if args.layout_check:
+            layout_path = Path(args.layout_check)
+            layout_path.parent.mkdir(parents=True, exist_ok=True)
+            layout_path.write_text(
+                generator.emit_layout_check(source_label, command),
+                encoding="utf-8",
+            )
+
+        if args.symbol_check:
+            symbol_path = Path(args.symbol_check)
+            symbol_path.parent.mkdir(parents=True, exist_ok=True)
+            symbol_path.write_text(
+                generator.emit_symbol_check(source_label, command),
                 encoding="utf-8",
             )
 
@@ -2067,7 +1884,7 @@ def main(argv: Optional[list[str]] = None) -> int:
             skipped_path.parent.mkdir(parents=True, exist_ok=True)
             lines = [
                 "Declarations skipped by tools/bindgen/bindgen.py",
-                f"Header: {source_label}",
+                f"Bindings: {bindings_path}",
                 f"Functions bound: {len(generator.bound_functions)}",
                 f"Constants bound: {len(generator.constants)}",
                 f"Shapes bound: {len(generator.used_shapes)}",

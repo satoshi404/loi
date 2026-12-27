@@ -8,6 +8,7 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
+| 2026-12-26 | Arrays `[T; N]` passed as `extern flow` parameters decay to `T *` in the C ABI on both backends, matching C's array-to-pointer decay rule. LLVM `extern_value_abi` returns `Plain("ptr")` for `Ty::Array`; C11 `param_decl` emits `T *` for extern array params; call sites pass `(T *)&array`. | Active | [details](decisions/2026-12.md#2026-12-26-arrays-decay-to-pointer-in-extern-flow) |
 | 2026-12-18 | Generic `choice` declarations (stage 1): canonical braces, unit variants without a payload (`Nil` for Option), explicit `Name<T>.Variant` references and monomorphization per concrete type; slice payloads and tag-aware reads/clone are part of the design. | Active | [details](decisions/2026-12.md#2026-12-18-generic-choice-stage-1) |
 | 2026-12-17 | Raw `ptr<T>`: pointer operations require `unsafe`/`protect` (not `pure flow`); `ptr_is_null` is safe; no runtime null/bounds/lifetime checks (C/LLVM UB). | Active | [details](decisions/2026-12.md#2026-12-17-raw-pointer-policy) |
 | 2026-12-13 | `@cfg(feature)` is wired to `--feature`/`--no-default-features` (defaults from the manifest `features`), to `LOI_FEATURES` for child builds and to the build cache; `@entry` is only accepted on `main`. | Active | [details](decisions/2026-12.md#2026-12-13-cfg-features-and-entry) |
@@ -362,3 +363,37 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 | 2026-11-25 | A clean `--error-format json` check emits `[]` | Active | [details](decisions/2026-11.md#2026-11-25-a-clean-error-format-json-check-emits) |
 | 2026-12-12 | A failed `loi fmt` produces no LSP edit; `loi-lsp` resolves the cache directory for every platform | Active | [details](decisions/2026-12.md#2026-12-12-lsp-formatting-failure) |
 | 2026-12-12 | Code templates are stripped at the C entry point so stage-separated builds and cached programs can compile | Active | [details](decisions/2026-12.md#2026-12-12-code-templates-at-c-entry) |
+| 2026-12-26 | `ptr_of(xs)` / `slice_ptr(xs)` extract the data pointer from a slice (`ptr<T>`); `ptr_of` is safe to form, `unsafe`/`protect` to deref. C11 emits `(T *)xs.data`; LLVM emits `extractvalue %LoiSlice, 0`. Parameter-level `with { c_pass: "data" }` on `extern flow` slice params passes `T *` instead of `LoiSlice` in both backends. | Active | [details](decisions/2026-12.md#2026-12-26-ptr-of-and-c-pass-data) |
+| 2026-12-26 | Stdlib FFI: `os/env.loi`, `os/file.loi`, `os/stdio.loi`, `lsp/shim.loi`,
+  `os/process.loi` and `net/socket.loi` call libc directly via `extern flow`
+  declarations instead of C shims. A minimal `stdlib/ffi_wrap.c` wraps
+  `getenv`, `__errno_location`, `open`, `read`, `write`, `stat`, `fopen`,
+  `fclose`, `fread`, `fwrite`, `fflush`, `fseek`, `ftell`, `remove`, process
+  spawning (`fork`/`exec`/`CreateProcessA` via `cmd /c`) and TCP sockets
+  (`socket`/`connect`/`send`/`recv`/`close`, dynamically loading `ws2_32.dll`
+  on Windows). All 6 stdlib C shims (`os_shim.c`, `stdio_shim.c`, `lsp_shim.c`,
+  `process_shim.c`, `net_shim.c`) are no longer needed for these modules.
+| 2026-12-26 | Zero-shims bindgen (F3): `tools/bindgen/bindgen.py` rewritten in A+B mode
+  (no `--shim`), emitting only `extern flow` with `ptr<T>`. `bindings.json`
+  v2 schema drops `shim`, adds `layout_check`/`symbol_check`; multi-module
+  support for sokol (8 headers). Regenerated `vendor/sdl2/sdl2.loi`
+  (577 flows), `vendor/raylib/raylib.loi` (431 flows),
+  `vendor/sokol/sokol.loi` (251 flows). All 21 `*_shim.c` deleted (6 stdlib,
+  10 vendor, 5 examples). Added `loi bind verify --strict`. | Active | [details](development/PROGRESS.md#f3-zero-shims-bindgen-2026-12-26) |
+| 2026-12-26 | Zero-shims bindgen (F3): 	ools/bindgen/bindgen.py rewritten in A+B mode
+  (no --shim), emitting only extern flow with ptr<T>. indings.json
+  v2 schema drops shim, adds layout_check/symbol_check; multi-module
+  support for sokol (8 headers). Regenerated endor/sdl2/sdl2.loi
+  (577 flows), endor/raylib/raylib.loi (431 flows),
+  endor/sokol/sokol.loi (251 flows). All 21 *_shim.c deleted (6 stdlib,
+  10 vendor, 5 examples). Added loi bind verify --strict. | Active | [details](development/PROGRESS.md#f3-zero-shims-bindgen-2026-12-26) |
+| 2026-12-26 | Stdlib FFI expansion (F4): stdlib/sha256.loi (SHA-256 cryptographic hash
+  in pure Loi), stdlib/concurrency.loi (thread spawning and mutex
+  synchronization via fi_wrap.c). stdlib/ffi_wrap.c extended with thread
+  and mutex wrappers (pthread_create/pthread_join/pthread_mutex_* on
+  POSIX, CreateThread/WaitForSingleObject/InitializeCriticalSection/
+  EnterCriticalSection/LeaveCriticalSection/DeleteCriticalSection on
+  Windows). | Active | [details](development/PROGRESS.md#f4-stdlib-ecosystem-expansion-2026-12-26) |
+| 2026-12-26 | More C bindings (F4): endor/zlib/bindings.json (202 flows),
+  endor/sqlite3/bindings.json (251 flows), endor/opengl/bindings.json
+  (318 flows). All generated with 	ools/bindgen/bindgen.py in A+B mode. | Active | [details](development/PROGRESS.md#f4-more-c-bindings-2026-12-26) |

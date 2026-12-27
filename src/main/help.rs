@@ -245,6 +245,7 @@ const BIND: &str = r#"loi bind — Manage package C bindings
 
 USAGE:
     loi bind generate [PKG...] [--check]
+    loi bind verify [--strict]
     loi bind list [PKG...]
 
 About:
@@ -257,13 +258,18 @@ About:
     With no PKG, every bindings.json under the current directory is used. A
     PKG may be a package directory, a .loi module or a name under vendor/.
 
-    --check regenerates into sibling temporary files and fails when any
+    `--check` regenerates into sibling temporary files and fails when any
     tracked file differs; use it in CI. Generation is reproducible: the
     command line and absolute checkout paths are not embedded.
+
+    `verify --strict` enforces the zero-shim policy: it fails if any
+    `*_shim.c` file exists anywhere in the repository, or if any binding
+    fails to regenerate reproducibly.
 
 Example:
     loi bind generate raylib
     loi bind generate --check
+    loi bind verify --strict
     loi bind list
 "#;
 

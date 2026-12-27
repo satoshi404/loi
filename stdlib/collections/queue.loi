@@ -1,0 +1,79 @@
+//! Simple FIFO byte queue (ring buffer) in pure Loi.
+//!
+//! Import it explicitly:
+//! ```loi
+//! import "stdlib/collections/queue.loi"
+//! ```
+
+open shape ByteQueue {
+    data: [u8]
+    head: u64
+    len: u64
+    cap: u64
+}
+
+/// Create a new byte queue with the given capacity.
+open flow byte_queue_new
+    -> q: ByteQueue
+    <- cap: u64
+{
+    mut c: u64 <- cap
+    if c == 0 { c = 1 }
+    alloc(-> q.data, u8, c)
+    q.head = 0
+    q.len = 0
+    q.cap = c
+}
+
+open flow byte_queue_len
+    <- q: ByteQueue
+    => u64
+{
+    => q.len
+}
+
+open flow byte_queue_is_empty
+    <- q: ByteQueue
+    => bool
+{
+    => q.len == 0
+}
+
+open flow byte_queue_clear
+    <-> q: ByteQueue
+{
+    q.head = 0
+    q.len = 0
+}
+
+/// Push a byte. Returns false if full.
+open flow byte_queue_push
+    <-> q: ByteQueue
+    <- value: u8
+    => bool
+{
+    if q.len >= q.cap {
+        => false
+    }
+    mut tail: u64 <- (q.head + q.len) % q.cap
+    q.data[tail] = value
+    q.len = q.len + 1
+    => true
+}
+
+/// Pop a byte. Returns (ok, value); on empty returns (false, 0).
+open flow byte_queue_pop
+    <-> q: ByteQueue
+    -> ok: bool
+    -> value: u8
+{
+    if q.len == 0 {
+        ok = false
+        value = 0
+        =>
+    }
+    value = q.data[q.head]
+    q.head = (q.head + 1) % q.cap
+    q.len = q.len - 1
+    ok = true
+}

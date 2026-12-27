@@ -1,0 +1,85 @@
+//! Hex encoding/decoding in pure Loi.
+//!
+//! ```loi
+//! import "stdlib/encoding/hex.loi" as hex
+//! ```
+
+flow hex_nibble
+    <- b: u8
+    => u8
+{
+    if b < 10 {
+        => b + 48
+    }
+    => (b - 10) + 97
+}
+
+flow from_hex_nibble
+    <- c: u8
+    => i32
+{
+    if c >= 48 {
+        if c <= 57 {
+            => (c - 48) as i32
+        }
+    }
+    if c >= 97 {
+        if c <= 102 {
+            => ((c - 97) + 10) as i32
+        }
+    }
+    if c >= 65 {
+        if c <= 70 {
+            => ((c - 65) + 10) as i32
+        }
+    }
+    => -1
+}
+
+/// Encode bytes as lowercase hex. Allocates result.
+open flow encode
+    <- data: [u8]
+    => [u8]
+{
+    mut out: [u8]
+    alloc(-> out, u8, data.len * 2)
+    mut i: u64 <- 0
+    while i < data.len {
+        mut v: u8 <- data[i]
+        out[i * 2] = hex_nibble((v >> 4) & 0x0f)
+        out[i * 2 + 1] = hex_nibble(v & 0x0f)
+        i = i + 1
+    }
+    => out
+}
+
+/// Decode hex string into bytes. Returns (ok, out). On error ok is false and out is empty.
+open flow decode
+    <- text: [u8]
+    -> ok: bool
+    -> out: [u8]
+{
+    if (text.len % 2) != 0 {
+        ok = false
+        alloc(-> out, u8, 0)
+        =>
+    }
+    mut n: u64 <- text.len / 2
+    alloc(-> out, u8, n)
+    mut i: u64 <- 0
+    while i < n {
+        mut hi: i32 <- from_hex_nibble(text[i * 2])
+        mut lo: i32 <- from_hex_nibble(text[i * 2 + 1])
+        if hi < 0 {
+            ok = false
+            =>
+        }
+        if lo < 0 {
+            ok = false
+            =>
+        }
+        out[i] = (((hi as u8) << 4) | (lo as u8)) as u8
+        i = i + 1
+    }
+    ok = true
+}

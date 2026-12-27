@@ -1,0 +1,107 @@
+//! Pure-Loi byte/string utilities.
+//!
+//! ```loi
+//! import "stdlib/std/bytes.loi" as bytes
+//! ```
+
+/// Returns true if `haystack` starts with `prefix`.
+open flow starts_with
+    <- haystack: [u8]
+    <- prefix: [u8]
+    => bool
+{
+    if prefix.len > haystack.len { => false }
+    mut i: u64 <- 0
+    while i < prefix.len {
+        if haystack[i] != prefix[i] { => false }
+        i = i + 1
+    }
+    => true
+}
+
+/// Returns true if `haystack` ends with `suffix`.
+open flow ends_with
+    <- haystack: [u8]
+    <- suffix: [u8]
+    => bool
+{
+    if suffix.len > haystack.len { => false }
+    mut off: u64 <- haystack.len - suffix.len
+    mut i: u64 <- 0
+    while i < suffix.len {
+        if haystack[off + i] != suffix[i] { => false }
+        i = i + 1
+    }
+    => true
+}
+
+/// Find first occurrence of `needle` in `haystack`. Returns (found, index).
+open flow index_of
+    <- haystack: [u8]
+    <- needle: [u8]
+    -> found: bool
+    -> index: u64
+{
+    if needle.len == 0 {
+        found = true
+        index = 0
+        =>
+    }
+    if needle.len > haystack.len {
+        found = false
+        index = 0
+        =>
+    }
+    mut i: u64 <- 0
+    mut limit: u64 <- haystack.len - needle.len
+    while i <= limit {
+        mut j: u64 <- 0
+        mut ok: bool <- true
+        while j < needle.len {
+            if haystack[i + j] != needle[j] {
+                ok = false
+                j = needle.len
+            } else {
+                j = j + 1
+            }
+        }
+        if ok {
+            found = true
+            index = i
+            =>
+        }
+        i = i + 1
+    }
+    found = false
+    index = 0
+}
+
+/// Compare two byte slices for equality.
+open flow eq
+    <- a: [u8]
+    <- b: [u8]
+    => bool
+{
+    if a.len != b.len { => false }
+    mut i: u64 <- 0
+    while i < a.len {
+        if a[i] != b[i] { => false }
+        i = i + 1
+    }
+    => true
+}
+
+/// Copy bytes into a newly allocated slice.
+open flow clone_bytes
+    <- src: [u8]
+    => [u8]
+{
+    mut out: [u8]
+    alloc(-> out, u8, src.len)
+    mut i: u64 <- 0
+    while i < src.len {
+        out[i] = src[i]
+        i = i + 1
+    }
+    => out
+}

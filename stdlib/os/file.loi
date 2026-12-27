@@ -1,4 +1,6 @@
-//! Linear file handles backed by `stdlib/os_shim.c`.
+//! Linear file handles bound directly to libc via `extern flow` - no C shim
+//! is involved. The linker resolves `open`, `close`, `read`, `write` and
+//! `stat` directly against libc.
 //!
 //! Import through the package root or directly:
 //!
@@ -8,43 +10,52 @@
 //! ```
 //!
 //! ```sh
-//! loi build main.loi -o main --c-source stdlib/os_shim.c
+//! loi build main.loi -o main
 //! ```
-//!
-//! The handle is an integer descriptor; the shim owns the POSIX file details.
+
+// ---------------------------------------------------------------------------
+// Low-level libc bindings
+// ---------------------------------------------------------------------------
+
+/// Open a file descriptor. `flags` and `mode` are the POSIX `open` arguments.
+extern flow ffi_os_open as loi_ffi_open
+    <- path: cstr
+    <- flags: i32
+    <- mode: i32
+    => i32
+
+/// Close a file descriptor. Returns 0 on success, -1 on error.
+extern flow ffi_os_close as close
+    <- fd: i32
+    => i32
+
+/// Read from a file descriptor into `data`. Returns the byte count, or -1
+/// on error. On EOF returns 0.
+extern flow ffi_os_read as loi_ffi_read
+    <- fd: i32
+    <- data: ptr<i8>
+    <- n: u64
+    => i64
+
+/// Write `data` to a file descriptor. Returns the byte count, or -1 on error.
+extern flow ffi_os_write as loi_ffi_write
+    <- fd: i32
+    <- data: ptr<i8>
+    <- n: u64
+    => i64
+
+/// Test whether a filesystem path exists. Uses `stat`.
+extern flow ffi_os_stat as loi_ffi_stat
+    <- path: ptr<i8>
+    <-> info: ptr<i8>
+    => i32
 
 // ---------------------------------------------------------------------------
 // Linear file handles
 // ---------------------------------------------------------------------------
-//! A `File` is a linear non-memory resource: put it in a `guard` block and the
-//! matching `file_release` flow closes the descriptor on every exit path. The
-//! handle is an integer descriptor; the shim owns the POSIX file details.
-extern flow loi_io_open
-    <- path: cstr
-    <- write: i32
-    => i32
 
-/// True when `path` resolves to an existing filesystem entry. Unlike
-/// `open_read`, a missing path is an ordinary `false`, not an error.
-extern flow loi_os_path_exists
-    <- path: [u8]
-    => bool
-
-extern flow loi_io_close as close
-    <- fd: i32
-    => i32
-
-extern flow loi_io_read
-    <- fd: i32
-    <-> data: [u8]
-    => i64
-
-extern flow loi_io_write
-    <- fd: i32
-    <- data: [u8]
-    => i64
-
-/// An owned file descriptor. `fd` is -1 after a failed open or a release.
+/// A `File` is a linear non-memory resource: put it in a `guard` block and the
+/// matching `file_release` flow closes the descriptor on every exit path.
 open shape File {
     fd: i32
 }
@@ -56,21 +67,35 @@ open flow file_release
 {
     if file.fd >= 0 {
         unsafe {
-            _ <- loi_io_close(file.fd)
+            _ <- ffi_os_close(file.fd)
         }
         file.fd = -1
     }
 }
 
-/// True when `path` resolves to an existing filesystem entry. The path is a
-/// runtime byte slice, so it can be assembled from config and environment
-/// values; unlike `open_read`, absence is not an error.
+/// True when `path` resolves to a filesystem entry. Unlike `open_read`, a
+/// missing path is an ordinary `false`, not an error.
 open flow path_exists
     <- path: [u8]
     => bool
 {
-    unsafe {
-        => loi_os_path_exists(path)
+    protect {
+        mut path_len: u64 <- path.len as u64
+        mut path_buf: [u8]
+        alloc(-> path_buf, u8, path_len + 1)
+        for i in 0..path_len {
+            path_buf[i] = path[i]
+        }
+        path_buf[path_len] = 0
+        mut c_path: ptr<i8> <- addr_of(path_buf[0]) as ptr<i8>
+        mut stat_buf: [i8]
+        alloc(-> stat_buf, i8, 256)
+        mut stat_ptr: ptr<i8> <- addr_of(stat_buf[0]) as ptr<i8>
+        mut result: i32 <- -1
+        unsafe {
+            result = ffi_os_stat(c_path, <-> stat_ptr)
+        }
+        => result == 0
     }
 }
 
@@ -80,7 +105,9 @@ open flow open_read
     => File
 {
     unsafe {
-        => File { fd: loi_io_open(path, 0) }
+        mut fd: i32 <- -1
+        fd = ffi_os_open(path, 0, 0)
+        => File { fd: fd }
     }
 }
 
@@ -90,7 +117,9 @@ open flow open_write
     => File
 {
     unsafe {
-        => File { fd: loi_io_open(path, 1) }
+        mut fd: i32 <- -1
+        fd = ffi_os_open(path, 1, 420)
+        => File { fd: fd }
     }
 }
 
@@ -105,7 +134,9 @@ open flow read
         => -1
     }
     unsafe {
-        => loi_io_read(file.fd, <-> data)
+        mut result: i64 <- -1
+        result = ffi_os_read(file.fd, addr_of(data[0]) as ptr<i8>, data.len as u64)
+        => result
     }
 }
 
@@ -119,6 +150,8 @@ open flow write
         => -1
     }
     unsafe {
-        => loi_io_write(file.fd, data)
+        mut result: i64 <- -1
+        result = ffi_os_write(file.fd, addr_of(data[0]) as ptr<i8>, data.len as u64)
+        => result
     }
 }

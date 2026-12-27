@@ -1,0 +1,69 @@
+//! Low-level FFI declarations for C stdio.
+//!
+//! These declarations map 1:1 to libc stdio symbols (`stdin`, `stdout`,
+//! `stderr`, `fread`, `fwrite`, `fflush`). Both backends link directly
+//! against libc: no C shim is involved.
+
+/// Opaque type for a C `FILE*`.
+open opaque FILE
+
+/// Return the standard input stream.
+open extern flow ffi_stdio_stdin
+    => ptr<FILE>
+
+/// Return the standard output stream.
+open extern flow ffi_stdio_stdout
+    => ptr<FILE>
+
+/// Return the standard error stream.
+open extern flow ffi_stdio_stderr
+    => ptr<FILE>
+
+/// Read from a stream into `data`. Returns the byte count.
+open extern flow ffi_stdio_fread as fread
+    <- data: ptr<i8>
+    <- size: u64
+    <- count: u64
+    <- stream: ptr<FILE>
+    => u64
+
+/// Write `data` to a stream. Returns the byte count.
+open extern flow ffi_stdio_fwrite as fwrite
+    <- data: ptr<i8>
+    <- size: u64
+    <- count: u64
+    <- stream: ptr<FILE>
+    => u64
+
+/// Flush a stream. Returns 0 on success.
+open extern flow ffi_stdio_fflush as fflush
+    <- stream: ptr<FILE>
+    => i32
+
+/// Open a file. `mode` is a NUL-terminated string like "r", "w", "rb", "wb".
+open extern flow ffi_stdio_fopen as fopen
+    <- path: ptr<i8>
+    <- mode: cstr
+    => ptr<FILE>
+
+/// Close a stream. Returns 0 on success.
+open extern flow ffi_stdio_fclose as fclose
+    <- stream: ptr<FILE>
+    => i32
+
+/// Seek to an offset in a stream. Returns 0 on success.
+open extern flow ffi_stdio_fseek as fseek
+    <- stream: ptr<FILE>
+    <- offset: i64
+    <- whence: i32
+    => i32
+
+/// Tell the current position in a stream.
+open extern flow ffi_stdio_ftell as ftell
+    <- stream: ptr<FILE>
+    => i64
+
+/// Delete a file. Returns 0 on success.
+open extern flow ffi_stdio_remove as remove
+    <- path: ptr<i8>
+    => i32

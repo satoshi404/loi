@@ -1,0 +1,30 @@
+{
+  "schema": 2,
+  "package": "opengl",
+  "module": "opengl",
+  "headers": ["GL/gl.h"],
+  "include_dirs": ["C:/msys64/ucrt64/include"],
+  "defines": [],
+  "prefixes": ["gl"],
+  "clang_flags": [],
+  "cc_flags": [],
+  "source": {
+    "kind": "system"
+  },
+  "link": {
+    "kind": "system",
+    "libs": ["opengl32"],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": [],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "opengl.loi",
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
+  },
+  "provenance": {},
+  "tests": []
+}

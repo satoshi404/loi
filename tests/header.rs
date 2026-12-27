@@ -60,9 +60,9 @@ open flow all_parts
     => total
 }}
 {extra}"#,
-        repo_root().join("stdlib/vec.loi").display(),
-        repo_root().join("stdlib/map.loi").display(),
-        repo_root().join("stdlib/random.loi").display(),
+        repo_root().join("stdlib/vec.loi").display().to_string().replace('\\', "/"),
+        repo_root().join("stdlib/map.loi").display().to_string().replace('\\', "/"),
+        repo_root().join("stdlib/random.loi").display().to_string().replace('\\', "/"),
     )
 }
 

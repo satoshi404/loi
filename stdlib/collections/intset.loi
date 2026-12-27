@@ -1,0 +1,96 @@
+//! Simple fixed-capacity set of u64 values (linear probe, open addressing).
+//!
+//! Import it explicitly:
+//! ```loi
+//! import "stdlib/collections/intset.loi"
+//! ```
+
+open shape IntSet {
+    keys: [u64]
+    used: [u8]
+    len: u64
+    cap: u64
+}
+
+/// Create a new set with given capacity (power-of-two recommended, >= 2).
+open flow intset_new
+    -> s: IntSet
+    <- cap: u64
+{
+    mut c: u64 <- cap
+    if c < 2 { c = 2 }
+    alloc(-> s.keys, u64, c)
+    alloc(-> s.used, u8, c)
+    mut i: u64 <- 0
+    while i < c {
+        s.used[i] = 0
+        i = i + 1
+    }
+    s.len = 0
+    s.cap = c
+}
+
+open flow intset_len
+    <- s: IntSet
+    => u64
+{
+    => s.len
+}
+
+flow intset_slot
+    <- s: IntSet
+    <- key: u64
+    => u64
+{
+    // simple multiplicative hash then mod cap
+    mut h: u64 <- key * 11400714819323198485
+    => h % s.cap
+}
+
+/// Returns true if key is present.
+open flow intset_has
+    <- s: IntSet
+    <- key: u64
+    => bool
+{
+    mut idx: u64 <- intset_slot(s, key)
+    mut i: u64 <- 0
+    while i < s.cap {
+        mut j: u64 <- (idx + i) % s.cap
+        if s.used[j] == 0 {
+            => false
+        }
+        if s.keys[j] == key {
+            => true
+        }
+        i = i + 1
+    }
+    => false
+}
+
+/// Insert key. Returns true if inserted, false if already present or full.
+open flow intset_add
+    <-> s: IntSet
+    <- key: u64
+    => bool
+{
+    if s.len >= s.cap {
+        => false
+    }
+    mut idx: u64 <- intset_slot(s, key)
+    mut i: u64 <- 0
+    while i < s.cap {
+        mut j: u64 <- (idx + i) % s.cap
+        if s.used[j] == 0 {
+            s.used[j] = 1
+            s.keys[j] = key
+            s.len = s.len + 1
+            => true
+        }
+        if s.keys[j] == key {
+            => false
+        }
+        i = i + 1
+    }
+    => false
+}

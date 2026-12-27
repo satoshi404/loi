@@ -1,0 +1,137 @@
+//! Concurrency primitives backed by `stdlib/ffi_wrap.c`.
+//!
+//! Provides thread spawning and mutex-based synchronization. Threads run a
+//! Loi flow of type `fn(i32) => i32`, taking an integer argument and
+//! returning an integer result. Mutexes provide mutual exclusion.
+//!
+//! Import it explicitly:
+//!
+//! ```loi
+//! import "stdlib/concurrency.loi"
+//! ```
+
+/// Spawn a new thread running `fn` with argument `arg`. Returns a thread
+/// handle, or -1 on failure. Use `thread_join` to wait for completion and
+/// retrieve the result.
+extern flow loi_ffi_thread_create as loi_ffi_thread_create
+    <- fn: ptr<i8>
+    <- arg: i32
+    => i32
+
+/// Wait for thread `handle` to finish. Returns 0 on success, -1 on failure.
+/// If `result_out` is non-null, stores the thread's return value there.
+extern flow loi_ffi_thread_join as loi_ffi_thread_join
+    <- handle: i32
+    <- result_out: ptr<i32>
+    => i32
+
+/// Create a mutex. Returns a handle, or -1 on failure.
+extern flow loi_ffi_mutex_create as loi_ffi_mutex_create
+    => i32
+
+/// Lock mutex `handle`. Blocks until the mutex is available.
+extern flow loi_ffi_mutex_lock as loi_ffi_mutex_lock
+    <- handle: i32
+
+/// Unlock mutex `handle`.
+extern flow loi_ffi_mutex_unlock as loi_ffi_mutex_unlock
+    <- handle: i32
+
+/// Destroy mutex `handle`, freeing its resources.
+extern flow loi_ffi_mutex_destroy as loi_ffi_mutex_destroy
+    <- handle: i32
+
+/// A thread handle returned by `spawn`.
+open shape Thread {
+    handle: i32
+}
+
+/// Spawn a thread running `fn` with argument `arg`. Returns a `Thread` handle.
+open flow spawn
+    <- fn: ptr<i8>
+    <- arg: i32
+    => Thread
+{
+    unsafe {
+        mut h: i32 <- loi_ffi_thread_create(fn, arg)
+        if h < 0 {
+            => Thread { handle: -1 }
+        }
+        => Thread { handle: h }
+    }
+}
+
+/// Wait for thread `t` to finish. Returns the thread's return value, or -1
+/// if the join failed.
+open flow join
+    <- t: Thread
+    => i32
+{
+    if t.handle < 0 {
+        => -1
+    }
+    mut result: i32 <- 0
+    unsafe {
+        mut r: ptr<i32> <- addr_of(result)
+        mut rc: i32 <- loi_ffi_thread_join(t.handle, r)
+        if rc < 0 {
+            => -1
+        }
+        => result
+    }
+}
+
+/// A mutex handle returned by `mutex_new`.
+open shape Mutex {
+    handle: i32
+}
+
+/// Create a new mutex. Returns a `Mutex` handle, or a handle with -1 on
+/// failure.
+open flow mutex_new
+    => Mutex
+{
+    unsafe {
+        mut h: i32 <- loi_ffi_mutex_create()
+        if h < 0 {
+            => Mutex { handle: -1 }
+        }
+        => Mutex { handle: h }
+    }
+}
+
+/// Lock mutex `m`. Blocks until the mutex is available.
+open flow mutex_lock
+    <- m: Mutex
+{
+    if m.handle < 0 {
+        => 
+    }
+    unsafe {
+        loi_ffi_mutex_lock(m.handle)
+    }
+}
+
+/// Unlock mutex `m`.
+open flow mutex_unlock
+    <- m: Mutex
+{
+    if m.handle < 0 {
+        => 
+    }
+    unsafe {
+        loi_ffi_mutex_unlock(m.handle)
+    }
+}
+
+/// Destroy mutex `m`, freeing its resources.
+open flow mutex_destroy
+    <- m: Mutex
+{
+    if m.handle < 0 {
+        => 
+    }
+    unsafe {
+        loi_ffi_mutex_destroy(m.handle)
+    }
+}

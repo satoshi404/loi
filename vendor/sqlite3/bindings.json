@@ -1,0 +1,30 @@
+{
+  "schema": 2,
+  "package": "sqlite3",
+  "module": "sqlite3",
+  "headers": ["sqlite3.h"],
+  "include_dirs": ["C:/msys64/ucrt64/include"],
+  "defines": [],
+  "prefixes": ["sqlite3_"],
+  "clang_flags": [],
+  "cc_flags": [],
+  "source": {
+    "kind": "system"
+  },
+  "link": {
+    "kind": "system",
+    "libs": ["sqlite3"],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": [],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "sqlite3.loi",
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
+  },
+  "provenance": {},
+  "tests": []
+}

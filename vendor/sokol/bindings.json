@@ -1,0 +1,39 @@
+{
+  "schema": 2,
+  "package": "sokol",
+  "module": "sokol",
+  "headers": [
+    "sokol_app.h",
+    "sokol_args.h",
+    "sokol_audio.h",
+    "sokol_fetch.h",
+    "sokol_gfx.h",
+    "sokol_glue.h",
+    "sokol_log.h",
+    "sokol_time.h"
+  ],
+  "include_dirs": ["."],
+  "defines": ["SOKOL_NO_DOCUMENTATION", "SOKOL_NOAPI", "SOKOL_DUMMY_BACKEND"],
+  "prefixes": ["sg_", "sa_", "sapp_", "stm_", "slog_", "sglue_", "sargs_", "sfetch_", "stime_"],
+  "clang_flags": [],
+  "cc_flags": [],
+  "source": {
+    "kind": "vendored"
+  },
+  "link": {
+    "kind": "system",
+    "libs": [],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": [],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "sokol.loi",
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
+  },
+  "provenance": {},
+  "tests": []
+}

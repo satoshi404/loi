@@ -1,0 +1,4 @@
+//! Small pure-Loi collection utilities.
+
+open import "collections/queue.loi"
+open import "collections/intset.loi"

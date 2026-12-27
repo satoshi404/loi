@@ -1,0 +1,305 @@
+Declarations skipped by tools/bindgen/bindgen.py
+Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\zlib\bindings.json
+Functions bound: 202
+Constants bound: 70
+Shapes bound: 8
+Opaque handles bound: 2
+
+__p__acmdln: returns a pointer-to-pointer
+__p__wcmdln: returns a pointer-to-pointer
+__wcserror: returns unsupported pointer type 'wchar_t *'
+_execl: variadic function
+_execle: variadic function
+_execlp: variadic function
+_execlpe: variadic function
+_execute_onexit_table: parameter 'arg0' points to unsafe record 'struct _onexit_table_t'
+_execv: parameter '_ArgList' is a pointer-to-pointer
+_execve: parameter '_ArgList' is a pointer-to-pointer
+_execvp: parameter '_ArgList' is a pointer-to-pointer
+_execvpe: parameter '_ArgList' is a pointer-to-pointer
+_get_initial_narrow_environment: returns a pointer-to-pointer
+_get_initial_wide_environment: returns a pointer-to-pointer
+_get_narrow_winmain_command_line: returns unsupported pointer type 'char *'
+_get_wide_winmain_command_line: returns unsupported pointer type 'wchar_t *'
+_getcwd: returns unsupported pointer type 'char *'
+_initialize_onexit_table: parameter 'arg0' points to unsafe record 'struct _onexit_table_t'
+_initterm: parameter '_First' has unsupported pointer type '_PVFV *'
+_initterm_e: parameter '_First' has unsupported pointer type '_PIFV *'
+_memicmp_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_mktemp: returns unsupported pointer type 'char *'
+_open: variadic function
+_register_onexit_function: parameter 'arg0' points to unsafe record 'struct _onexit_table_t'
+_sopen: variadic function
+_spawnl: variadic function
+_spawnle: variadic function
+_spawnlp: variadic function
+_spawnlpe: variadic function
+_spawnv: parameter '_ArgList' is a pointer-to-pointer
+_spawnve: parameter '_ArgList' is a pointer-to-pointer
+_spawnvp: parameter '_ArgList' is a pointer-to-pointer
+_spawnvpe: parameter '_ArgList' is a pointer-to-pointer
+_strcoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strdup: returns unsupported pointer type 'char *'
+_strerror: returns unsupported pointer type 'char *'
+_stricmp_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_stricoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strlwr: returns unsupported pointer type 'char *'
+_strlwr_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strncat_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strncoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strncpy_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strnicmp_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strnicoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strnset: returns unsupported pointer type 'char *'
+_strnset_l: returns unsupported pointer type 'char *'
+_strrev: returns unsupported pointer type 'char *'
+_strset: returns unsupported pointer type 'char *'
+_strset_l: returns unsupported pointer type 'char *'
+_strtok_s_l: returns unsupported pointer type 'char *'
+_strupr: returns unsupported pointer type 'char *'
+_strupr_l: returns unsupported pointer type 'char *'
+_strupr_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_strxfrm_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcscoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsdup: returns unsupported pointer type 'wchar_t *'
+_wcserror: returns unsupported pointer type 'wchar_t *'
+_wcsicmp_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsicoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcslwr: returns unsupported pointer type 'wchar_t *'
+_wcslwr_l: returns unsupported pointer type 'wchar_t *'
+_wcslwr_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsncat_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsncoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsncpy_l: returns unsupported pointer type 'wchar_t *'
+_wcsncpy_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsnicmp_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsnicoll_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsnset: returns unsupported pointer type 'wchar_t *'
+_wcsnset_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsrev: returns unsupported pointer type 'wchar_t *'
+_wcsset: returns unsupported pointer type 'wchar_t *'
+_wcsset_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcstok: returns unsupported pointer type 'wchar_t *'
+_wcstok_s_l: returns unsupported pointer type 'wchar_t *'
+_wcsupr: returns unsupported pointer type 'wchar_t *'
+_wcsupr_l: returns unsupported pointer type 'wchar_t *'
+_wcsupr_s_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wcsxfrm_l: parameter '_Locale' points to unsafe record 'struct localeinfo_struct'
+_wexecl: variadic function
+_wexecle: variadic function
+_wexeclp: variadic function
+_wexeclpe: variadic function
+_wexecv: parameter '_ArgList' is a pointer-to-pointer
+_wexecve: parameter '_ArgList' is a pointer-to-pointer
+_wexecvp: parameter '_ArgList' is a pointer-to-pointer
+_wexecvpe: parameter '_ArgList' is a pointer-to-pointer
+_wmktemp: returns unsupported pointer type 'wchar_t *'
+_wopen: variadic function
+_wsopen: variadic function
+_wspawnl: variadic function
+_wspawnle: variadic function
+_wspawnlp: variadic function
+_wspawnlpe: variadic function
+_wspawnv: parameter '_ArgList' is a pointer-to-pointer
+_wspawnve: parameter '_ArgList' is a pointer-to-pointer
+_wspawnvp: parameter '_ArgList' is a pointer-to-pointer
+_wspawnvpe: parameter '_ArgList' is a pointer-to-pointer
+deflate: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateBound: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateBound_z: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateCopy: parameter 'dest' points to unsafe record 'struct z_stream_s'
+deflateEnd: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateGetDictionary: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateInit2_: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateInit_: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateParams: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflatePending: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflatePrime: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateReset: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateResetKeep: parameter 'arg0' points to unsafe record 'struct z_stream_s'
+deflateSetDictionary: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateSetHeader: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateTune: parameter 'strm' points to unsafe record 'struct z_stream_s'
+deflateUsed: parameter 'strm' points to unsafe record 'struct z_stream_s'
+execl: variadic function
+execle: variadic function
+execlp: variadic function
+execlpe: variadic function
+execv: parameter '_ArgList' is a pointer-to-pointer
+execve: parameter '_ArgList' is a pointer-to-pointer
+execvp: parameter '_ArgList' is a pointer-to-pointer
+execvpe: parameter '_ArgList' is a pointer-to-pointer
+get_crc_table: returns unsupported pointer type 'const z_crc_t *'
+getcwd: returns unsupported pointer type 'char *'
+getopt: parameter 'nargv' is a pointer-to-pointer
+gzbuffer: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzclearerr: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzclose: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzclose_r: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzclose_w: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzdirect: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzeof: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzerror: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzflush: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzfread: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzfwrite: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzgetc: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzgetc_: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzgets: returns unsupported pointer type 'char *'
+gzoffset: parameter 'arg0' points to unsafe record 'struct gzFile_s'
+gzprintf: variadic function
+gzputc: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzputs: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzread: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzrewind: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzseek: parameter 'arg0' points to unsafe record 'struct gzFile_s'
+gzsetparams: parameter 'file' points to unsafe record 'struct gzFile_s'
+gztell: parameter 'arg0' points to unsafe record 'struct gzFile_s'
+gzungetc: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzvprintf: parameter 'file' points to unsafe record 'struct gzFile_s'
+gzwrite: parameter 'file' points to unsafe record 'struct gzFile_s'
+inflate: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateBack: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateBackEnd: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateBackInit_: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateCodesUsed: parameter 'arg0' points to unsafe record 'struct z_stream_s'
+inflateCopy: parameter 'dest' points to unsafe record 'struct z_stream_s'
+inflateEnd: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateGetDictionary: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateGetHeader: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateInit2_: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateInit_: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateMark: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflatePrime: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateReset2: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateReset: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateResetKeep: parameter 'arg0' points to unsafe record 'struct z_stream_s'
+inflateSetDictionary: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateSync: parameter 'strm' points to unsafe record 'struct z_stream_s'
+inflateSyncPoint: parameter 'arg0' points to unsafe record 'struct z_stream_s'
+inflateUndermine: parameter 'arg0' points to unsafe record 'struct z_stream_s'
+inflateValidate: parameter 'arg0' points to unsafe record 'struct z_stream_s'
+macro CHAR_BIT: unknown identifier '__CHAR_BIT__'
+macro CHAR_MAX: unknown identifier '__SCHAR_MAX__'
+macro CHAR_MIN: unknown identifier '__SCHAR_MAX__'
+macro DUMMYSTRUCTNAME1: empty macro
+macro DUMMYSTRUCTNAME2: empty macro
+macro DUMMYSTRUCTNAME3: empty macro
+macro DUMMYSTRUCTNAME4: empty macro
+macro DUMMYSTRUCTNAME5: empty macro
+macro DUMMYSTRUCTNAME: empty macro
+macro DUMMYUNIONNAME1: empty macro
+macro DUMMYUNIONNAME2: empty macro
+macro DUMMYUNIONNAME3: empty macro
+macro DUMMYUNIONNAME4: empty macro
+macro DUMMYUNIONNAME5: empty macro
+macro DUMMYUNIONNAME6: empty macro
+macro DUMMYUNIONNAME7: empty macro
+macro DUMMYUNIONNAME8: empty macro
+macro DUMMYUNIONNAME9: empty macro
+macro DUMMYUNIONNAME: empty macro
+macro FAR: empty macro
+macro FTRUNCATE_DEFINED: empty macro
+macro INT_MAX: unknown identifier '__INT_MAX__'
+macro INT_MIN: unknown identifier '__INT_MAX__'
+macro LLONG_MAX: unknown identifier '__LONG_LONG_MAX__'
+macro LLONG_MIN: unknown identifier '__LONG_LONG_MAX__'
+macro LONG_LONG_MAX: unknown identifier '__LONG_LONG_MAX__'
+macro LONG_LONG_MIN: unknown identifier '__LONG_LONG_MAX__'
+macro LONG_MAX: unknown identifier '__LONG_MAX__'
+macro LONG_MIN: unknown identifier '__LONG_MAX__'
+macro SCHAR_MAX: unknown identifier '__SCHAR_MAX__'
+macro SCHAR_MIN: unknown identifier '__SCHAR_MAX__'
+macro SHRT_MAX: unknown identifier '__SHRT_MAX__'
+macro SHRT_MIN: unknown identifier '__SHRT_MAX__'
+macro STDC99: empty macro
+macro STDC: empty macro
+macro UCHAR_MAX: unknown identifier '__SCHAR_MAX__'
+macro UINT_MAX: unknown identifier '__INT_MAX__'
+macro ULLONG_MAX: unknown identifier '__LONG_LONG_MAX__'
+macro ULONG_LONG_MAX: unknown identifier '__LONG_LONG_MAX__'
+macro ULONG_MAX: unknown identifier '__LONG_MAX__'
+macro UNALIGNED: empty macro
+macro USHRT_MAX: unknown identifier '__SHRT_MAX__'
+macro WIN_PTHREADS_UNISTD_H: empty macro
+macro ZCONF_H: empty macro
+macro ZEXPORT: empty macro
+macro ZEXPORTVA: empty macro
+macro ZEXTERN: unknown identifier 'extern'
+macro ZLIB_H: empty macro
+macro ZLIB_VERSION: unsupported token near '"1.4"'
+macro Z_HAVE_STDARG_H: empty macro
+macro Z_HAVE_UNISTD_H: empty macro
+macro Z_LFS64: empty macro
+macro Z_U4: unknown identifier 'unsigned'
+macro Z_WINLFS: empty macro
+macro wcswcs: unknown identifier 'wcsstr'
+macro z_const: empty macro
+macro z_off64_t: unknown identifier 'long'
+macro z_off_t: unknown identifier 'off_t'
+macro zlib_version: function-like macro 'zlibVersion' is not supported
+memccpy: parameter 'arg3' has unsupported type '__size_t'
+memchr: parameter 'arg2' has unsupported type '__size_t'
+memcmp: parameter 'arg2' has unsupported type '__size_t'
+memcpy: parameter 'arg2' has unsupported type '__size_t'
+memmove: parameter 'arg2' has unsupported type '__size_t'
+mempcpy: parameter 'arg2' has unsupported type '__size_t'
+memset: parameter 'arg2' has unsupported type '__size_t'
+mktemp: returns unsupported pointer type 'char *'
+open64: variadic function
+open: variadic function
+sopen: variadic function
+spawnl: variadic function
+spawnle: variadic function
+spawnlp: variadic function
+spawnlpe: variadic function
+spawnv: parameter '_ArgList' is a pointer-to-pointer
+spawnve: parameter '_ArgList' is a pointer-to-pointer
+spawnvp: parameter '_ArgList' is a pointer-to-pointer
+spawnvpe: parameter '_ArgList' is a pointer-to-pointer
+strcat: returns unsupported pointer type 'char *'
+strchr: returns unsupported pointer type 'char *'
+strcpy: returns unsupported pointer type 'char *'
+strcspn: returns unsupported type '__size_t'
+strdup: returns unsupported pointer type 'char *'
+strerror: returns unsupported pointer type 'char *'
+strlen: returns unsupported type '__size_t'
+strlwr: returns unsupported pointer type 'char *'
+strlwr_l: returns unsupported pointer type 'char *'
+strncasecmp: parameter 'arg2' has unsupported type '__size_t'
+strncat: returns unsupported pointer type 'char *'
+strncmp: parameter 'arg2' has unsupported type '__size_t'
+strncpy: returns unsupported pointer type 'char *'
+strndup: returns unsupported pointer type 'char *'
+strnlen_s: static or inline function
+strnset: returns unsupported pointer type 'char *'
+strpbrk: returns unsupported pointer type 'char *'
+strrchr: returns unsupported pointer type 'char *'
+strrev: returns unsupported pointer type 'char *'
+strset: returns unsupported pointer type 'char *'
+strspn: returns unsupported type '__size_t'
+strstr: returns unsupported pointer type 'char *'
+strtok: returns unsupported pointer type 'char *'
+strtok_r: returns unsupported pointer type 'char *'
+strtok_s: returns unsupported pointer type 'char *'
+strupr: returns unsupported pointer type 'char *'
+strxfrm: returns unsupported type '__size_t'
+wcscat: returns unsupported pointer type 'wchar_t *'
+wcschr: returns unsupported pointer type 'unsigned short *'
+wcscpy: returns unsupported pointer type 'wchar_t *'
+wcsdup: returns unsupported pointer type 'wchar_t *'
+wcslen: returns unsupported type '__size_t'
+wcslwr: returns unsupported pointer type 'wchar_t *'
+wcsncat: returns unsupported pointer type 'wchar_t *'
+wcsncmp: parameter 'arg2' has unsupported type '__size_t'
+wcsncpy: returns unsupported pointer type 'wchar_t *'
+wcsnlen_s: static or inline function
+wcsnset: returns unsupported pointer type 'wchar_t *'
+wcspbrk: returns unsupported pointer type 'wchar_t *'
+wcsrchr: returns unsupported pointer type 'wchar_t *'
+wcsrev: returns unsupported pointer type 'wchar_t *'
+wcsset: returns unsupported pointer type 'wchar_t *'
+wcsstr: returns unsupported pointer type 'wchar_t *'
+wcstok: returns unsupported pointer type 'wchar_t *'
+wcstok_s: returns unsupported pointer type 'wchar_t *'
+wcsupr: returns unsupported pointer type 'wchar_t *'

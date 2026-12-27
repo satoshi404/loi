@@ -1,43 +1,62 @@
-//! Process spawning with captured output, backed by `stdlib/process_shim.c`.
+//! Process spawning with captured output, backed by `stdlib/ffi_wrap.c`.
 //!
-//! The shim calls sit in explicit `unsafe` blocks at the FFI edge; every
+//! The FFI calls sit in explicit `unsafe` blocks at the FFI edge; every
 //! caller above them uses ordinary safe Loi.
 //!
 //! `spawn` takes a shell command and returns a linear `Process` handle;
 //! put it in a `guard` block and the convention-named `process_release` flow
-//! frees the captured output on every exit path. The shim runs the command
-//! with `/bin/sh -c`, redirects stdout and stderr to temporary files before
-//! `exec`, and reaps the child, so large output cannot deadlock the parent.
+//! frees the captured output on every exit path. The wrapper runs the command
+//! with `/bin/sh -c` (POSIX) or `CreateProcessA` (Windows), redirects stdout
+//! and stderr to temporary files before `exec`, and reaps the child, so large
+//! output cannot deadlock the parent.
 //!
 //! `spawn_args` is the safe entry point: it takes an explicit program
 //! and argument list and shell-quotes each byte string before calling
 //! `spawn`. Use it whenever any argument comes from user input.
 //!
 //! Build with:
-//! `loi build main.loi -o main --c-source stdlib/process_shim.c`
+//! `loi build main.loi -o main --c-source stdlib/ffi_wrap.c`
 import "../std/vec.loi"
 
-extern flow loi_process_spawn
-    <- command: [u8]
+// ---------------------------------------------------------------------------
+// Low-level libc bindings
+// ---------------------------------------------------------------------------
+
+/// Spawn a shell command and return a linear process handle. Returns -1 on
+/// failure. Captured stdout/stderr are stored per-handle and can be read with
+/// `loi_ffi_process_output_len` / `loi_ffi_process_read_output`.
+extern flow loi_ffi_process_spawn as loi_ffi_process_spawn
+    <- command: [u8] { c_pass: "data" }
+    <- len: u64
     => i32
 
-extern flow loi_process_output_len
+/// Return the captured length (stdout when `which == 0`, stderr when `== 1`).
+extern flow loi_ffi_process_output_len as loi_ffi_process_output_len
     <- handle: i32
     <- which: i32
     => i64
 
-extern flow loi_process_read_output
+/// Copy captured output into a caller-owned buffer. Returns the full length
+/// (which may exceed `data.len`); nothing is copied past the buffer's end.
+extern flow loi_ffi_process_read_output as loi_ffi_process_read_output
     <- handle: i32
     <- which: i32
-    <-> data: [u8]
+    <- data: ptr<i8>
+    <- n: u64
     => i64
 
-extern flow loi_process_exit_code
+/// Return the exit status (128 + signal for a signalled child, -1 on failure).
+extern flow loi_ffi_process_exit_code as loi_ffi_process_exit_code
     <- handle: i32
     => i32
 
-extern flow loi_process_release
+/// Free the captured buffers for a handle.
+extern flow loi_ffi_process_release as loi_ffi_process_release
     <- handle: i32
+
+// ---------------------------------------------------------------------------
+// Linear process handle
+// ---------------------------------------------------------------------------
 
 /// A linear handle to a finished child process and its captured streams.
 /// `handle` is -1 or less when spawning failed; such a value is still safe to
@@ -52,7 +71,7 @@ open flow process_release
 {
     if process.handle > 0 {
         unsafe {
-            loi_process_release(process.handle)
+            loi_ffi_process_release(process.handle)
         }
         process.handle = -1
     }
@@ -99,7 +118,10 @@ open flow spawn
     => Process
 {
     unsafe {
-        => Process { handle: loi_process_spawn(command) }
+        mut len: u64 <- command.len as u64
+        mut handle: i32 <- -1
+        handle = loi_ffi_process_spawn(command, len)
+        => Process { handle: handle }
     }
 }
 
@@ -118,7 +140,7 @@ open flow stdout_len
         => 0
     }
     unsafe {
-        => loi_process_output_len(process.handle, 0)
+        => loi_ffi_process_output_len(process.handle, 0)
     }
 }
 
@@ -130,7 +152,7 @@ open flow stderr_len
         => 0
     }
     unsafe {
-        => loi_process_output_len(process.handle, 1)
+        => loi_ffi_process_output_len(process.handle, 1)
     }
 }
 
@@ -145,7 +167,9 @@ open flow read_stdout
         => 0
     }
     unsafe {
-        => loi_process_read_output(process.handle, 0, <-> data)
+        => loi_ffi_process_read_output(process.handle, 0,
+                                       addr_of(data[0]) as ptr<i8>,
+                                       data.len as u64)
     }
 }
 
@@ -159,7 +183,9 @@ open flow read_stderr
         => 0
     }
     unsafe {
-        => loi_process_read_output(process.handle, 1, <-> data)
+        => loi_ffi_process_read_output(process.handle, 1,
+                                       addr_of(data[0]) as ptr<i8>,
+                                       data.len as u64)
     }
 }
 
@@ -208,6 +234,6 @@ open flow exit_code
         => -1
     }
     unsafe {
-        => loi_process_exit_code(process.handle)
+        => loi_ffi_process_exit_code(process.handle)
     }
 }

@@ -478,6 +478,7 @@ fn llvm_backend_emits_packed_and_aligned_layouts() {
         return;
     }
     let dir = test_dir("with-layout");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = write_program(
         &dir,
         r#"with { packed: true }
@@ -563,6 +564,8 @@ flow main
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi build --backend llvm should run");
     assert!(
@@ -603,6 +606,7 @@ fn llvm_backend_builds_and_runs_with_the_same_output_as_c11() {
         return;
     }
     let dir = test_dir("build");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = write_program(&dir, PROGRAM);
     let c_exe = dir.join("c_program");
     let llvm_exe = dir.join("llvm_program");
@@ -627,6 +631,8 @@ fn llvm_backend_builds_and_runs_with_the_same_output_as_c11() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -660,6 +666,7 @@ fn printf_matches_c11_across_format_kinds() {
         return;
     }
     let dir = test_dir("printf");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = write_program(
         &dir,
         r#"open flow main
@@ -693,6 +700,8 @@ fn printf_matches_c11_across_format_kinds() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -1890,6 +1899,7 @@ fn clock_helpers_need_no_shim_in_either_backend() {
         return;
     }
     let dir = test_dir("clock");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
         "open import \"{}/os/time.loi\"\n\
@@ -1924,6 +1934,8 @@ fn clock_helpers_need_no_shim_in_either_backend() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -1957,6 +1969,7 @@ fn stdio_helpers_need_no_shim_in_either_backend() {
         return;
     }
     let dir = test_dir("stdio");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
         "open import \"{}/os/stdio.loi\"\n\
@@ -1999,6 +2012,8 @@ fn stdio_helpers_need_no_shim_in_either_backend() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -2045,6 +2060,7 @@ fn env_helpers_need_no_shim_in_either_backend() {
         return;
     }
     let dir = test_dir("env");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
         "open import \"{}/os/env.loi\"\n\
@@ -2076,7 +2092,7 @@ fn env_helpers_need_no_shim_in_either_backend() {
         .arg("-o")
         .arg(&c_exe)
         .arg("--c-source")
-        .arg(library.join("os_shim.c"))
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -2091,6 +2107,8 @@ fn env_helpers_need_no_shim_in_either_backend() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -2127,6 +2145,7 @@ fn file_helpers_need_no_shim_in_either_backend() {
         return;
     }
     let dir = test_dir("file");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let payload = dir.join("payload.txt");
     fs::write(&payload, b"loi file parity").expect("payload should be writable");
@@ -2163,7 +2182,7 @@ fn file_helpers_need_no_shim_in_either_backend() {
         .arg("-o")
         .arg(&c_exe)
         .arg("--c-source")
-        .arg(library.join("os_shim.c"))
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -2178,6 +2197,8 @@ fn file_helpers_need_no_shim_in_either_backend() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -2211,6 +2232,7 @@ fn net_helpers_need_no_shim_in_either_backend() {
         return;
     }
     let dir = test_dir("net");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let library = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("stdlib");
     let source = format!(
         "open import \"{}/net/address.loi\"\n\
@@ -2251,6 +2273,8 @@ fn net_helpers_need_no_shim_in_either_backend() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -2741,6 +2765,7 @@ fn llvm_example_matches_the_c11_backend() {
         return;
     }
     let dir = test_dir("example");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join("llvm_scalars.loi");
@@ -2766,6 +2791,8 @@ fn llvm_example_matches_the_c11_backend() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -2985,6 +3012,7 @@ fn slice_field_shapes_match_c11_across_backends() {
         return;
     }
     let dir = test_dir("slice-fields");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = write_program(
         &dir,
         r#"shape Pair {
@@ -3040,6 +3068,7 @@ fn llvm_backend_matches_c11_for_slices_protect_and_alloc() {
         return;
     }
     let dir = test_dir("slice-parity");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join("llvm_slices.loi");
@@ -3065,6 +3094,8 @@ fn llvm_backend_matches_c11_for_slices_protect_and_alloc() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -3145,6 +3176,7 @@ fn out_and_inout_shape_parameters_match_c11() {
         return;
     }
     let dir = test_dir("inout-shape");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = write_program(
         &dir,
         r#"shape Point { x: i32 }
@@ -3196,6 +3228,8 @@ open flow main
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -3369,6 +3403,7 @@ fn llvm_matches_c11_arithmetic_traps() {
         return;
     }
     let dir = test_dir("arithmetic-traps");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let source = "open flow main\n    => i32\n{\n    mut x: i8 <- 127\n    x += 1\n    print_int(x as i32)\n    => 0\n}\n";
     let input = write_program(&dir, source);
     let c_exe = dir.join("c_program");
@@ -3393,6 +3428,8 @@ fn llvm_matches_c11_arithmetic_traps() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -3435,6 +3472,7 @@ fn llvm_matches_c11_for_large_negative_i64_literal() {
         eprintln!("skipping LLVM differential test: clang is not installed");
         return;
     }
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let source = "flow main {\n    x: i64 <- -9223372036854775808\n    print_int(x)\n}\n";
     let dir = test_dir("negative-i64-min");
     let input = write_program(&dir, source);
@@ -3459,6 +3497,8 @@ fn llvm_matches_c11_for_large_negative_i64_literal() {
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("LLVM build should run");
     assert!(
@@ -3832,6 +3872,7 @@ fn llvm_backend_builds_variadic_flows_with_c11_parity() {
         return;
     }
     let dir = test_dir("variadic-flow");
+    let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let input = write_program(
         &dir,
         r#"flow count(... xs: i32) => u64 {
@@ -3884,6 +3925,8 @@ open flow main
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi should run");
     assert!(
@@ -3988,6 +4031,8 @@ fn front4_example_matches_c11(
         .arg("llvm")
         .arg("-o")
         .arg(&llvm_exe)
+        .arg("--c-source")
+        .arg(manifest.join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi build should run");
     assert!(

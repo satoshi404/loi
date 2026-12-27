@@ -1,0 +1,49 @@
+//! Low-level FFI declarations for POSIX functions.
+//!
+//! These declarations are guarded with `@cfg` so the Windows backend uses the
+//! Win32 equivalents where available. Each declaration maps 1:1 to a libc
+//! symbol, so both backends link directly against libc: no C shim is
+//! involved.
+
+/// Test whether a NUL-terminated environment variable is set. Returns the
+/// raw `getenv` result: non-null when set, null when unset.
+open extern flow ffi_posix_getenv
+    <- name: ptr<i8>
+    => ptr<i8>
+
+/// Return the address of the thread-local `errno` variable.
+open extern flow ffi_posix_errno_location as __errno_location
+    => ptr<i32>
+
+/// Open a file descriptor. `flags` and `mode` are the POSIX `open` arguments.
+open extern flow ffi_posix_open as posix_open
+    <- path: cstr
+    <- flags: i32
+    <- mode: i32
+    => i32
+
+/// Close a file descriptor. Returns 0 on success, -1 on error.
+open extern flow ffi_posix_close as posix_close
+    <- fd: i32
+    => i32
+
+/// Read from a file descriptor into `data`. Returns the byte count, or -1
+/// on error. On EOF returns 0.
+open extern flow ffi_posix_read as posix_read
+    <- fd: i32
+    <- data: ptr<i8>
+    <- n: u64
+    => i64
+
+/// Write `data` to a file descriptor. Returns the byte count, or -1 on error.
+open extern flow ffi_posix_write as posix_write
+    <- fd: i32
+    <- data: ptr<i8>
+    <- n: u64
+    => i64
+
+/// Test whether a filesystem path exists. Uses `stat`.
+open extern flow ffi_posix_stat as posix_stat
+    <- path: ptr<i8>
+    <-> info: ptr<i8>
+    => i32

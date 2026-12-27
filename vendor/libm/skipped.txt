@@ -1,0 +1,29 @@
+Declarations skipped by tools/bindgen/bindgen.py
+Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\libm\bindings.json
+Functions bound: 44
+Constants bound: 0
+Shapes bound: 0
+Opaque handles bound: 0
+
+atan2l: returns unsupported type 'long double'
+ceill: returns unsupported type 'long double'
+coshl: returns unsupported type 'long double'
+cosl: returns unsupported type 'long double'
+exp2l: returns unsupported type 'long double'
+expl: returns unsupported type 'long double'
+expm1l: returns unsupported type 'long double'
+fabsl: returns unsupported type 'long double'
+floorl: returns unsupported type 'long double'
+fmodl: returns unsupported type 'long double'
+log10l: returns unsupported type 'long double'
+log1pl: returns unsupported type 'long double'
+log2l: returns unsupported type 'long double'
+logbl: returns unsupported type 'long double'
+logl: returns unsupported type 'long double'
+powl: returns unsupported type 'long double'
+sincosl: parameter 'arg0' has unsupported type 'long double'
+sinhl: returns unsupported type 'long double'
+sinl: returns unsupported type 'long double'
+sqrtl: returns unsupported type 'long double'
+tanhl: returns unsupported type 'long double'
+tanl: returns unsupported type 'long double'

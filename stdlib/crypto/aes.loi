@@ -1,0 +1,840 @@
+//! AES-128 (FIPS 197) written entirely in pure Loi.
+//!
+//! Pure, slice-based API. Works on 16-byte blocks (ECB building block).
+//! Import it explicitly:
+//!
+//! ```loi
+//! import "stdlib/crypto/aes.loi"
+//! ```
+//!
+//! Example:
+//! ```loi
+//! import "stdlib/crypto/aes.loi"
+//!
+//! mut key: [u8]
+//! alloc(-> key, u8, 16)
+//! mut input: [u8]
+//! alloc(-> input, u8, 16)
+//! mut out: [u8] <- aes128_encrypt_block(key, input)
+//! ```
+
+flow fill_sbox
+    <-> t: [u8]
+{
+
+    t[0] = 99 as u8
+    t[1] = 124 as u8
+    t[2] = 119 as u8
+    t[3] = 123 as u8
+    t[4] = 242 as u8
+    t[5] = 107 as u8
+    t[6] = 111 as u8
+    t[7] = 197 as u8
+    t[8] = 48 as u8
+    t[9] = 1 as u8
+    t[10] = 103 as u8
+    t[11] = 43 as u8
+    t[12] = 254 as u8
+    t[13] = 215 as u8
+    t[14] = 171 as u8
+    t[15] = 118 as u8
+    t[16] = 202 as u8
+    t[17] = 130 as u8
+    t[18] = 201 as u8
+    t[19] = 125 as u8
+    t[20] = 250 as u8
+    t[21] = 89 as u8
+    t[22] = 71 as u8
+    t[23] = 240 as u8
+    t[24] = 173 as u8
+    t[25] = 212 as u8
+    t[26] = 162 as u8
+    t[27] = 175 as u8
+    t[28] = 156 as u8
+    t[29] = 164 as u8
+    t[30] = 114 as u8
+    t[31] = 192 as u8
+    t[32] = 183 as u8
+    t[33] = 253 as u8
+    t[34] = 147 as u8
+    t[35] = 38 as u8
+    t[36] = 54 as u8
+    t[37] = 63 as u8
+    t[38] = 247 as u8
+    t[39] = 204 as u8
+    t[40] = 52 as u8
+    t[41] = 165 as u8
+    t[42] = 229 as u8
+    t[43] = 241 as u8
+    t[44] = 113 as u8
+    t[45] = 216 as u8
+    t[46] = 49 as u8
+    t[47] = 21 as u8
+    t[48] = 4 as u8
+    t[49] = 199 as u8
+    t[50] = 35 as u8
+    t[51] = 195 as u8
+    t[52] = 24 as u8
+    t[53] = 150 as u8
+    t[54] = 5 as u8
+    t[55] = 154 as u8
+    t[56] = 7 as u8
+    t[57] = 18 as u8
+    t[58] = 128 as u8
+    t[59] = 226 as u8
+    t[60] = 235 as u8
+    t[61] = 39 as u8
+    t[62] = 178 as u8
+    t[63] = 117 as u8
+    t[64] = 9 as u8
+    t[65] = 131 as u8
+    t[66] = 44 as u8
+    t[67] = 26 as u8
+    t[68] = 27 as u8
+    t[69] = 110 as u8
+    t[70] = 90 as u8
+    t[71] = 160 as u8
+    t[72] = 82 as u8
+    t[73] = 59 as u8
+    t[74] = 214 as u8
+    t[75] = 179 as u8
+    t[76] = 41 as u8
+    t[77] = 227 as u8
+    t[78] = 47 as u8
+    t[79] = 132 as u8
+    t[80] = 83 as u8
+    t[81] = 209 as u8
+    t[82] = 0 as u8
+    t[83] = 237 as u8
+    t[84] = 32 as u8
+    t[85] = 252 as u8
+    t[86] = 177 as u8
+    t[87] = 91 as u8
+    t[88] = 106 as u8
+    t[89] = 203 as u8
+    t[90] = 190 as u8
+    t[91] = 57 as u8
+    t[92] = 74 as u8
+    t[93] = 76 as u8
+    t[94] = 88 as u8
+    t[95] = 207 as u8
+    t[96] = 208 as u8
+    t[97] = 239 as u8
+    t[98] = 170 as u8
+    t[99] = 251 as u8
+    t[100] = 67 as u8
+    t[101] = 77 as u8
+    t[102] = 51 as u8
+    t[103] = 133 as u8
+    t[104] = 69 as u8
+    t[105] = 249 as u8
+    t[106] = 2 as u8
+    t[107] = 127 as u8
+    t[108] = 80 as u8
+    t[109] = 60 as u8
+    t[110] = 159 as u8
+    t[111] = 168 as u8
+    t[112] = 81 as u8
+    t[113] = 163 as u8
+    t[114] = 64 as u8
+    t[115] = 143 as u8
+    t[116] = 146 as u8
+    t[117] = 157 as u8
+    t[118] = 56 as u8
+    t[119] = 245 as u8
+    t[120] = 188 as u8
+    t[121] = 182 as u8
+    t[122] = 218 as u8
+    t[123] = 33 as u8
+    t[124] = 16 as u8
+    t[125] = 255 as u8
+    t[126] = 243 as u8
+    t[127] = 210 as u8
+    t[128] = 205 as u8
+    t[129] = 12 as u8
+    t[130] = 19 as u8
+    t[131] = 236 as u8
+    t[132] = 95 as u8
+    t[133] = 151 as u8
+    t[134] = 68 as u8
+    t[135] = 23 as u8
+    t[136] = 196 as u8
+    t[137] = 167 as u8
+    t[138] = 126 as u8
+    t[139] = 61 as u8
+    t[140] = 100 as u8
+    t[141] = 93 as u8
+    t[142] = 25 as u8
+    t[143] = 115 as u8
+    t[144] = 96 as u8
+    t[145] = 129 as u8
+    t[146] = 79 as u8
+    t[147] = 220 as u8
+    t[148] = 34 as u8
+    t[149] = 42 as u8
+    t[150] = 144 as u8
+    t[151] = 136 as u8
+    t[152] = 70 as u8
+    t[153] = 238 as u8
+    t[154] = 184 as u8
+    t[155] = 20 as u8
+    t[156] = 222 as u8
+    t[157] = 94 as u8
+    t[158] = 11 as u8
+    t[159] = 219 as u8
+    t[160] = 224 as u8
+    t[161] = 50 as u8
+    t[162] = 58 as u8
+    t[163] = 10 as u8
+    t[164] = 73 as u8
+    t[165] = 6 as u8
+    t[166] = 36 as u8
+    t[167] = 92 as u8
+    t[168] = 194 as u8
+    t[169] = 211 as u8
+    t[170] = 172 as u8
+    t[171] = 98 as u8
+    t[172] = 145 as u8
+    t[173] = 149 as u8
+    t[174] = 228 as u8
+    t[175] = 121 as u8
+    t[176] = 231 as u8
+    t[177] = 200 as u8
+    t[178] = 55 as u8
+    t[179] = 109 as u8
+    t[180] = 141 as u8
+    t[181] = 213 as u8
+    t[182] = 78 as u8
+    t[183] = 169 as u8
+    t[184] = 108 as u8
+    t[185] = 86 as u8
+    t[186] = 244 as u8
+    t[187] = 234 as u8
+    t[188] = 101 as u8
+    t[189] = 122 as u8
+    t[190] = 174 as u8
+    t[191] = 8 as u8
+    t[192] = 186 as u8
+    t[193] = 120 as u8
+    t[194] = 37 as u8
+    t[195] = 46 as u8
+    t[196] = 28 as u8
+    t[197] = 166 as u8
+    t[198] = 180 as u8
+    t[199] = 198 as u8
+    t[200] = 232 as u8
+    t[201] = 221 as u8
+    t[202] = 116 as u8
+    t[203] = 31 as u8
+    t[204] = 75 as u8
+    t[205] = 189 as u8
+    t[206] = 139 as u8
+    t[207] = 138 as u8
+    t[208] = 112 as u8
+    t[209] = 62 as u8
+    t[210] = 181 as u8
+    t[211] = 102 as u8
+    t[212] = 72 as u8
+    t[213] = 3 as u8
+    t[214] = 246 as u8
+    t[215] = 14 as u8
+    t[216] = 97 as u8
+    t[217] = 53 as u8
+    t[218] = 87 as u8
+    t[219] = 185 as u8
+    t[220] = 134 as u8
+    t[221] = 193 as u8
+    t[222] = 29 as u8
+    t[223] = 158 as u8
+    t[224] = 225 as u8
+    t[225] = 248 as u8
+    t[226] = 152 as u8
+    t[227] = 17 as u8
+    t[228] = 105 as u8
+    t[229] = 217 as u8
+    t[230] = 142 as u8
+    t[231] = 148 as u8
+    t[232] = 155 as u8
+    t[233] = 30 as u8
+    t[234] = 135 as u8
+    t[235] = 233 as u8
+    t[236] = 206 as u8
+    t[237] = 85 as u8
+    t[238] = 40 as u8
+    t[239] = 223 as u8
+    t[240] = 140 as u8
+    t[241] = 161 as u8
+    t[242] = 137 as u8
+    t[243] = 13 as u8
+    t[244] = 191 as u8
+    t[245] = 230 as u8
+    t[246] = 66 as u8
+    t[247] = 104 as u8
+    t[248] = 65 as u8
+    t[249] = 153 as u8
+    t[250] = 45 as u8
+    t[251] = 15 as u8
+    t[252] = 176 as u8
+    t[253] = 84 as u8
+    t[254] = 187 as u8
+    t[255] = 22 as u8
+}
+
+flow fill_inv_sbox
+    <-> t: [u8]
+{
+    t[0] = 82 as u8
+    t[1] = 9 as u8
+    t[2] = 106 as u8
+    t[3] = 213 as u8
+    t[4] = 48 as u8
+    t[5] = 54 as u8
+    t[6] = 165 as u8
+    t[7] = 56 as u8
+    t[8] = 191 as u8
+    t[9] = 64 as u8
+    t[10] = 163 as u8
+    t[11] = 158 as u8
+    t[12] = 129 as u8
+    t[13] = 243 as u8
+    t[14] = 215 as u8
+    t[15] = 251 as u8
+    t[16] = 124 as u8
+    t[17] = 227 as u8
+    t[18] = 57 as u8
+    t[19] = 130 as u8
+    t[20] = 155 as u8
+    t[21] = 47 as u8
+    t[22] = 255 as u8
+    t[23] = 135 as u8
+    t[24] = 52 as u8
+    t[25] = 142 as u8
+    t[26] = 67 as u8
+    t[27] = 68 as u8
+    t[28] = 196 as u8
+    t[29] = 222 as u8
+    t[30] = 233 as u8
+    t[31] = 203 as u8
+    t[32] = 84 as u8
+    t[33] = 123 as u8
+    t[34] = 148 as u8
+    t[35] = 50 as u8
+    t[36] = 166 as u8
+    t[37] = 194 as u8
+    t[38] = 35 as u8
+    t[39] = 61 as u8
+    t[40] = 238 as u8
+    t[41] = 76 as u8
+    t[42] = 149 as u8
+    t[43] = 11 as u8
+    t[44] = 66 as u8
+    t[45] = 250 as u8
+    t[46] = 195 as u8
+    t[47] = 78 as u8
+    t[48] = 8 as u8
+    t[49] = 46 as u8
+    t[50] = 161 as u8
+    t[51] = 102 as u8
+    t[52] = 40 as u8
+    t[53] = 217 as u8
+    t[54] = 36 as u8
+    t[55] = 178 as u8
+    t[56] = 118 as u8
+    t[57] = 91 as u8
+    t[58] = 162 as u8
+    t[59] = 73 as u8
+    t[60] = 109 as u8
+    t[61] = 139 as u8
+    t[62] = 209 as u8
+    t[63] = 37 as u8
+    t[64] = 114 as u8
+    t[65] = 248 as u8
+    t[66] = 246 as u8
+    t[67] = 100 as u8
+    t[68] = 134 as u8
+    t[69] = 104 as u8
+    t[70] = 152 as u8
+    t[71] = 22 as u8
+    t[72] = 212 as u8
+    t[73] = 164 as u8
+    t[74] = 92 as u8
+    t[75] = 204 as u8
+    t[76] = 93 as u8
+    t[77] = 101 as u8
+    t[78] = 182 as u8
+    t[79] = 146 as u8
+    t[80] = 108 as u8
+    t[81] = 112 as u8
+    t[82] = 72 as u8
+    t[83] = 80 as u8
+    t[84] = 253 as u8
+    t[85] = 237 as u8
+    t[86] = 185 as u8
+    t[87] = 218 as u8
+    t[88] = 94 as u8
+    t[89] = 21 as u8
+    t[90] = 70 as u8
+    t[91] = 87 as u8
+    t[92] = 167 as u8
+    t[93] = 141 as u8
+    t[94] = 157 as u8
+    t[95] = 132 as u8
+    t[96] = 144 as u8
+    t[97] = 216 as u8
+    t[98] = 171 as u8
+    t[99] = 0 as u8
+    t[100] = 140 as u8
+    t[101] = 188 as u8
+    t[102] = 211 as u8
+    t[103] = 10 as u8
+    t[104] = 247 as u8
+    t[105] = 228 as u8
+    t[106] = 88 as u8
+    t[107] = 5 as u8
+    t[108] = 184 as u8
+    t[109] = 179 as u8
+    t[110] = 69 as u8
+    t[111] = 6 as u8
+    t[112] = 208 as u8
+    t[113] = 44 as u8
+    t[114] = 30 as u8
+    t[115] = 143 as u8
+    t[116] = 202 as u8
+    t[117] = 63 as u8
+    t[118] = 15 as u8
+    t[119] = 2 as u8
+    t[120] = 193 as u8
+    t[121] = 175 as u8
+    t[122] = 189 as u8
+    t[123] = 3 as u8
+    t[124] = 1 as u8
+    t[125] = 19 as u8
+    t[126] = 138 as u8
+    t[127] = 107 as u8
+    t[128] = 58 as u8
+    t[129] = 145 as u8
+    t[130] = 17 as u8
+    t[131] = 65 as u8
+    t[132] = 79 as u8
+    t[133] = 103 as u8
+    t[134] = 220 as u8
+    t[135] = 234 as u8
+    t[136] = 151 as u8
+    t[137] = 242 as u8
+    t[138] = 207 as u8
+    t[139] = 206 as u8
+    t[140] = 240 as u8
+    t[141] = 180 as u8
+    t[142] = 230 as u8
+    t[143] = 115 as u8
+    t[144] = 150 as u8
+    t[145] = 172 as u8
+    t[146] = 116 as u8
+    t[147] = 34 as u8
+    t[148] = 231 as u8
+    t[149] = 173 as u8
+    t[150] = 53 as u8
+    t[151] = 133 as u8
+    t[152] = 226 as u8
+    t[153] = 249 as u8
+    t[154] = 55 as u8
+    t[155] = 232 as u8
+    t[156] = 28 as u8
+    t[157] = 117 as u8
+    t[158] = 223 as u8
+    t[159] = 110 as u8
+    t[160] = 71 as u8
+    t[161] = 241 as u8
+    t[162] = 26 as u8
+    t[163] = 113 as u8
+    t[164] = 29 as u8
+    t[165] = 41 as u8
+    t[166] = 197 as u8
+    t[167] = 137 as u8
+    t[168] = 111 as u8
+    t[169] = 183 as u8
+    t[170] = 98 as u8
+    t[171] = 14 as u8
+    t[172] = 170 as u8
+    t[173] = 24 as u8
+    t[174] = 190 as u8
+    t[175] = 27 as u8
+    t[176] = 252 as u8
+    t[177] = 86 as u8
+    t[178] = 62 as u8
+    t[179] = 75 as u8
+    t[180] = 198 as u8
+    t[181] = 210 as u8
+    t[182] = 121 as u8
+    t[183] = 32 as u8
+    t[184] = 154 as u8
+    t[185] = 219 as u8
+    t[186] = 192 as u8
+    t[187] = 254 as u8
+    t[188] = 120 as u8
+    t[189] = 205 as u8
+    t[190] = 90 as u8
+    t[191] = 244 as u8
+    t[192] = 31 as u8
+    t[193] = 221 as u8
+    t[194] = 168 as u8
+    t[195] = 51 as u8
+    t[196] = 136 as u8
+    t[197] = 7 as u8
+    t[198] = 199 as u8
+    t[199] = 49 as u8
+    t[200] = 177 as u8
+    t[201] = 18 as u8
+    t[202] = 16 as u8
+    t[203] = 89 as u8
+    t[204] = 39 as u8
+    t[205] = 128 as u8
+    t[206] = 236 as u8
+    t[207] = 95 as u8
+    t[208] = 96 as u8
+    t[209] = 81 as u8
+    t[210] = 127 as u8
+    t[211] = 169 as u8
+    t[212] = 25 as u8
+    t[213] = 181 as u8
+    t[214] = 74 as u8
+    t[215] = 13 as u8
+    t[216] = 45 as u8
+    t[217] = 229 as u8
+    t[218] = 122 as u8
+    t[219] = 159 as u8
+    t[220] = 147 as u8
+    t[221] = 201 as u8
+    t[222] = 156 as u8
+    t[223] = 239 as u8
+    t[224] = 160 as u8
+    t[225] = 224 as u8
+    t[226] = 59 as u8
+    t[227] = 77 as u8
+    t[228] = 174 as u8
+    t[229] = 42 as u8
+    t[230] = 245 as u8
+    t[231] = 176 as u8
+    t[232] = 200 as u8
+    t[233] = 235 as u8
+    t[234] = 187 as u8
+    t[235] = 60 as u8
+    t[236] = 131 as u8
+    t[237] = 83 as u8
+    t[238] = 153 as u8
+    t[239] = 97 as u8
+    t[240] = 23 as u8
+    t[241] = 43 as u8
+    t[242] = 4 as u8
+    t[243] = 126 as u8
+    t[244] = 186 as u8
+    t[245] = 119 as u8
+    t[246] = 214 as u8
+    t[247] = 38 as u8
+    t[248] = 225 as u8
+    t[249] = 105 as u8
+    t[250] = 20 as u8
+    t[251] = 99 as u8
+    t[252] = 85 as u8
+    t[253] = 33 as u8
+    t[254] = 12 as u8
+    t[255] = 125 as u8
+}
+
+flow rcon
+    <- i: u32
+    => u32
+{
+    if i == 0 { => 0x0 as u32 }
+    if i == 1 { => 0x1000000 as u32 }
+    if i == 2 { => 0x2000000 as u32 }
+    if i == 3 { => 0x4000000 as u32 }
+    if i == 4 { => 0x8000000 as u32 }
+    if i == 5 { => 0x10000000 as u32 }
+    if i == 6 { => 0x20000000 as u32 }
+    if i == 7 { => 0x40000000 as u32 }
+    if i == 8 { => 0x80000000 as u32 }
+    if i == 9 { => 0x1b000000 as u32 }
+    if i == 10 { => 0x36000000 as u32 }
+    => 0 as u32
+}
+
+
+flow make_sbox => [u8]
+{
+    mut t: [u8]
+    alloc(-> t, u8, 256)
+    fill_sbox(<-> t)
+    => t
+}
+
+flow make_inv_sbox => [u8]
+{
+    mut t: [u8]
+    alloc(-> t, u8, 256)
+    fill_inv_sbox(<-> t)
+    => t
+}
+
+flow gf_mul
+    <- a: u8
+    <- b: u8
+    => u8
+{
+    mut p: u8 <- 0
+    mut aa: u8 <- a
+    mut bb: u8 <- b
+    mut i: u8 <- 0
+    while i < 8 {
+        if (bb & 1) != 0 {
+            p = p ^ aa
+        }
+        mut hi: u8 <- aa & 0x80
+        aa = (aa << 1) as u8
+        if hi != 0 {
+            aa = aa ^ 0x1b
+        }
+        bb = (bb >> 1) as u8
+        i = i + 1
+    }
+    => p
+}
+
+flow sub_byte
+    <- sbox: [u8]
+    <- b: u8
+    => u8
+{
+    => sbox[b as u64]
+}
+
+flow rot_word
+    <- word: u32
+    => u32
+{
+    => (((word << 8) | (word >> 24)) as u32)
+}
+
+flow sub_word
+    <- sbox: [u8]
+    <- word: u32
+    => u32
+{
+    mut b0: u8 <- sub_byte(sbox, ((word >> 24) & 0xff) as u8)
+    mut b1: u8 <- sub_byte(sbox, ((word >> 16) & 0xff) as u8)
+    mut b2: u8 <- sub_byte(sbox, ((word >> 8) & 0xff) as u8)
+    mut b3: u8 <- sub_byte(sbox, (word & 0xff) as u8)
+    => (((b0 as u32) << 24) | ((b1 as u32) << 16) | ((b2 as u32) << 8) | (b3 as u32)) as u32
+}
+
+flow key_expand_128
+    <- sbox: [u8]
+    <- key: [u8]
+    <-> w: [u32]
+{
+    mut i: u32 <- 0
+    while i < 4 {
+        mut idx: u64 <- (i * 4) as u64
+        mut word: u32 <- ((key[idx] as u32) << 24) | ((key[idx + 1] as u32) << 16) | ((key[idx + 2] as u32) << 8) | (key[idx + 3] as u32)
+        w[i as u64] = word
+        i = i + 1
+    }
+    i = 4
+    while i < 44 {
+        mut temp: u32 <- w[(i - 1) as u64]
+        if (i % 4) == 0 {
+            temp = sub_word(sbox, rot_word(temp)) ^ rcon(i / 4)
+        }
+        w[i as u64] = w[(i - 4) as u64] ^ temp
+        i = i + 1
+    }
+}
+
+flow add_round_key
+    <-> state: [u8]
+    <- w: [u32]
+    <- round: u32
+{
+    mut base: u64 <- (round * 4) as u64
+    mut i: u64 <- 0
+    while i < 4 {
+        mut word: u32 <- w[base + i]
+        mut idx: u64 <- i * 4
+        state[idx] = state[idx] ^ (((word >> 24) & 0xff) as u8)
+        state[idx + 1] = state[idx + 1] ^ (((word >> 16) & 0xff) as u8)
+        state[idx + 2] = state[idx + 2] ^ (((word >> 8) & 0xff) as u8)
+        state[idx + 3] = state[idx + 3] ^ ((word & 0xff) as u8)
+        i = i + 1
+    }
+}
+
+flow sub_bytes
+    <- sbox: [u8]
+    <-> state: [u8]
+{
+    mut i: u64 <- 0
+    while i < 16 {
+        state[i] = sub_byte(sbox, state[i])
+        i = i + 1
+    }
+}
+
+flow shift_rows
+    <-> s: [u8]
+{
+    mut t: u8 <- s[1]
+    s[1] = s[5]
+    s[5] = s[9]
+    s[9] = s[13]
+    s[13] = t
+
+    t = s[2]
+    mut t2: u8 <- s[6]
+    s[2] = s[10]
+    s[6] = s[14]
+    s[10] = t
+    s[14] = t2
+
+    t = s[15]
+    s[15] = s[11]
+    s[11] = s[7]
+    s[7] = s[3]
+    s[3] = t
+}
+
+flow inv_shift_rows
+    <-> s: [u8]
+{
+    mut t: u8 <- s[13]
+    s[13] = s[9]
+    s[9] = s[5]
+    s[5] = s[1]
+    s[1] = t
+
+    t = s[2]
+    mut t2: u8 <- s[6]
+    s[2] = s[10]
+    s[6] = s[14]
+    s[10] = t
+    s[14] = t2
+
+    t = s[3]
+    s[3] = s[7]
+    s[7] = s[11]
+    s[11] = s[15]
+    s[15] = t
+}
+
+flow mix_columns
+    <-> s: [u8]
+{
+    mut c: u64 <- 0
+    while c < 4 {
+        mut i: u64 <- c * 4
+        mut a0: u8 <- s[i]
+        mut a1: u8 <- s[i + 1]
+        mut a2: u8 <- s[i + 2]
+        mut a3: u8 <- s[i + 3]
+        s[i] = gf_mul(2, a0) ^ gf_mul(3, a1) ^ a2 ^ a3
+        s[i + 1] = a0 ^ gf_mul(2, a1) ^ gf_mul(3, a2) ^ a3
+        s[i + 2] = a0 ^ a1 ^ gf_mul(2, a2) ^ gf_mul(3, a3)
+        s[i + 3] = gf_mul(3, a0) ^ a1 ^ a2 ^ gf_mul(2, a3)
+        c = c + 1
+    }
+}
+
+flow inv_mix_columns
+    <-> s: [u8]
+{
+    mut c: u64 <- 0
+    while c < 4 {
+        mut i: u64 <- c * 4
+        mut a0: u8 <- s[i]
+        mut a1: u8 <- s[i + 1]
+        mut a2: u8 <- s[i + 2]
+        mut a3: u8 <- s[i + 3]
+        s[i] = gf_mul(14, a0) ^ gf_mul(11, a1) ^ gf_mul(13, a2) ^ gf_mul(9, a3)
+        s[i + 1] = gf_mul(9, a0) ^ gf_mul(14, a1) ^ gf_mul(11, a2) ^ gf_mul(13, a3)
+        s[i + 2] = gf_mul(13, a0) ^ gf_mul(9, a1) ^ gf_mul(14, a2) ^ gf_mul(11, a3)
+        s[i + 3] = gf_mul(11, a0) ^ gf_mul(13, a1) ^ gf_mul(9, a2) ^ gf_mul(14, a3)
+        c = c + 1
+    }
+}
+
+/// Encrypt a single 16-byte block with AES-128.
+/// `key` and `input` must each be at least 16 bytes. Returns a 16-byte slice.
+open flow aes128_encrypt_block
+    <- key: [u8]
+    <- input: [u8]
+    => [u8]
+{
+    mut sbox: [u8] <- make_sbox()
+    mut w: [u32]
+    alloc(-> w, u32, 44)
+    key_expand_128(sbox, key, <-> w)
+
+    mut state: [u8]
+    alloc(-> state, u8, 16)
+    mut i: u64 <- 0
+    while i < 16 {
+        state[i] = input[i]
+        i = i + 1
+    }
+
+    add_round_key(<-> state, w, 0)
+
+    mut round: u32 <- 1
+    while round < 10 {
+        sub_bytes(sbox, <-> state)
+        shift_rows(<-> state)
+        mix_columns(<-> state)
+        add_round_key(<-> state, w, round)
+        round = round + 1
+    }
+
+    sub_bytes(sbox, <-> state)
+    shift_rows(<-> state)
+    add_round_key(<-> state, w, 10)
+
+    => state
+}
+
+/// Decrypt a single 16-byte block with AES-128.
+/// `key` and `input` must each be at least 16 bytes. Returns a 16-byte slice.
+open flow aes128_decrypt_block
+    <- key: [u8]
+    <- input: [u8]
+    => [u8]
+{
+    mut sbox: [u8] <- make_sbox()
+    mut inv_sbox: [u8] <- make_inv_sbox()
+    mut w: [u32]
+    alloc(-> w, u32, 44)
+    key_expand_128(sbox, key, <-> w)
+
+    mut state: [u8]
+    alloc(-> state, u8, 16)
+    mut i: u64 <- 0
+    while i < 16 {
+        state[i] = input[i]
+        i = i + 1
+    }
+
+    add_round_key(<-> state, w, 10)
+
+    mut round: u32 <- 9
+    while round > 0 {
+        inv_shift_rows(<-> state)
+        sub_bytes(inv_sbox, <-> state)
+        add_round_key(<-> state, w, round)
+        inv_mix_columns(<-> state)
+        round = round - 1
+    }
+
+    inv_shift_rows(<-> state)
+    sub_bytes(inv_sbox, <-> state)
+    add_round_key(<-> state, w, 0)
+
+    => state
+}
+

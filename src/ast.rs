@@ -683,6 +683,10 @@ pub struct Param {
     /// True for `... name: T`. The declared type is the element type; the flow
     /// sees the collected arguments as a `[]T` slice.
     pub variadic: bool,
+    /// ABI hint for `extern flow` slice parameters: `"data"` passes the slice
+    /// buffer pointer (`T *`) instead of the full `LoiSlice`. Only valid on
+    /// `extern flow` slice parameters.
+    pub c_pass: Option<String>,
 }
 
 /// A `with { ... }` attribute block attached to a declaration.

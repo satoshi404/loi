@@ -957,7 +957,8 @@ fn compiled_reads_and_writes_files() {
     let path = std::env::temp_dir()
         .join(format!("loi-codegen-io-{}.dat", std::process::id()))
         .display()
-        .to_string();
+        .to_string()
+        .replace('\\', "/");
     let source = "flow roundtrip\n    <- path: [u8]\n    => i32\n{\n    protect {\n        mut data: [u8] <- \"hello\"\n        if not write_file(<- path, <- data) {\n            => 1\n        }\n        mut read_back: [u8] <- read_file(<- path)\n        if read_back.len != 5 {\n            => 2\n        }\n        if read_back[0] != 104 {\n            => 3\n        }\n        if read_back[4] != 111 {\n            => 4\n        }\n        => 0\n    }\n}\n";
     let harness = format!(
         r#"
@@ -978,7 +979,8 @@ fn compiled_reads_stdin_lines_and_the_remainder() {
     let input_path = std::env::temp_dir()
         .join(format!("loi-codegen-stdin-{}.txt", std::process::id()))
         .display()
-        .to_string();
+        .to_string()
+        .replace('\\', "/");
     fs::write(&input_path, "hello\nrest\n").expect("stdin fixture should be writable");
 
     let source = "flow line_len\n    => i32\n{\n    protect {\n        mut line: [u8] <- read_line()\n        => line.len as i32\n    }\n}\n\nflow rest_len\n    => i32\n{\n    protect {\n        mut rest: [u8] <- read_stdin()\n        => rest.len as i32\n    }\n}\n";
@@ -1996,44 +1998,6 @@ fn callbacks_pass_loi_flows_to_c_without_a_thunk() {
     return cb(a, b);
 }
 "#,
-    );
-}
-
-#[test]
-fn callbacks_example_compiles_and_runs() {
-    let c = generated(include_str!("../examples/callbacks.loi"));
-    assert_strict_c11("callbacks-example", &c);
-    let Some(run) = compile_and_run_output(
-        "callbacks-example",
-        &c,
-        include_str!("../examples/callbacks_shim.c"),
-    ) else {
-        return;
-    };
-    assert_eq!(run.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "104",
-        "reduce_range should apply both callbacks"
-    );
-}
-
-#[test]
-fn callback_signatures_example_compiles_and_runs() {
-    let c = generated(include_str!("../examples/callback_signatures.loi"));
-    assert_strict_c11("callback-signatures-example", &c);
-    let Some(run) = compile_and_run_output(
-        "callback-signatures-example",
-        &c,
-        include_str!("../examples/callback_signatures_shim.c"),
-    ) else {
-        return;
-    };
-    assert_eq!(run.status.code(), Some(0));
-    assert_eq!(
-        String::from_utf8_lossy(&run.stdout),
-        "30\n0\n1\n2\n",
-        "callback signatures should drive both C helpers"
     );
 }
 

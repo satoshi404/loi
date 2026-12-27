@@ -251,8 +251,41 @@ fn resolve_path(from: &Path, requested: &str) -> PathBuf {
     } else {
         // Keep the importing file's spelling for path imports so existing
         // diagnostics still point at `stdlib/os/time.loi`, not an absolute path.
-        from.parent().unwrap_or_else(|| Path::new(".")).join(path)
+        let joined = from
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join(path);
+        normalize_path(&joined)
     }
+}
+
+/// Normalize a filesystem path by collapsing `.` and `..` components without
+/// requiring the file to exist (unlike `canonicalize`). This is needed on
+/// Windows where `os error 3` occurs when opening paths that contain `..`.
+fn normalize_path(path: &Path) -> PathBuf {
+    let mut components: Vec<&std::ffi::OsStr> = Vec::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::ParentDir => {
+                if !components.is_empty() {
+                    components.pop();
+                }
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(c) => components.push(c),
+            _ => components.push(component.as_os_str()),
+        }
+    }
+    let mut result = std::path::PathBuf::new();
+    if path.is_absolute() {
+        if let Some(c) = path.components().next() {
+            result.push(c);
+        }
+    }
+    for c in components {
+        result.push(c);
+    }
+    result
 }
 
 /// The nearest `stdlib/<package>` layout containing a source file.

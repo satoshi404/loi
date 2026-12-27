@@ -1,5 +1,5 @@
 Declarations skipped by tools/bindgen/bindgen.py
-Header: include/raylib.h
+Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\raylib\bindings.json
 Functions bound: 431
 Constants bound: 312
 Shapes bound: 20

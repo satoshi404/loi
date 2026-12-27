@@ -128,7 +128,6 @@ impl TokenKind {
             "protect" => Self::Protect,
             "region" => Self::Region,
             "unsafe" => Self::Unsafe,
-            "low" => Self::Unsafe,
             "guard" => Self::Guard,
             "alloc" => Self::Alloc,
             "comptime" => Self::Comptime,

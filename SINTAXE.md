@@ -1835,7 +1835,7 @@ to the same declarations and C symbols.
 | Package root | Internal files | C shim |
 |---|---|---|
 | `stdlib/core.loi` | `core/option.loi`, `core/result.loi`, `core/cmp.loi`, `core/mem.loi`, `core/ops.loi` | none |
-| `stdlib/std.loi` | `std/num.loi`, `std/convert.loi`, `std/str.loi`, `std/vec.loi`, `std/slice.loi`, `std/map.loi`, `std/hash.loi`, `std/crc32.loi`, `std/random.loi`, `std/ctype.loi`, `std/fmt.loi`, `std/color.loi`, `std/debug.loi`, `std/iter.loi` | none |
+| `stdlib/std.loi` | `std/num.loi`, `std/convert.loi`, `std/str.loi`, `std/vec.loi`, `std/slice.loi`, `std/map.loi`, `std/hash.loi`, `std/crc32.loi`, `std/random.loi`, `std/ctype.loi`, `std/fmt.loi`, `std/color.loi`, `std/debug.loi`, `std/iter.loi`, `std/meta.loi`, `std/bytes.loi` | none |
 | `stdlib/runtime.loi` | `runtime/arena.loi`, `runtime/panic.loi`, `runtime/hooks.loi` | none today |
 | `stdlib/math.loi` | `math/const.loi`, `math/generic.loi`, `math/float.loi`, `math/integer.loi` | none |
 | `stdlib/os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | C11: `stdlib/os_shim.c` for env/file/cache; LLVM implements env/file directly; time uses intrinsics |
@@ -1878,6 +1878,13 @@ them, for example `vec::new` or `std::assert`.
 | `stdlib/std.loi` (fmt/color/debug/iter) | `label`, `line`, `parens`, `paint`, `red`, `green`, `yellow`, `blue`, `magenta`, `cyan`, `white`, `black`, `bold`, `dim`, `italic`, `underline`, `rgb`, `reset`, `styled`, `assert`, `expect_i64_eq`, `expect_u64_lt`, `iter_len<T>`, `sum_u64`, `any_i64`, `all_positive_i64` | no; every styled string needs `protect` |
 | `stdlib/hash.loi` | `HASH_OFFSET`, `HASH_PRIME`, `bytes_seeded`, `bytes`, `hash_str`, `u64_seeded`, `hash_u64`, `pair_u64` | no |
 | `stdlib/crc32.loi` | `CRC32_POLY`, `CRC32_INIT`, `CRC32_XOROUT`, `CRC32_TABLE`, `update`, `extend`, `crc32_bytes` | no |
+| `stdlib/sha256.loi` | `sha256`, `sha256_str` | yes (`alloc` for digest/workspace) |
+| `stdlib/crypto/aes.loi` | `aes128_encrypt_block`, `aes128_decrypt_block` | yes (`alloc` for state/key schedule) |
+| `stdlib/crypto/hmac_sha256.loi` | `hmac_sha256` | yes (`alloc` for pads/digest) |
+| `stdlib/encoding/hex.loi` | `encode`, `decode` | yes (`alloc`) |
+| `stdlib/collections/queue.loi` | `ByteQueue`, `byte_queue_*` | yes (`alloc` on new) |
+| `stdlib/collections/intset.loi` | `IntSet`, `intset_*` | yes (`alloc` on new) |
+| `stdlib/std/bytes.loi` | `starts_with`, `ends_with`, `index_of`, `eq`, `clone_bytes` | `clone_bytes` allocates |
 | `stdlib/map.loi` | `IntMap<V>`, `StrMap<V>`, `int_new<V>`, `int_len<V>`, `int_capacity<V>`, `int_contains<V>`, `int_get<V>`, `int_get_or<V>`, `int_lookup<V>`, `int_set<V>`, `int_remove<V>`, `int_clear<V>`, and the matching `str_*` flows (`str_len` is spelled `map_str_len` to avoid the `std/str` name) | no; mutators need `protect` |
 | `stdlib/random.loi` | `Rng`, `rng_new`, `rng_state`, `next_u64`, `next_u32`, `below_u64`, `pick<T>`, `shuffle<T>`; a zero seed uses `RNG_FALLBACK_SEED` | no |
 | `stdlib/os.loi` | `pid`, `unix_time`, `sleep`, `has_env`, `env`, `env_i32`, `errno`, `exit`, `File`, `open_read`, `open_write`, `read`, `write`, `file_release`, `is_absolute`, `file_name`, `parent`, `extension` | C11 uses `stdlib/os_shim.c` for env/file/cache; LLVM implements env/file; time uses intrinsics; paths are pure; `env` needs `protect` |

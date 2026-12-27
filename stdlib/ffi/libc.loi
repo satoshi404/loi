@@ -1,0 +1,37 @@
+//! Low-level FFI declarations for the C standard library (libc).
+//!
+//! These are the "raw" `extern flow` bindings that the rest of the stdlib
+//! builds on. Each declaration maps 1:1 to a libc symbol, so both backends
+//! link directly against libc: the C11 backend via the host compiler's
+//! default libc, and the LLVM backend via clang's implicit libc link.
+//!
+//! No C shim is involved: this file is the FFI boundary itself.
+
+/// Process ID of the calling process.
+open extern flow ffi_libc_getpid as getpid
+    => i32
+
+/// Terminate the process immediately; no Loi cleanup runs.
+open extern flow ffi_libc_exit as exit
+    <- code: i32
+
+/// Look up an environment variable by NUL-terminated name. Returns a raw
+/// pointer to the environment string, or null when the name is unset. The
+/// returned pointer is borrowed from the environment block and must not be
+/// freed.
+open extern flow ffi_libc_getenv as getenv
+    <- name: cstr
+    => ptr<cstr>
+
+/// Parse a long integer from a NUL-terminated string. `endptr` receives the
+/// address of the first invalid character (may be null). Returns the parsed
+/// value, or 0 when no digits were found.
+open extern flow ffi_libc_strtol as strtol
+    <- text: cstr
+    <-> endptr: ptr<ptr<i8>>
+    <- base: i32
+    => i64
+
+/// The thread-local errno value. Returns the raw integer errno code.
+open extern flow ffi_libc_errno as __errno_location
+    => ptr<i32>

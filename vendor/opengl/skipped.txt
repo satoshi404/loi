@@ -1,0 +1,69 @@
+Declarations skipped by tools/bindgen/bindgen.py
+Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\opengl\bindings.json
+Functions bound: 318
+Constants bound: 2445
+Shapes bound: 0
+Opaque handles bound: 0
+
+DestroyThreadpoolEnvironment: static or inline function
+GetCurrentProcessToken: static or inline function
+GetCurrentThreadEffectiveToken: static or inline function
+GetCurrentThreadToken: static or inline function
+Handle32ToHandle: static or inline function
+HandleToLong: static or inline function
+HandleToULong: static or inline function
+InitializeThreadpoolEnvironment: static or inline function
+IntToPtr: static or inline function
+LongToHandle: static or inline function
+LongToPtr: static or inline function
+MapViewOfFile2: static or inline function
+Ptr32ToPtr: static or inline function
+PtrToInt: static or inline function
+PtrToLong: static or inline function
+PtrToPtr32: static or inline function
+PtrToShort: static or inline function
+PtrToUint: static or inline function
+PtrToUlong: static or inline function
+PtrToUshort: static or inline function
+SetThreadpoolCallbackCleanupGroup: static or inline function
+SetThreadpoolCallbackLibrary: static or inline function
+SetThreadpoolCallbackPersistent: static or inline function
+SetThreadpoolCallbackPool: static or inline function
+SetThreadpoolCallbackPriority: static or inline function
+SetThreadpoolCallbackRunsLong: static or inline function
+TpDestroyCallbackEnviron: static or inline function
+TpInitializeCallbackEnviron: static or inline function
+TpSetCallbackActivationContext: static or inline function
+TpSetCallbackCleanupGroup: static or inline function
+TpSetCallbackFinalizationCallback: static or inline function
+TpSetCallbackLongFunction: static or inline function
+TpSetCallbackNoActivationContext: static or inline function
+TpSetCallbackPersistent: static or inline function
+TpSetCallbackPriority: static or inline function
+TpSetCallbackRaceWithDll: static or inline function
+TpSetCallbackThreadpool: static or inline function
+UIntToPtr: static or inline function
+ULongToHandle: static or inline function
+ULongToPtr: static or inline function
+_MarkAllocaS: static or inline function
+_freea: static or inline function
+glCallLists: parameter 'lists' has unsupported pointer type 'const GLvoid *'
+glColorPointer: parameter 'pointer' has unsupported pointer type 'const GLvoid *'
+glDrawElements: parameter 'indices' has unsupported pointer type 'const GLvoid *'
+glDrawPixels: parameter 'pixels' has unsupported pointer type 'const GLvoid *'
+glEdgeFlagPointer: parameter 'pointer' has unsupported pointer type 'const GLvoid *'
+glGetPointerv: parameter 'params' is a pointer-to-pointer
+glGetString: returns unsupported pointer type 'const GLubyte *'
+glGetTexImage: parameter 'pixels' has unsupported pointer type 'GLvoid *'
+glIndexPointer: parameter 'pointer' has unsupported pointer type 'const GLvoid *'
+glInterleavedArrays: parameter 'pointer' has unsupported pointer type 'const GLvoid *'
+glNormalPointer: parameter 'pointer' has unsupported pointer type 'const GLvoid *'
+glReadPixels: parameter 'pixels' has unsupported pointer type 'GLvoid *'
+glTexCoordPointer: parameter 'pointer' has unsupported pointer type 'const GLvoid *'
+glTexImage1D: parameter 'pixels' has unsupported pointer type 'const GLvoid *'
+glTexImage2D: parameter 'pixels' has unsupported pointer type 'const GLvoid *'
+glTexSubImage1D: parameter 'pixels' has unsupported pointer type 'const GLvoid *'
+glTexSubImage2D: parameter 'pixels' has unsupported pointer type 'const GLvoid *'
+glVertexPointer: parameter 'pointer' has unsupported pointer type 'const GLvoid *'
+strnlen_s: static or inline function
+wcsnlen_s: static or inline function

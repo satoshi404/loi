@@ -225,6 +225,9 @@ struct ParamSig {
     /// For a variadic parameter this is the slice `[]T` seen by the flow body.
     ty: Ty,
     variadic: bool,
+    /// ABI hint: `"data"` passes a slice buffer pointer (`T *`) instead of
+    /// `LoiSlice`. Only valid on `extern flow` slice parameters.
+    c_pass: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -979,6 +982,7 @@ impl Checker {
                 direction,
                 ty,
                 variadic: false,
+                c_pass: None,
             })
             .collect();
         self.functions.insert(
@@ -1306,6 +1310,25 @@ impl Checker {
                     );
                     continue;
                 }
+                // Validate `c_pass: "data"`: only on extern flow slice params.
+                if let Some(ref mode) = param.c_pass {
+                    if mode != "data" {
+                        self.error(
+                            param.span,
+                            format!("unknown c_pass value '{mode}'; expected 'data'"),
+                        );
+                    } else if !decl.external {
+                        self.error(
+                            param.span,
+                            "'c_pass: \"data\"' is only valid on extern flow parameters",
+                        );
+                    } else if !matches!(ty, Ty::Slice(_)) {
+                        self.error(
+                            param.span,
+                            "'c_pass: \"data\"' is only valid on slice parameters",
+                        );
+                    }
+                }
                 params.push(ParamSig {
                     name: param.name.clone(),
                     direction: param.direction,
@@ -1315,6 +1338,7 @@ impl Checker {
                         ty
                     },
                     variadic: param.variadic,
+                    c_pass: param.c_pass.clone(),
                 });
             }
 
@@ -4123,6 +4147,7 @@ impl Checker {
         if matches!(
             name.as_str(),
             "addr_of" | "deref" | "ptr_offset" | "ptr_is_null" | "ptr_null"
+                | "ptr_of" | "slice_ptr"
         ) {
             return self.check_pointer_call(name, type_args, args, span);
         }
@@ -4452,7 +4477,7 @@ impl Checker {
         span: Span,
     ) -> Ty {
         let arity = match name {
-            "addr_of" | "deref" | "ptr_is_null" => 1,
+            "addr_of" | "deref" | "ptr_is_null" | "ptr_of" | "slice_ptr" => 1,
             "ptr_offset" => 2,
             "ptr_null" => 0,
             _ => unreachable!("checked by the caller"),
@@ -4503,6 +4528,27 @@ impl Checker {
                     return Ty::Error;
                 }
                 Ty::Ptr(Box::new(ty))
+            }
+            "ptr_of" | "slice_ptr" => {
+                // `ptr_of(xs)` / `slice_ptr(xs)` returns a raw pointer to the
+                // underlying buffer of a slice. Safe to form the pointer;
+                // dereferencing requires `unsafe`/`protect`.
+                let arg = &args[0].value;
+                let ty = self.check_expr(arg).concretize();
+                if ty.is_error() {
+                    return Ty::Error;
+                }
+                let element = match ty {
+                    Ty::Slice(element) => element,
+                    other => {
+                        self.error(
+                            arg.span,
+                            format!("ptr_of/slice_ptr expects a slice, found {other}"),
+                        );
+                        return Ty::Error;
+                    }
+                };
+                Ty::Ptr(element)
             }
             "deref" => {
                 let ty = self.check_expr(&args[0].value);

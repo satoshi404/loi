@@ -228,14 +228,16 @@ fn classify_x86_64(size: u32, align: u32, fields: &[Field]) -> Result<AggregateA
     })
 }
 
-/// Microsoft x64 ABI: aggregates of at most 8 bytes are passed/returned in a
-/// single integer register; larger aggregates go by reference (caller copy,
-/// no `byval`). No vector registers are used for aggregates.
+/// Microsoft x64 ABI: only aggregates of exactly 1, 2, 4 or 8 bytes are
+/// passed/returned in a single integer register (clang lowers 3, 5, 6 and 7
+/// byte records to pointer parameters and `sret` returns). Larger or odd-sized
+/// aggregates go by reference (caller copy, no `byval`). No vector registers
+/// are used for aggregates.
 fn classify_windows_x64(size: u32, align: u32, _fields: &[Field]) -> Result<AggregateAbi, String> {
     if size == 0 {
         return Err("zero-sized records have no C ABI".to_string());
     }
-    if size <= 8 {
+    if matches!(size, 1 | 2 | 4 | 8) {
         let width = size * 8;
         let piece = Piece {
             offset: 0,
@@ -330,7 +332,11 @@ fn homogeneous(fields: &[Field]) -> Option<(u32, u32)> {
 /// the same convention.
 pub fn native_arch() -> Result<Arch, String> {
     if cfg!(target_arch = "x86_64") {
-        Ok(Arch::X86_64)
+        Ok(if cfg!(target_os = "windows") {
+            Arch::X86_64Windows
+        } else {
+            Arch::X86_64
+        })
     } else if cfg!(target_arch = "aarch64") {
         Ok(Arch::Aarch64)
     } else {
@@ -449,7 +455,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn windows_x64_small_aggregates_use_a_single_integer_register() {
         let abi = classify(Arch::X86_64Windows, 8, 8, &[int(0, 4), int(4, 4)]).unwrap();
         assert_eq!(abi.param, Param::Direct(vec![Piece {
@@ -468,6 +473,7 @@ mod tests {
         assert_eq!(abi.ret, Ret::Indirect);
     }
 
+    #[test]
     fn aarch64_large_records_are_passed_by_plain_pointer() {
         let abi = classify(Arch::Aarch64, 24, 8, &[int(0, 8), int(8, 8), int(16, 8)]).unwrap();
         assert_eq!(abi.param, Param::Indirect { byval: false });

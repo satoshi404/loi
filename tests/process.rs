@@ -48,7 +48,7 @@ fn build(program: &Path, output: &Path, shims: &[&str]) -> Output {
 
 fn run_program(dir: &Path, name: &str, source: &str, shims: &[&str]) -> Output {
     let program = dir.join("main.loi");
-    let checked_source = source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy());
+    let checked_source = source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy().replace('\\', "/"));
     fs::write(&program, checked_source).expect("program should be writable");
     let checked = check(&program);
     assert!(
@@ -163,7 +163,7 @@ open flow main
 }}
 "#
     )
-    .replace("{LIB}", &repo_root().join("stdlib").to_string_lossy());
+    .replace("{LIB}", &repo_root().join("stdlib").to_string_lossy().replace('\\', "/"));
     let program = dir.join("main.loi");
     fs::write(&program, source).expect("program should be writable");
     let checked = check(&program);
@@ -271,7 +271,7 @@ open flow main
     let program = dir.join("main.loi");
     fs::write(
         &program,
-        source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy()),
+        source.replace("{LIB}", &repo_root().join("stdlib").to_string_lossy().replace('\\', "/")),
     )
     .expect("program should be writable");
     let checked = check(&program);
@@ -309,7 +309,7 @@ fn process_release_is_generated_by_guard() {
         &program,
         format!(
             "open import \"{}/process.loi\"\n\nopen flow main\n    => i32\n{{\n    guard child <- spawn(\"true\") {{\n        print_int(exit_code(child))\n    }}\n    => 0\n}}\n",
-            repo_root().join("stdlib").to_string_lossy()
+            repo_root().join("stdlib").to_string_lossy().replace('\\', "/")
         ),
     )
     .expect("program should be writable");
