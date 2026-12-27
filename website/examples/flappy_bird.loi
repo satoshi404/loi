@@ -8,7 +8,9 @@
 // Run:
 //   ./flappy_bird   (click the left mouse button to jump)
 
-import "../vendor/sdl2/sdl2.loi" as sdl
+//import "../vendor/sdl2/sdl2.loi" as sdl
+
+import vendor::sdl2 as sdl
 
 flow main => i32
 {
@@ -24,11 +26,7 @@ flow main => i32
         window = sdl::SDL_CreateWindow("Flappy Bird", -1, -1, 400, 600,
             sdl::SDL_WINDOW_SHOWN as u32)
     }
-    mut window_null: bool <- false
-    unsafe {
-        window_null = ptr_is_null(window as ptr<i8>)
-    }
-    if window_null {
+    if ptr_is_null(window as ptr<i8>) {
         => 2
     }
     mut renderer: sdl::SDL_Renderer
@@ -36,11 +34,7 @@ flow main => i32
         renderer = sdl::SDL_CreateRenderer(window, -1,
             sdl::SDL_RENDERER_ACCELERATED as u32)
     }
-    mut renderer_null: bool <- false
-    unsafe {
-        renderer_null = ptr_is_null(renderer as ptr<i8>)
-    }
-    if renderer_null {
+    if ptr_is_null(renderer as ptr<i8>) {
         => 3
     }
 
@@ -67,7 +61,7 @@ flow main => i32
         mut my: i32 <- 0
         mut buttons: u32 <- 0
         unsafe {
-            buttons = sdl::SDL_GetMouseState(-> mx, -> my)
+            buttons = sdl::SDL_GetMouseState(<-> mx, <-> my)
         }
         mut click: bool <- false
         if buttons & 1 != 0 and not prev_click {

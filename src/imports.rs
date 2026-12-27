@@ -135,8 +135,14 @@ pub fn resolve_import_with(
             let (root, segments) = resolve_logical_root(from, segments, extra_roots)?;
             if segments.len() == 1 {
                 let package = &segments[0];
-                let file = root.join(format!("{}.loi", package.name));
-                require_file(&file, package.name.clone(), package.span)?;
+                let flat = root.join(format!("{}.loi", package.name));
+                let packaged = root.join(&package.name).join(format!("{}.loi", package.name));
+                let file = if packaged.is_file() {
+                    packaged
+                } else {
+                    require_file(&flat, package.name.clone(), package.span)?;
+                    flat
+                };
                 let (alias, alias_span) = match alias {
                     Some(name) => (name.name.clone(), name.span),
                     None => (package.name.clone(), package.span),
@@ -600,10 +606,20 @@ fn resolve_logical_root(
 }
 
 fn logical_file(root: &Path, segments: &[ImportName]) -> PathBuf {
-    // A single segment is the package root file (`stdlib/<pkg>.loi`). The
-    // parent of a two-segment import is therefore a one-segment path.
+    // A single segment is the package root file (`stdlib/<pkg>.loi`). It may
+    // also be a package directory (`vendor/<pkg>/<pkg>.loi`). A flat file
+    // takes precedence over a package directory.
     if segments.len() == 1 {
-        return root.join(format!("{}.loi", segments[0].name));
+        let name = &segments[0].name;
+        let flat = root.join(format!("{name}.loi"));
+        if flat.is_file() {
+            return flat;
+        }
+        let packaged = root.join(name).join(format!("{name}.loi"));
+        if packaged.is_file() {
+            return packaged;
+        }
+        return flat;
     }
     let mut file = root.join(&segments[0].name);
     let last = segments.len() - 1;
