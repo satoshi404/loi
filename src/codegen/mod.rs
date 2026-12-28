@@ -6385,6 +6385,8 @@ fn gen_stmt(builder: &mut IrBuilder, stmt: &Stmt) -> Result<(), CodegenError> {
 fn gen_expr(builder: &mut IrBuilder, expr: &Expr) -> Result<Reg, CodegenError> {
     match &expr.kind {
         ExprKind::GenericType { .. } => Err(CodegenError::new(
+            // TODO(generics): lower `Name<T>.Variant` and unit variants once
+            // the checker accepts them.
             "generic choice variant references are not supported yet".to_string(),
         )),
         ExprKind::Int(text) => {

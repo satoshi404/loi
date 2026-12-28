@@ -1,3 +1,8 @@
+//! Command-line driver for the Loi compiler.
+//!
+//! Reads the arguments, selects the command and delegates to the library
+//! modules. The compiler logic lives in `src/lib.rs` and its modules.
+
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
@@ -911,6 +916,8 @@ impl Options {
                         process::exit(2);
                     }
                 }
+                // TODO(asm): evoluir o backend x86-64 e reabilitar `--emit-asm`;
+                // o rascunho atual não gera código executável.
                 "--emit-asm" => {
                     eprintln!(
                         "loi: '--emit-asm' is disabled: the x86-64 assembly backend is an unfinished draft and does not generate runnable code; use 'loi gen' or '--emit-c' and compile the result with cc"
@@ -1724,6 +1731,9 @@ fn make_project() {
         );
         process::exit(2);
     };
+    // TODO(bug): `process_shim.c` foi removido na migração zero-shim; `loi make`
+    // ainda procura esse arquivo e falha. Apontar para `ffi_wrap.c` quando a
+    // refatoração permitir mudar lógica.
     let process_shim = lib_dir.join("process_shim.c");
     if !process_shim.is_file() {
         eprintln!("loi: missing toolchain shim '{}'", process_shim.display());

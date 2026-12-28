@@ -3,10 +3,12 @@
 //! This is deliberately separate from `ir.rs`, whose textual output is an
 //! early draft and not valid LLVM IR. The emitter works from the checked,
 //! monomorphized AST and produces textual IR with opaque pointers so it can be
-//! compiled directly by `clang -x ir`. LLVM is the preferred backend for new
-//! programs while the C11 backend remains the reference and compatibility path;
-//! unsupported language features are rejected with a diagnostic instead of
-//! being lowered incorrectly.
+//! compiled directly by `clang -x ir`. C11 is the active backend and reference;
+//! LLVM evolution is paused until C11 is complete.
+//!
+//! TODO(backend): after C11 is complete, bring LLVM to parity (generic choices,
+//! user variadics, callbacks with slices and first-class arrays). Unsupported
+//! features are rejected with a diagnostic, never lowered incorrectly.
 //!
 //! Slices use the C ABI layout `{ ptr, size_t }` (`void* data`, `size_t len`) and
 //! the same runtime contract as the C11 backend: a bump arena whose offset is
@@ -6930,8 +6932,8 @@ done:
     s
 }
 
-/// Symbols implemented by the LLVM backend itself, matching the C shim's ABI
-/// so `stdlib/stdio.loi` no longer needs `--c-source` on this path.
+/// Symbols implemented by the LLVM backend itself, matching the ABI of
+/// `stdlib/ffi_wrap.c` so `stdlib/stdio.loi` needs no `--c-source` here.
 const LLVM_STDIO_HELPERS: &[&str] = &[
     "loi_stdio_read_exact",
     "loi_stdio_write_all",
@@ -6939,7 +6941,7 @@ const LLVM_STDIO_HELPERS: &[&str] = &[
 ];
 
 /// Byte-exact framed I/O on the C `FILE*` streams. The loop and error contract
-/// mirror `stdlib/stdio_shim.c`; LLVM calls libc directly instead of linking a
+/// mirror `stdlib/ffi_wrap.c`; LLVM calls libc directly instead of linking a
 /// C translation unit, preserving ordering with `print` and `printf`.
 fn loi_stdio_helpers(sz: &str, lg: &str) -> String {
     let mut s = String::from(
@@ -7056,7 +7058,7 @@ const LLVM_ENV_HELPERS: &[&str] = &[
     "loi_os_errno",
 ];
 
-/// Environment access that mirrors `stdlib/os_shim.c`. `loi_os_pid` and
+/// Environment access that mirrors `stdlib/ffi_wrap.c`. `loi_os_pid` and
 /// `loi_os_exit` already bind to libc directly and need no local helper.
 fn loi_env_helpers(sz: &str, lg: &str, windows: bool) -> String {
     let mut s = String::from(
@@ -7229,7 +7231,7 @@ const LLVM_FILE_HELPERS: &[&str] = &[
     "loi_io_write",
 ];
 
-/// POSIX/Windows file helpers mirroring `stdlib/os_shim.c`. Paths arrive as
+/// POSIX/Windows file helpers mirroring `stdlib/ffi_wrap.c`. Paths arrive as
 /// Loi slices and are copied into NUL-terminated buffers before entering libc.
 fn loi_file_helpers(sz: &str, lg: &str, windows: bool) -> String {
     let mut s = String::from(
@@ -7455,7 +7457,7 @@ const ALL_HELPER_SYMBOLS: &[&str] = &[
     "loi_net_recv",
 ];
 
-/// TCP client helpers matching `stdlib/net_shim.c`. The 16-byte `sockaddr_in`
+/// TCP client helpers matching `stdlib/ffi_wrap.c`. The 16-byte `sockaddr_in`
 /// is assembled with explicit stores so no C header layout leaks into IR.
 fn loi_net_helpers(sz: &str, lg: &str) -> String {
     let mut s = String::from(

@@ -25,7 +25,7 @@ import build::model
 import build::validate
 
 /// Explicit filesystem helper. The declaration lives here so the linker can
-/// find the POSIX implementation in `stdlib/os_shim.c` through `--auto-c-source`;
+/// find the POSIX implementation in `stdlib/ffi_wrap.c` through `--auto-c-source`;
 /// no shell command is involved.
 extern flow loi_build_mkdir
     <- path: [u8]

@@ -1,7 +1,7 @@
 //! Lexer for the Loi language.
 //!
 //! The lexer turns source text into a flat token stream. It recognizes the
-//! keywords and operators listed in `LOI_SPEC.md` section 7, reports the first
+//! keywords and operators listed in `SINTAXE.md`, reports the first
 //! lexical error with its source position, and always ends with `TokenKind::Eof`.
 
 use std::fmt;

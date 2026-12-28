@@ -6,7 +6,7 @@
 //! ```
 //!
 //! `protocol.loi` formats notifications in pure Loi; `shim.loi` is the only
-//! file with `extern flow`s and needs `--c-source stdlib/lsp_shim.c`.
+//! file with `extern flow`s and needs `--c-source stdlib/ffi_wrap.c`.
 
 open import "lsp/protocol.loi"
 open import "lsp/shim.loi"

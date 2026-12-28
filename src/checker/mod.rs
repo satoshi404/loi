@@ -690,7 +690,7 @@ impl Checker {
     // ------------------------------------------------------------------
     fn collect_names(&mut self, program: &Program) {
         // Intrinsics: a closed, reserved set of compiler-known functions with
-        // direct backend mappings (`LOI_SPEC.md` 5.9). Everything else belongs
+        // direct backend mappings (`SINTAXE.md`). Everything else belongs
         // to the explicitly imported standard library in `stdlib/std.loi`.
         //
         // print(in msg: []u8) -> void       -> fwrite(msg.data, 1, msg.len, stdout)
@@ -1089,9 +1089,10 @@ impl Checker {
             let Some(mut info) = self.choices.get(&decl.name).cloned() else {
                 continue;
             };
-            // Generic choices are parsed and formatted now; monomorphization
-            // follows in a separate step. Report explicitly until then so the
-            // declaration cannot be treated as a concrete choice by mistake.
+            // TODO(generics): stage 1 only parses and monomorphizes generic
+            // choices; the checker still rejects them and unit variants.
+            // Report explicitly until then so the declaration cannot be
+            // treated as a concrete choice by mistake.
             if !decl.type_params.is_empty() {
                 self.error(
                     decl.span,
@@ -3316,6 +3317,8 @@ impl Checker {
         }
         match &expr.kind {
             ExprKind::GenericType { .. } => {
+                // TODO(generics): resolve `Name<T>.Variant` once the checker
+                // accepts instantiated generic choices and unit variants.
                 self.error(
                     expr.span,
                     "generic choice variant references are not supported yet",
@@ -4173,7 +4176,7 @@ impl Checker {
         }
 
         // `len(xs)` is a compiler intrinsic: slices carry their length, so no
-        // library function is needed. The name is reserved (`LOI_SPEC.md` 5.9).
+        // library function is needed. The name is reserved (`SINTAXE.md`).
         if name == "len" {
             if args.len() != 1 {
                 self.error(
@@ -7076,7 +7079,7 @@ impl FlowScanCtx<'_> {
 }
 
 /// Names owned by the compiler. They are the closed intrinsic set from
-/// `LOI_SPEC.md` 5.9; user code may not redeclare them.
+/// Intrinsics from `SINTAXE.md`; user code may not redeclare them.
 pub fn intrinsic_names() -> &'static [&'static str] {
     &[
         "print",

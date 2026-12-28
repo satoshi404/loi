@@ -1,7 +1,7 @@
 //! Abstract syntax tree for Loi.
 //!
 //! The AST mirrors the declarations, statements and expressions described in
-//! `LOI_SPEC.md`. Every statement and expression carries a start [`Span`] so
+//! `SINTAXE.md`. Every statement and expression carries a start [`Span`] so
 //! later passes can report precise diagnostics.
 
 use serde::{Deserialize, Serialize};
@@ -57,7 +57,7 @@ impl Span {
     }
 }
 
-/// Visibility of a declaration. `Hidden` is the default (`LOI_SPEC.md` 5.3).
+/// Visibility of a declaration. `Hidden` is the default (`SINTAXE.md`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Visibility {
     #[default]

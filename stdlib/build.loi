@@ -23,8 +23,8 @@ import std
 import os
 
 // Use the flat facade. Its externs are declared in `os/process.loi`, so the
-// driver links `process_shim.c` explicitly; `--auto-c-source` handles the other
-// shims and the explicit file is deduplicated against them.
+// driver links `stdlib/ffi_wrap.c` explicitly; `--auto-c-source` handles the
+// other C sources and the explicit file is deduplicated against them.
 import process
 
 /// The complete, explicit description of one build.

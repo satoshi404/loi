@@ -7,8 +7,8 @@
 //! parsed <- net::parse_ipv4("127.0.0.1")
 //! ```
 //!
-//! The byte-level and endpoint code is pure Loi. `net_shim.c` is the only C
-//! boundary and is linked with `--c-source stdlib/net_shim.c`. `net` depends on
+//! The byte-level and endpoint code is pure Loi. The remaining C boundary is
+//! `stdlib/ffi_wrap.c`, linked with `--c-source stdlib/ffi_wrap.c`. `net` depends on
 //! `core` and may use `os` conventions, but never imports `std` as a root.
 
 open import "net/address.loi"

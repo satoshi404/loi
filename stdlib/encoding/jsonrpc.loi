@@ -7,7 +7,7 @@
 //! ```
 //!
 //! ```sh
-//! loi build main.loi -o main --c-source stdlib/stdio_shim.c
+//! loi build main.loi -o main --c-source stdlib/ffi_wrap.c
 //! ```
 //!
 //! `read_frame` reads one `Content-Length` frame from stdin and

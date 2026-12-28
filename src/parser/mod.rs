@@ -528,7 +528,7 @@ impl Parser {
         if self.matches(TokenKind::Open) {
             Visibility::Visible
         } else {
-            // Sealed is the default (`LOI_SPEC.md` 5.3); `sealed` is accepted
+            // Sealed is the default (`SINTAXE.md`); `sealed` is accepted
             // explicitly but needs no state beyond the default.
             self.matches(TokenKind::Sealed);
             Visibility::Hidden

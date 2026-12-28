@@ -8,7 +8,7 @@
 //! ```
 //!
 //! ```sh
-//! loi build main.loi -o main --c-source stdlib/net_shim.c
+//! loi build main.loi -o main --c-source stdlib/ffi_wrap.c
 //! ```
 //!
 //! A `TcpStream` is a linear non-memory resource; `guard` calls

@@ -1,7 +1,10 @@
 /* Minimal FFI wrapper for libc functions whose names or types conflict with
  * Loi keywords or C prelude headers. Both backends link directly against
  * libc; this file is only needed where C names/types cannot be expressed
- * exactly in Loi. */
+ * exactly in Loi.
+ *
+ * TODO(ffi): replace the remaining manual wrappers with direct `extern flow`
+ * declarations where C names/types allow, then retire this file. */
 #include <stdlib.h>
 #include <stdint.h>
 #include <fcntl.h>

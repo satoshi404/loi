@@ -1,3 +1,11 @@
+//! Draft textual IR and optimizer used by the `--emit-ir` path.
+//!
+//! This is not LLVM IR; the LLVM backend lives in `src/llvm/`. The draft
+//! remains for inspection and small constant-folding experiments.
+//!
+//! TODO(ir): the draft IR backend does not support strings, slices, generic
+//! choices or first-class arrays; extend it only if it becomes a real target.
+
 use std::collections::HashMap;
 use std::fmt;
 
