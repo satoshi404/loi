@@ -271,28 +271,6 @@ fn main() {
     }
 }
 
-struct BuildRequest<'a> {
-    output: Option<&'a Path>,
-    obj_dir: Option<&'a Path>,
-    kind: BuildKind,
-    profile: Option<BuildProfile>,
-    rebuild: bool,
-    emit_c: Option<&'a Path>,
-    emit_h: Option<&'a Path>,
-    arena_size: Option<u64>,
-    source_map: Option<&'a Path>,
-    emit_ir: Option<&'a Path>,
-    cc_flags: &'a [String],
-    c_sources: &'a [PathBuf],
-    auto_c_source: bool,
-    lib_dirs: &'a [PathBuf],
-    jobs: usize,
-    unity: bool,
-    explain: bool,
-    graph: bool,
-    why: Option<&'a str>,
-}
-
 /// Independent fingerprint for one source module.
 ///
 /// `source_hash` covers the module text, `interface_hash` covers only the
