@@ -8,7 +8,13 @@ use super::*;
 /// semantic pass uses the same loader, `ModuleView` scope and export index as
 /// `check`, `build` and `semantic-info`; lexical candidates (keywords,
 /// intrinsics and locals) are merged in as a fallback for incomplete code.
-pub(crate) fn complete_source(source: &str, path: &Path, line: usize, column: usize, lib_dirs: &[PathBuf]) {
+pub(crate) fn complete_source(
+    source: &str,
+    path: &Path,
+    line: usize,
+    column: usize,
+    lib_dirs: &[PathBuf],
+) {
     let (lib_dirs, _package_build_config) = augment_lib_dirs_with_packages(lib_dirs, path);
     let lexical = loi::completions(source, &path.display().to_string(), line, column);
     let semantic = load_semantic_module(source, path, &lib_dirs);

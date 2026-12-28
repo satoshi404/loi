@@ -23,7 +23,11 @@ pub(crate) struct LinkContext {
 /// Collect every `extern flow` in `source` and in the files it imports,
 /// keeping the source text and file name of each declaration so diagnostics can
 /// point at the right file even when it was imported.
-pub(crate) fn collect_extern_flows(source: &str, path: &Path, lib_dirs: &[PathBuf]) -> Vec<ExternFlow> {
+pub(crate) fn collect_extern_flows(
+    source: &str,
+    path: &Path,
+    lib_dirs: &[PathBuf],
+) -> Vec<ExternFlow> {
     let mut visited = HashSet::new();
     let mut found = Vec::new();
     collect_extern_flows_from(source, path, lib_dirs, &mut visited, &mut found);

@@ -6,7 +6,7 @@ use super::*;
 pub(crate) struct Timings {
     pub(crate) enabled: bool,
     pub(crate) phases: Vec<(String, Duration)>,
-    pub(crate) cache_hits: Vec<(String, bool)>,        // (target, hit)
+    pub(crate) cache_hits: Vec<(String, bool)>, // (target, hit)
     pub(crate) module_cache_hits: Vec<(String, bool)>, // (module, hit)
     /// `(stage, hits, misses)` for persistent parser/checker/mono caches.
     pub(crate) stage_results: Vec<(String, usize, usize)>,

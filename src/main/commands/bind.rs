@@ -265,7 +265,10 @@ pub(crate) fn resolve_bind_targets(targets: &[PathBuf]) -> Result<Vec<PathBuf>, 
     Ok(manifests)
 }
 
-pub(crate) fn collect_bind_manifests(root: &Path, manifests: &mut Vec<PathBuf>) -> Result<(), String> {
+pub(crate) fn collect_bind_manifests(
+    root: &Path,
+    manifests: &mut Vec<PathBuf>,
+) -> Result<(), String> {
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

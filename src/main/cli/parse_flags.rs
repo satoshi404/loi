@@ -4,7 +4,11 @@
 
 use super::*;
 
-pub(crate) fn parse_output_options(st: &mut ParseState, args: &[String], index: &mut usize) -> bool {
+pub(crate) fn parse_output_options(
+    st: &mut ParseState,
+    args: &[String],
+    index: &mut usize,
+) -> bool {
     match args[*index].as_str() {
         "-o" | "--output" => {
             *index += 1;
@@ -35,9 +39,7 @@ pub(crate) fn parse_output_options(st: &mut ParseState, args: &[String], index: 
                 process::exit(2);
             };
             let Some(emit_kind) = BuildKind::parse(value) else {
-                eprintln!(
-                    "loi: unknown emit kind '{value}' (expected 'exe', 'obj' or 'lib')"
-                );
+                eprintln!("loi: unknown emit kind '{value}' (expected 'exe', 'obj' or 'lib')");
                 process::exit(2);
             };
             if st.build_kind.replace(emit_kind).is_some() {
@@ -50,7 +52,11 @@ pub(crate) fn parse_output_options(st: &mut ParseState, args: &[String], index: 
     true
 }
 
-pub(crate) fn parse_profile_options(st: &mut ParseState, args: &[String], index: &mut usize) -> bool {
+pub(crate) fn parse_profile_options(
+    st: &mut ParseState,
+    args: &[String],
+    index: &mut usize,
+) -> bool {
     match args[*index].as_str() {
         "-g" | "--debug" => {
             if st.profile.replace(BuildProfile::Debug).is_some() {
@@ -121,7 +127,11 @@ pub(crate) fn parse_profile_options(st: &mut ParseState, args: &[String], index:
     true
 }
 
-pub(crate) fn parse_profile_shorthand(st: &mut ParseState, args: &[String], index: &mut usize) -> bool {
+pub(crate) fn parse_profile_shorthand(
+    st: &mut ParseState,
+    args: &[String],
+    index: &mut usize,
+) -> bool {
     match args[*index].as_str() {
         "-O0" => {
             if st.profile.replace(BuildProfile::O0).is_some() {
@@ -244,7 +254,11 @@ pub(crate) fn parse_emit_options(st: &mut ParseState, args: &[String], index: &m
     true
 }
 
-pub(crate) fn parse_backend_options(st: &mut ParseState, args: &[String], index: &mut usize) -> bool {
+pub(crate) fn parse_backend_options(
+    st: &mut ParseState,
+    args: &[String],
+    index: &mut usize,
+) -> bool {
     match args[*index].as_str() {
         "--backend" => {
             *index += 1;
@@ -315,7 +329,11 @@ pub(crate) fn parse_backend_options(st: &mut ParseState, args: &[String], index:
     true
 }
 
-pub(crate) fn parse_build_tool_options(st: &mut ParseState, args: &[String], index: &mut usize) -> bool {
+pub(crate) fn parse_build_tool_options(
+    st: &mut ParseState,
+    args: &[String],
+    index: &mut usize,
+) -> bool {
     match args[*index].as_str() {
         "--check" => {
             st.bind_check = true;
@@ -397,7 +415,11 @@ pub(crate) fn parse_build_tool_options(st: &mut ParseState, args: &[String], ind
     true
 }
 
-pub(crate) fn parse_package_options(st: &mut ParseState, args: &[String], index: &mut usize) -> bool {
+pub(crate) fn parse_package_options(
+    st: &mut ParseState,
+    args: &[String],
+    index: &mut usize,
+) -> bool {
     match args[*index].as_str() {
         "--path" => {
             *index += 1;
@@ -484,7 +506,11 @@ pub(crate) fn parse_package_options(st: &mut ParseState, args: &[String], index:
     true
 }
 
-pub(crate) fn parse_editor_options(st: &mut ParseState, args: &[String], index: &mut usize) -> bool {
+pub(crate) fn parse_editor_options(
+    st: &mut ParseState,
+    args: &[String],
+    index: &mut usize,
+) -> bool {
     match args[*index].as_str() {
         "--line" | "--column" => {
             let flag = args[*index].clone();

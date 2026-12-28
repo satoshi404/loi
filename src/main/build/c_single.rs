@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn build_single_source(
     paths: &[PathBuf],
     output: Option<&Path>,
@@ -65,7 +66,7 @@ pub(crate) fn build_single_source(
     let old_manifest = read_build_manifest(&manifest_path);
     // The fast path reaches binding metadata through the module paths the
     // previous manifest recorded, so it never parses a source file.
-    let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), &lib_dirs);
+    let mut bindings = resolve_manifest_bindings(old_manifest.as_ref(), lib_dirs);
     let mut cc_flags = merge_package_cc_flags(
         effective_cc_flags(cli_cc_flags, &bindings),
         package_build_config,
@@ -82,7 +83,7 @@ pub(crate) fn build_single_source(
         profile,
         &cc_flags,
         arena_size,
-        &lib_dirs,
+        lib_dirs,
         auto_c_source,
         &c_sources,
         emit_c,
@@ -105,13 +106,9 @@ pub(crate) fn build_single_source(
             if !manifest_fast_hit(manifest, &config_hash, &required_outputs) {
                 return false;
             }
-            let expected = modules_target_fingerprint(
-                &manifest.modules,
-                &config_hash,
-                &manifest.c_sources,
-            );
-            manifest.target_fingerprint == expected
-                && stamp_matches(&stamp_path, &expected, emit_c)
+            let expected =
+                modules_target_fingerprint(&manifest.modules, &config_hash, &manifest.c_sources);
+            manifest.target_fingerprint == expected && stamp_matches(&stamp_path, &expected, emit_c)
         });
     if fast_hit {
         let manifest = old_manifest.as_ref().expect("fast hit needs a manifest");
@@ -144,7 +141,7 @@ pub(crate) fn build_single_source(
         &source,
         input_path,
         diagnostics,
-        &lib_dirs,
+        lib_dirs,
         false,
         Some(&cache_dir),
     );
@@ -153,7 +150,7 @@ pub(crate) fn build_single_source(
     // A real build discovers bindings from the modules that actually
     // loaded, not from the previous manifest. A new or changed package can
     // therefore invalidate every cached artifact.
-    let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), &lib_dirs);
+    let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
     if discovered != bindings {
         bindings = discovered;
         cc_flags = merge_package_cc_flags(
@@ -172,7 +169,7 @@ pub(crate) fn build_single_source(
             profile,
             &cc_flags,
             arena_size,
-            &lib_dirs,
+            lib_dirs,
             auto_c_source,
             &c_sources,
             emit_c,
@@ -185,8 +182,7 @@ pub(crate) fn build_single_source(
     let config_changed = old_manifest
         .as_ref()
         .is_some_and(|manifest| manifest.config_hash != config_hash);
-    let invalidation =
-        compute_invalidation(old_manifest.as_ref(), &fingerprints, config_changed);
+    let invalidation = compute_invalidation(old_manifest.as_ref(), &fingerprints, config_changed);
     if graph {
         print_module_graph(&fingerprints);
     }
@@ -261,12 +257,12 @@ pub(crate) fn build_single_source(
         }
     };
     timings.mark("codegen");
-    let extern_flows = collect_extern_flows(&source, input_path, &lib_dirs);
+    let extern_flows = collect_extern_flows(&source, input_path, lib_dirs);
     let link_sources = with_auto_c_sources(
         &c_sources,
         auto_c_source,
         &extern_flows,
-        &lib_dirs,
+        lib_dirs,
         diagnostics,
     );
     let manifest_c_sources = link_sources
@@ -275,8 +271,7 @@ pub(crate) fn build_single_source(
         .collect::<Vec<_>>();
     let link_inputs = merge_package_link_inputs(bindings.link_inputs(), package_build_config);
 
-    let fingerprint =
-        modules_target_fingerprint(&fingerprints, &config_hash, &manifest_c_sources);
+    let fingerprint = modules_target_fingerprint(&fingerprints, &config_hash, &manifest_c_sources);
     // A real rebuild can be interrupted, so retire the stamp before
     // touching the output. A half-finished artifact never looks current.
     let _ = fs::remove_file(&stamp_path);
@@ -414,5 +409,4 @@ pub(crate) fn build_single_source(
         bindings: binding_records(&bindings),
     };
     let _ = write_build_manifest(&manifest_path, &manifest);
-    return;
 }

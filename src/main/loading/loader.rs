@@ -256,7 +256,9 @@ pub(crate) fn load_module(
 /// Build the alias table for each module and the global declaration index used
 /// by the resolver. Duplicate declaration names are kept so the checker can
 /// report them; sealed checks only apply when a name has a single declaration.
-pub(crate) fn build_resolution_context(registry: &ModuleRegistry) -> (Vec<ModuleView>, ResolutionContext) {
+pub(crate) fn build_resolution_context(
+    registry: &ModuleRegistry,
+) -> (Vec<ModuleView>, ResolutionContext) {
     let mut views = registry
         .modules
         .iter()

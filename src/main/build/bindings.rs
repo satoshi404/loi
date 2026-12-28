@@ -3,7 +3,10 @@
 use super::*;
 
 /// Resolve the binding metadata of the modules that were actually loaded.
-pub(crate) fn resolve_bindings(module_paths: &[PathBuf], lib_dirs: &[PathBuf]) -> loi::bindings::BindingSet {
+pub(crate) fn resolve_bindings(
+    module_paths: &[PathBuf],
+    lib_dirs: &[PathBuf],
+) -> loi::bindings::BindingSet {
     match loi::bindings::BindingSet::discover(module_paths, lib_dirs) {
         Ok(bindings) => bindings,
         Err(message) => {
@@ -41,7 +44,10 @@ pub(crate) fn binding_records(bindings: &loi::bindings::BindingSet) -> Vec<Bindi
         .collect()
 }
 
-pub(crate) fn effective_cc_flags(cli: &[String], bindings: &loi::bindings::BindingSet) -> Vec<String> {
+pub(crate) fn effective_cc_flags(
+    cli: &[String],
+    bindings: &loi::bindings::BindingSet,
+) -> Vec<String> {
     let mut flags = cli.to_vec();
     flags.extend(bindings.compile_flags());
     flags
@@ -90,7 +96,10 @@ pub(crate) fn merge_package_link_inputs(
     inputs
 }
 
-pub(crate) fn effective_c_sources(cli: &[PathBuf], bindings: &loi::bindings::BindingSet) -> Vec<PathBuf> {
+pub(crate) fn effective_c_sources(
+    cli: &[PathBuf],
+    bindings: &loi::bindings::BindingSet,
+) -> Vec<PathBuf> {
     let mut sources = cli.to_vec();
     let mut seen = sources
         .iter()

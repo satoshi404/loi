@@ -2,7 +2,11 @@
 
 use super::*;
 
-pub(crate) fn load_program(source: &str, path: &Path, diagnostics: DiagnosticOptions) -> loi::Program {
+pub(crate) fn load_program(
+    source: &str,
+    path: &Path,
+    diagnostics: DiagnosticOptions,
+) -> loi::Program {
     match parse_source_program(source, path) {
         Ok(program) => program,
         Err(error) => report_one_diagnostic(
@@ -38,7 +42,10 @@ pub(crate) struct FrontendError {
 
 /// Lex and parse one file, keeping the source position of the first frontend
 /// error so the CLI can render it like every checker diagnostic.
-pub(crate) fn parse_source_program(source: &str, path: &Path) -> Result<loi::Program, FrontendError> {
+pub(crate) fn parse_source_program(
+    source: &str,
+    path: &Path,
+) -> Result<loi::Program, FrontendError> {
     let tokens =
         loi::tokenize(source, &path.display().to_string()).map_err(|error| FrontendError {
             message: error.message,

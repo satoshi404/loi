@@ -19,22 +19,22 @@ use loi::modules::{ItemBinding, ModuleExport, ModuleView, ResolutionContext};
 use loi::package::{Lockfile, PackageGraph, resolver::resolve};
 use loi::{ColorChoice, ErrorFormat};
 
-mod help;
-#[cfg(test)]
-mod testes;
+mod build;
 mod cli;
 mod commands;
-mod build;
-mod loading;
 mod diagnostics;
 mod driver;
+mod help;
+mod loading;
+#[cfg(test)]
+mod testes;
 
-use help::help_for_option;
+use build::*;
 use cli::*;
 use commands::*;
-use build::*;
-use loading::*;
 use diagnostics::*;
+use help::help_for_option;
+use loading::*;
 
 fn main() {
     driver::run(env::args_os().collect());

@@ -62,7 +62,12 @@ pub(crate) fn format_source(source: &str, path: &Path, diagnostics: DiagnosticOp
     print!("{}", loi::format_program_with_comments(&program, &comments));
 }
 
-pub(crate) fn check_source(source: &str, path: &Path, diagnostics: DiagnosticOptions, lib_dirs: &[PathBuf]) {
+pub(crate) fn check_source(
+    source: &str,
+    path: &Path,
+    diagnostics: DiagnosticOptions,
+    lib_dirs: &[PathBuf],
+) {
     let (lib_dirs, _package_build_config) = augment_lib_dirs_with_packages(lib_dirs, path);
     let (program, primary, _sources, _fingerprints, _stats) =
         load_program_with_imports(source, path, diagnostics, &lib_dirs, false, None);

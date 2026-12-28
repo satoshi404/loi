@@ -37,7 +37,9 @@ pub(crate) fn run(raw_args: Vec<OsString>) {
         color: options.color,
     };
 
-    if options.mode == "build" && run_llvm_or_check_backend(&options, primary_path, &source, diagnostics) {
+    if options.mode == "build"
+        && run_llvm_or_check_backend(&options, primary_path, &source, diagnostics)
+    {
         return;
     }
     dispatch_single_mode(&options, primary_path, &source, diagnostics);

@@ -23,7 +23,11 @@ pub(crate) struct SemanticModule {
     pub(crate) roots: Vec<PathBuf>,
 }
 
-pub(crate) fn load_semantic_module(source: &str, path: &Path, lib_dirs: &[PathBuf]) -> SemanticModule {
+pub(crate) fn load_semantic_module(
+    source: &str,
+    path: &Path,
+    lib_dirs: &[PathBuf],
+) -> SemanticModule {
     let roots = semantic_lib_dirs(lib_dirs);
     let (lib_dirs, _package_build_config) = augment_lib_dirs_with_packages(lib_dirs, path);
     let patched = patch_incomplete_imports(source, path);

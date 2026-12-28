@@ -115,7 +115,9 @@ pub(crate) fn current_package_manager() -> (PathBuf, loi::package::PackageManage
     (root, manager)
 }
 
-pub(crate) fn load_project_manifest(manager: &loi::package::PackageManager) -> loi::package::Manifest {
+pub(crate) fn load_project_manifest(
+    manager: &loi::package::PackageManager,
+) -> loi::package::Manifest {
     match manager.load_manifest() {
         Ok(manifest) => manifest,
         Err(error) => {
