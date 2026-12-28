@@ -8,6 +8,7 @@ Rows dated before the 2026-11-08 cleanup may quote the surface spelling in force
 
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
+| 2026-12-28 | Pausar a evolução do backend LLVM: o C11 é o único backend em evolução até estar completo; depois o LLVM é elevado à paridade. | Active | [details](decisions/2026-12.md#2026-12-28-pausar-a-evolucao-do-backend-llvm) |
 | 2026-12-26 | Arrays `[T; N]` passed as `extern flow` parameters decay to `T *` in the C ABI on both backends, matching C's array-to-pointer decay rule. LLVM `extern_value_abi` returns `Plain("ptr")` for `Ty::Array`; C11 `param_decl` emits `T *` for extern array params; call sites pass `(T *)&array`. | Active | [details](decisions/2026-12.md#2026-12-26-arrays-decay-to-pointer-in-extern-flow) |
 | 2026-12-18 | Generic `choice` declarations (stage 1): canonical braces, unit variants without a payload (`Nil` for Option), explicit `Name<T>.Variant` references and monomorphization per concrete type; slice payloads and tag-aware reads/clone are part of the design. | Active | [details](decisions/2026-12.md#2026-12-18-generic-choice-stage-1) |
 | 2026-12-17 | Raw `ptr<T>`: pointer operations require `unsafe`/`protect` (not `pure flow`); `ptr_is_null` is safe; no runtime null/bounds/lifetime checks (C/LLVM UB). | Active | [details](decisions/2026-12.md#2026-12-17-raw-pointer-policy) |
