@@ -114,18 +114,7 @@ pub(crate) fn build_source(
     if paths.len() == 1 && request.obj_dir.is_none() {
         build_single_source(
             paths,
-            request.output,
-            request.kind,
-            request.profile,
-            request.rebuild,
-            request.emit_c,
-            request.emit_h,
-            request.arena_size,
-            request.source_map,
-            request.emit_ir,
-            cli_cc_flags,
-            cli_c_sources,
-            request.auto_c_source,
+            &request,
             &lib_dirs,
             &package_build_config,
             compiler,
@@ -133,9 +122,6 @@ pub(crate) fn build_source(
             arena_flag,
             diagnostics,
             timings,
-            request.explain,
-            request.graph,
-            request.why,
         );
         return;
     }
