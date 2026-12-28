@@ -13,22 +13,7 @@ pub(crate) fn semantic_info_source(
     new_name: &str,
     lib_dirs: &[PathBuf],
 ) {
-    let source = match buffer {
-        Some(buffer) => match fs::read_to_string(buffer) {
-            Ok(source) => source,
-            Err(error) => {
-                eprintln!("loi: {}: {error}", buffer.display());
-                process::exit(1);
-            }
-        },
-        None => match fs::read_to_string(path) {
-            Ok(source) => source,
-            Err(error) => {
-                eprintln!("loi: {}: {error}", path.display());
-                process::exit(1);
-            }
-        },
-    };
+    let source = read_info_source(path, buffer);
     let parsed = if kind == "completion" {
         None
     } else {
@@ -48,30 +33,7 @@ pub(crate) fn semantic_info_source(
     let prefix_line = prefix_to_column(source_line(&source, line), column);
 
     if kind == "completion" {
-        let declarations = visible_items(&semantic);
-        if let Some(items) = context_completions(&declarations, &source, line, column) {
-            let items = items.into_iter().map(as_completion).collect::<Vec<_>>();
-            println!("{}", completion_json(&items));
-            return;
-        }
-        let mut items = semantic_completions(
-            &semantic.registry,
-            semantic.primary,
-            &semantic.views,
-            &semantic.context,
-            &prefix_line,
-            path,
-            &semantic.roots,
-        );
-        if import_context(&prefix_line).is_none() && qualified_before(&prefix_line).is_none() {
-            let mut bindings = loi::scope_bindings(&declarations, &source, line, column)
-                .into_iter()
-                .map(as_completion)
-                .collect::<Vec<_>>();
-            bindings.append(&mut items);
-            items = bindings;
-        }
-        println!("{}", completion_json(&items));
+        print_semantic_completions(&semantic, &source, line, column, &prefix_line, path);
         return;
     }
 
@@ -106,11 +68,87 @@ pub(crate) fn semantic_info_source(
         lsp_info_source(&source, path, line, column, uri, info_kind, new_name);
         return;
     };
+    print_item_info(
+        info_kind,
+        &export.name,
+        item,
+        owner,
+        line,
+        column,
+        &prefix_line,
+    );
+}
+
+/// Source of the query buffer, or of the file on disk when no buffer is given.
+pub(crate) fn read_info_source(path: &Path, buffer: Option<&Path>) -> String {
+    match buffer {
+        Some(buffer) => match fs::read_to_string(buffer) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", buffer.display());
+                process::exit(1);
+            }
+        },
+        None => match fs::read_to_string(path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", path.display());
+                process::exit(1);
+            }
+        },
+    }
+}
+
+/// Print completion candidates as JSON.
+pub(crate) fn print_semantic_completions(
+    semantic: &SemanticModule,
+    source: &str,
+    line: usize,
+    column: usize,
+    prefix_line: &str,
+    path: &Path,
+) {
+    let declarations = visible_items(semantic);
+    if let Some(items) = context_completions(&declarations, source, line, column) {
+        let items = items.into_iter().map(as_completion).collect::<Vec<_>>();
+        println!("{}", completion_json(&items));
+        return;
+    }
+    let mut items = semantic_completions(
+        &semantic.registry,
+        semantic.primary,
+        &semantic.views,
+        &semantic.context,
+        prefix_line,
+        path,
+        &semantic.roots,
+    );
+    if import_context(prefix_line).is_none() && qualified_before(prefix_line).is_none() {
+        let mut bindings = loi::scope_bindings(&declarations, source, line, column)
+            .into_iter()
+            .map(as_completion)
+            .collect::<Vec<_>>();
+        bindings.append(&mut items);
+        items = bindings;
+    }
+    println!("{}", completion_json(&items));
+}
+
+/// Print hover, definition or signature JSON for one resolved item.
+pub(crate) fn print_item_info(
+    info_kind: loi::InfoKind,
+    export_name: &str,
+    item: &loi::Item,
+    owner: &LoadedModule,
+    line: usize,
+    column: usize,
+    prefix_line: &str,
+) {
     let (detail, signature, params) = item_detail(item);
     let docs = doc_comments(&owner.source, item.span().line);
     match info_kind {
         loi::InfoKind::Hover => {
-            let mut value = format!("**{}**\n\n```loi\n{detail}\n```", export.name);
+            let mut value = format!("**{export_name}**\n\n```loi\n{detail}\n```");
             if !docs.is_empty() {
                 value.push_str("\n\n");
                 value.push_str(&docs);
@@ -126,7 +164,7 @@ pub(crate) fn semantic_info_source(
             println!("{}", location_json(&owner.path, item.span()));
         }
         loi::InfoKind::Signature => {
-            let active = active_argument(&prefix_line);
+            let active = active_argument(prefix_line);
             let mut parameters = String::from("[");
             for (index, param) in params.iter().enumerate() {
                 if index > 0 {
