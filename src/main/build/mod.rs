@@ -14,6 +14,7 @@ pub mod stamp;
 pub mod fingerprint;
 pub mod bindings;
 pub mod invalidation;
+pub mod compile;
 
 pub(crate) use libdirs::*;
 pub(crate) use request::*;
@@ -27,3 +28,4 @@ pub(crate) use stamp::*;
 pub(crate) use fingerprint::*;
 pub(crate) use bindings::*;
 pub(crate) use invalidation::*;
+pub(crate) use compile::*;
