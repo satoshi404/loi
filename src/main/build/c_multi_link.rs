@@ -143,7 +143,7 @@ pub(crate) fn link_multi_output(
         link_reusable,
         compiler,
         archiver,
-        profile_flag.as_deref(),
+        profile_flag,
         arena_flag.as_deref(),
         &state.output_path,
         &object_files,

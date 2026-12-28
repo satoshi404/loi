@@ -2,6 +2,41 @@
 
 use super::*;
 
+/// Loaded registry plus root ownership, module keys and fingerprints.
+pub(crate) type LoadedMultiRegistry = (
+    ModuleRegistry,
+    Vec<(PathBuf, HashSet<usize>, String)>,
+    Vec<PathBuf>,
+    Vec<ModuleFingerprint>,
+);
+
+/// Loaded registry plus invalidation result.
+pub(crate) type LoadedMultiProgram = (
+    ModuleRegistry,
+    Vec<(PathBuf, HashSet<usize>, String)>,
+    Vec<PathBuf>,
+    Vec<ModuleFingerprint>,
+    Invalidation,
+);
+
+/// Monomorphized program, translation units and instance base map.
+pub(crate) type PreparedMultiProgram = (
+    loi::Program,
+    Vec<(PathBuf, HashSet<String>, String)>,
+    HashMap<String, String>,
+);
+
+/// Extern flows, link sources, manifest C sources and link inputs.
+pub(crate) type MultiLinkInputs = (
+    Vec<ExternFlow>,
+    Vec<PathBuf>,
+    Vec<(PathBuf, String)>,
+    Vec<String>,
+);
+
+/// Sorted module keys, owned keys and instance names per unit.
+pub(crate) type MultiUnitIdentity = (Vec<Vec<PathBuf>>, Vec<Vec<PathBuf>>, Vec<Vec<String>>);
+
 /// Load every multi-object input module once, tracking ownership per root.
 pub(crate) fn load_multi_registry(
     paths: &[PathBuf],
@@ -9,12 +44,7 @@ pub(crate) fn load_multi_registry(
     lib_dirs: &[PathBuf],
     cache_dir: &Path,
     timings: &mut Timings,
-) -> (
-    ModuleRegistry,
-    Vec<(PathBuf, HashSet<usize>, String)>,
-    Vec<PathBuf>,
-    Vec<ModuleFingerprint>,
-) {
+) -> LoadedMultiRegistry {
     let mut registry = ModuleRegistry::default();
     registry.cache_dir = Some(cache_dir.to_path_buf());
     let mut seen_inputs = HashSet::new();
@@ -73,13 +103,7 @@ pub(crate) fn load_and_refresh_multi(
     package_build_config: &loi::package::PackageBuildConfig,
     diagnostics: DiagnosticOptions,
     timings: &mut Timings,
-) -> (
-    ModuleRegistry,
-    Vec<(PathBuf, HashSet<usize>, String)>,
-    Vec<PathBuf>,
-    Vec<ModuleFingerprint>,
-    Invalidation,
-) {
+) -> LoadedMultiProgram {
     // Only now, after the manifest fast path has failed, do we pay for module
     // loading. A no-op multi-object build therefore performs no lexing, no
     // parsing, no `.lmi` reads and no semantic analysis.
@@ -128,11 +152,7 @@ pub(crate) fn prepare_multi_program(
     cache_dir: &Path,
     diagnostics: DiagnosticOptions,
     timings: &mut Timings,
-) -> (
-    loi::Program,
-    Vec<(PathBuf, HashSet<String>, String)>,
-    HashMap<String, String>,
-) {
+) -> PreparedMultiProgram {
     let (merged_items, names_by_module) = resolve_and_flatten(registry, diagnostics);
     let mut units: Vec<(PathBuf, HashSet<String>, String)> = Vec::new();
     for (input_path, owned, source) in roots {
@@ -188,12 +208,7 @@ pub(crate) fn prepare_multi_links(
     lib_dirs: &[PathBuf],
     auto_c_source: bool,
     diagnostics: DiagnosticOptions,
-) -> (
-    Vec<ExternFlow>,
-    Vec<PathBuf>,
-    Vec<(PathBuf, String)>,
-    Vec<String>,
-) {
+) -> MultiLinkInputs {
     let extern_flows = collect_extern_flows_from_units(units, lib_dirs);
     let link_sources = with_auto_c_sources(
         &config.c_sources,
@@ -218,7 +233,7 @@ pub(crate) fn multi_unit_identity(
     units: &[(PathBuf, HashSet<String>, String)],
     module_keys: &[PathBuf],
     instance_bases: &HashMap<String, String>,
-) -> (Vec<Vec<PathBuf>>, Vec<Vec<PathBuf>>, Vec<Vec<String>>) {
+) -> MultiUnitIdentity {
     // One unit only observes the modules in its own import closure. An
     // unrelated module's interface may add a prototype to the generated C, but
     // the unit never calls it, so the existing object stays semantically valid.

@@ -2,6 +2,20 @@
 
 use super::*;
 
+/// Loaded LLVM registry, per-input roots and fingerprints.
+pub(crate) type LoadedLlvmRegistry = (
+    ModuleRegistry,
+    Vec<(PathBuf, HashSet<usize>, String)>,
+    Vec<ModuleFingerprint>,
+);
+
+/// Merged LLVM program, translation units and instance base map.
+pub(crate) type ResolvedLlvmUnits = (
+    loi::Program,
+    Vec<(PathBuf, HashSet<String>, String)>,
+    HashMap<String, String>,
+);
+
 /// Compile the scalar subset through textual LLVM IR. This path is opt-in:
 /// `build --backend llvm` stays separate from the C11 production pipeline and
 /// deliberately shares neither its incremental stamp nor its C-only options.
@@ -331,11 +345,7 @@ pub(crate) fn load_llvm_registry(
     diagnostics: DiagnosticOptions,
     lib_dirs: &[PathBuf],
     cache_dir: &Path,
-) -> (
-    ModuleRegistry,
-    Vec<(PathBuf, HashSet<usize>, String)>,
-    Vec<ModuleFingerprint>,
-) {
+) -> LoadedLlvmRegistry {
     let mut registry = ModuleRegistry::default();
     registry.cache_dir = Some(cache_dir.to_path_buf());
     let mut seen_inputs = HashSet::new();
@@ -379,11 +389,7 @@ pub(crate) fn resolve_llvm_units(
     roots: &[(PathBuf, HashSet<usize>, String)],
     primary_path: &Path,
     diagnostics: DiagnosticOptions,
-) -> (
-    loi::Program,
-    Vec<(PathBuf, HashSet<String>, String)>,
-    HashMap<String, String>,
-) {
+) -> ResolvedLlvmUnits {
     let (merged_items, names_by_module) = resolve_and_flatten(registry, diagnostics);
     let mut units: Vec<(PathBuf, HashSet<String>, String)> = Vec::new();
     for (input_path, owned, source) in roots {
