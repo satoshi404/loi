@@ -11,6 +11,7 @@ pub mod semantic_info;
 pub mod generate;
 pub mod clean;
 pub mod bind;
+pub mod package;
 
 pub(crate) use init::*;
 pub(crate) use make::*;
@@ -21,3 +22,4 @@ pub(crate) use semantic_info::*;
 pub(crate) use generate::*;
 pub(crate) use clean::*;
 pub(crate) use bind::*;
+pub(crate) use package::*;
