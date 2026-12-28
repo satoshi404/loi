@@ -16,6 +16,20 @@ pub(crate) struct PreparedSingle {
     pub(crate) invalidation: Invalidation,
 }
 
+/// Build paths and manifest state of one single-file build.
+pub(crate) struct SinglePaths {
+    pub(crate) output_path: PathBuf,
+    pub(crate) manifest_path: PathBuf,
+    pub(crate) stamp_path: PathBuf,
+    pub(crate) old_manifest: Option<BuildManifest>,
+}
+
+/// Result of preparing the paths and initial config of a single build.
+pub(crate) struct SingleBuildState {
+    pub(crate) paths: SinglePaths,
+    pub(crate) config: BuildConfig,
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_single_source(
     paths: &[PathBuf],
@@ -30,6 +44,81 @@ pub(crate) fn build_single_source(
 ) {
     let input_path = &paths[0];
     let source = read_build_source(input_path);
+    let mut state = start_single_build(
+        input_path,
+        request,
+        &compiler,
+        archiver.as_ref(),
+        lib_dirs,
+        package_build_config,
+    );
+    if single_fast_path(
+        state.paths.old_manifest.as_ref(),
+        &state.config.config_hash,
+        &state.paths.output_path,
+        &state.paths.stamp_path,
+        request,
+        timings,
+    ) {
+        return;
+    }
+
+    timings.mark("manifest-check");
+    let cache_dir = module_cache_dir(&state.paths.output_path);
+    let prepared = prepare_single_program(
+        &mut state.config,
+        state.paths.old_manifest.as_ref(),
+        &source,
+        input_path,
+        &state.paths.output_path,
+        &cache_dir,
+        request,
+        &compiler,
+        archiver.as_ref(),
+        lib_dirs,
+        package_build_config,
+        diagnostics,
+        timings,
+    );
+    report_single_real_build(
+        &prepared,
+        &state.config,
+        &state.paths.output_path,
+        &state.paths.stamp_path,
+        request.explain,
+        timings,
+    );
+    emit_and_compile_single(
+        input_path,
+        request,
+        &prepared,
+        &state.paths.output_path,
+        &compiler,
+        archiver.as_ref(),
+        &state.config.cc_flags,
+        arena_flag.as_deref(),
+        diagnostics,
+        timings,
+    );
+    write_single_manifest(
+        &state.paths.stamp_path,
+        &state.paths.manifest_path,
+        &prepared,
+        &state.paths.output_path,
+        &state.config,
+        request.emit_c,
+    );
+}
+
+/// Resolve output paths, read the old manifest and compute the initial config.
+pub(crate) fn start_single_build(
+    input_path: &Path,
+    request: &BuildRequest<'_>,
+    compiler: &Tool,
+    archiver: Option<&Tool>,
+    lib_dirs: &[PathBuf],
+    package_build_config: &loi::package::PackageBuildConfig,
+) -> SingleBuildState {
     let output_path = resolve_single_output(
         input_path,
         request.kind,
@@ -39,98 +128,26 @@ pub(crate) fn build_single_source(
     );
     let manifest_path = build_manifest_path(&output_path);
     let old_manifest = read_build_manifest(&manifest_path);
+    let stamp_path = build_stamp_path(&output_path);
     let inputs = BuildConfigInputs::from_request(
         request,
         input_path,
         &output_path,
-        &compiler,
-        archiver.as_ref(),
+        compiler,
+        archiver,
         lib_dirs,
         package_build_config,
     );
-    let mut config = BuildConfig::from_manifest(old_manifest.as_ref(), &inputs);
-    let stamp_path = build_stamp_path(&output_path);
-
-    if single_fast_path(
-        old_manifest.as_ref(),
-        &config.config_hash,
-        &output_path,
-        &stamp_path,
-        request,
-        timings,
-    ) {
-        return;
+    let config = BuildConfig::from_manifest(old_manifest.as_ref(), &inputs);
+    SingleBuildState {
+        paths: SinglePaths {
+            output_path,
+            manifest_path,
+            stamp_path,
+            old_manifest,
+        },
+        config,
     }
-
-    timings.mark("manifest-check");
-    let cache_dir = module_cache_dir(&output_path);
-    let prepared = prepare_single_program(
-        &mut config,
-        &inputs,
-        old_manifest.as_ref(),
-        &source,
-        input_path,
-        &cache_dir,
-        request,
-        diagnostics,
-        lib_dirs,
-        package_build_config,
-        timings,
-    );
-    report_single_real_build(
-        &prepared,
-        &config,
-        &output_path,
-        &stamp_path,
-        request.explain,
-        timings,
-    );
-
-    let (c_path, temporary) = match request.emit_c {
-        Some(emit_c) => (emit_c.to_path_buf(), false),
-        None => (temporary_c_path(), true),
-    };
-    write_single_outputs(
-        &prepared.c_source,
-        &c_path,
-        request.emit_h,
-        &prepared.mono_program,
-        request.emit_ir,
-        &prepared.program,
-        input_path,
-    );
-    let success = compile_single_output(
-        request.kind,
-        &compiler,
-        archiver.as_ref(),
-        request.profile,
-        &config.cc_flags,
-        arena_flag.as_deref(),
-        &output_path,
-        &c_path,
-        &prepared.link_sources,
-        &prepared.link_inputs,
-        &prepared.extern_flows,
-        diagnostics,
-        timings,
-    );
-    if !success {
-        process::exit(1);
-    }
-
-    timings.finish("done");
-    if temporary {
-        let _ = fs::remove_file(&c_path);
-    }
-
-    write_single_manifest(
-        &stamp_path,
-        &manifest_path,
-        &prepared,
-        output_path,
-        &config,
-        request.emit_c,
-    );
 }
 
 pub(crate) fn read_build_source(input_path: &Path) -> String {
@@ -272,17 +289,28 @@ pub(crate) fn enter_single_fast_hit(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn prepare_single_program(
     config: &mut BuildConfig,
-    inputs: &BuildConfigInputs<'_>,
     old_manifest: Option<&BuildManifest>,
     source: &str,
     input_path: &Path,
+    output_path: &Path,
     cache_dir: &Path,
     request: &BuildRequest<'_>,
-    diagnostics: DiagnosticOptions,
+    compiler: &Tool,
+    archiver: Option<&Tool>,
     lib_dirs: &[PathBuf],
     package_build_config: &loi::package::PackageBuildConfig,
+    diagnostics: DiagnosticOptions,
     timings: &mut Timings,
 ) -> PreparedSingle {
+    let inputs = BuildConfigInputs::from_request(
+        request,
+        input_path,
+        output_path,
+        compiler,
+        archiver,
+        lib_dirs,
+        package_build_config,
+    );
     let (program, primary, _loi_sources, fingerprints, parse_stats) = load_program_with_imports(
         source,
         input_path,
@@ -297,7 +325,7 @@ pub(crate) fn prepare_single_program(
     // not from the previous manifest. A new or changed package can therefore
     // invalidate every cached artifact.
     let discovered = resolve_bindings(&module_fingerprint_paths(&fingerprints), lib_dirs);
-    config.refresh(discovered, inputs);
+    config.refresh(discovered, &inputs);
     let config_changed =
         old_manifest.is_some_and(|manifest| manifest.config_hash != config.config_hash);
     let invalidation = compute_invalidation(old_manifest, &fingerprints, config_changed);
@@ -390,6 +418,57 @@ pub(crate) fn generate_single_c(
     };
     timings.mark("codegen");
     (mono_program, c_source)
+}
+
+/// Emit the C file plus optional header and IR, then compile and link.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_and_compile_single(
+    input_path: &Path,
+    request: &BuildRequest<'_>,
+    prepared: &PreparedSingle,
+    output_path: &Path,
+    compiler: &Tool,
+    archiver: Option<&Tool>,
+    cc_flags: &[String],
+    arena_flag: Option<&str>,
+    diagnostics: DiagnosticOptions,
+    timings: &mut Timings,
+) {
+    let (c_path, temporary) = match request.emit_c {
+        Some(emit_c) => (emit_c.to_path_buf(), false),
+        None => (temporary_c_path(), true),
+    };
+    write_single_outputs(
+        &prepared.c_source,
+        &c_path,
+        request.emit_h,
+        &prepared.mono_program,
+        request.emit_ir,
+        &prepared.program,
+        input_path,
+    );
+    let success = compile_single_output(
+        request.kind,
+        compiler,
+        archiver,
+        request.profile,
+        cc_flags,
+        arena_flag,
+        output_path,
+        &c_path,
+        &prepared.link_sources,
+        &prepared.link_inputs,
+        &prepared.extern_flows,
+        diagnostics,
+        timings,
+    );
+    if !success {
+        process::exit(1);
+    }
+    timings.finish("done");
+    if temporary {
+        let _ = fs::remove_file(&c_path);
+    }
 }
 
 /// Record the cache state and print the explanation of a real rebuild.
@@ -552,13 +631,13 @@ pub(crate) fn write_single_manifest(
     stamp_path: &Path,
     manifest_path: &Path,
     prepared: &PreparedSingle,
-    output_path: PathBuf,
+    output_path: &Path,
     config: &BuildConfig,
     emit_c: Option<&Path>,
 ) {
     let _ = write_atomic(stamp_path, &stamp_contents(&prepared.fingerprint, emit_c));
     let manifest = BuildManifest {
-        target: output_path,
+        target: output_path.to_path_buf(),
         config_hash: config.config_hash.clone(),
         target_fingerprint: prepared.fingerprint.clone(),
         link_fingerprint: prepared.fingerprint.clone(),

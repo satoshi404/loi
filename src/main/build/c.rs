@@ -77,11 +77,6 @@ pub(crate) fn build_source(
     diagnostics: DiagnosticOptions,
     timings: &mut Timings,
 ) {
-    // Keep the command-line spellings available after a branch shadows them
-    // with the effective (CLI + package metadata) lists.
-    let cli_cc_flags = request.cc_flags;
-    let cli_c_sources = request.c_sources;
-
     check_c_source_combination(request.kind, request.c_sources, request.auto_c_source);
 
     // Augment lib_dirs with package manager library roots and resolve tools.
@@ -129,28 +124,12 @@ pub(crate) fn build_source(
     build_multi_source(
         paths,
         primary_path,
-        request.output,
-        request.obj_dir,
-        request.kind,
-        request.profile,
-        request.rebuild,
-        request.emit_c,
-        request.emit_h,
-        request.arena_size,
-        request.source_map,
-        request.emit_ir,
-        cli_cc_flags,
-        cli_c_sources,
-        request.auto_c_source,
+        &request,
         &lib_dirs,
         &package_build_config,
         compiler,
         archiver,
         diagnostics,
         timings,
-        request.jobs,
-        request.explain,
-        request.graph,
-        request.why,
     );
 }
