@@ -62,6 +62,63 @@ pub(crate) fn load_module(
     if let Some(&id) = registry.by_path.get(&key) {
         return id;
     }
+    let id = register_module(source, path, diagnostics, registry, tolerant);
+
+    let imports = registry.modules[id]
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            loi::Item::Import(decl) => Some(decl.clone()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let mut aliases = HashMap::new();
+    aliases.insert(module_name(path), id);
+    for import in imports {
+        if loi::attributes::cfg_is_definitely_inactive(
+            &import.attributes,
+            loi::attributes::active_cfg(),
+        ) {
+            continue;
+        }
+        let targets = match loi::imports::resolve_import_with(&import, path, lib_dirs) {
+            Ok(targets) => targets,
+            Err(error) => {
+                if tolerant {
+                    continue;
+                }
+                report_one_diagnostic(path, source, error.into_diagnostic(), diagnostics)
+            }
+        };
+        for target in targets {
+            resolve_import_edge(
+                path,
+                source,
+                diagnostics,
+                lib_dirs,
+                registry,
+                &key,
+                id,
+                target,
+                &mut aliases,
+                stack,
+                tolerant,
+            );
+        }
+    }
+    id
+}
+
+/// Parse a module once and register it in the registry, reusing the persistent
+/// module interface cache when possible. `tolerant` marks an editor buffer.
+pub(crate) fn register_module(
+    source: &str,
+    path: &Path,
+    diagnostics: DiagnosticOptions,
+    registry: &mut ModuleRegistry,
+    tolerant: bool,
+) -> usize {
+    let key = canonical_key(path);
     let name = module_name(path);
     let source_hash = hash_text(source);
     // The persistent parser cache is only valid for real build inputs: a
@@ -98,7 +155,7 @@ pub(crate) fn load_module(
         registry.parse_misses += 1;
     }
     let id = registry.modules.len();
-    registry.by_path.insert(key.clone(), id);
+    registry.by_path.insert(key, id);
     registry.modules.push(LoadedModule {
         name,
         path: path.to_path_buf(),
@@ -107,150 +164,163 @@ pub(crate) fn load_module(
         imports: Vec::new(),
         imported_items: Vec::new(),
     });
+    id
+}
 
-    let imports = registry.modules[id]
-        .items
-        .iter()
-        .filter_map(|item| match item {
-            loi::Item::Import(decl) => Some(decl.clone()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    let mut aliases = HashMap::new();
-    aliases.insert(module_name(path), id);
-    for import in imports {
-        if loi::attributes::cfg_is_definitely_inactive(
-            &import.attributes,
-            loi::attributes::active_cfg(),
-        ) {
-            continue;
+/// Load the child file of one resolved import and bind it in the importer.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_import_edge(
+    path: &Path,
+    source: &str,
+    diagnostics: DiagnosticOptions,
+    lib_dirs: &[PathBuf],
+    registry: &mut ModuleRegistry,
+    key: &Path,
+    id: usize,
+    target: loi::imports::ResolvedImport,
+    aliases: &mut HashMap<String, usize>,
+    stack: &mut Vec<PathBuf>,
+    tolerant: bool,
+) {
+    // `open import` re-exports a module surface; a single item has no
+    // surface of its own to re-export, so the combination is rejected
+    // instead of inventing a partial module.
+    if let loi::imports::ImportTarget::Item(item) = &target.target
+        && target.public
+    {
+        if !tolerant {
+            report_one_diagnostic(
+                path,
+                source,
+                loi::Diagnostic::from_error(
+                    format!("`open import` cannot re-export the single item '{item}'"),
+                    target.declaration_span,
+                )
+                .with_label("item import marked `open`")
+                .with_help("import the module instead: `import module`"),
+                diagnostics,
+            );
         }
-        let targets = match loi::imports::resolve_import_with(&import, path, lib_dirs) {
-            Ok(targets) => targets,
-            Err(error) => {
-                if tolerant {
-                    continue;
-                }
-                report_one_diagnostic(path, source, error.into_diagnostic(), diagnostics)
+        return;
+    }
+    let child = target.path.clone();
+    let child_key = canonical_key(&child);
+    if stack.contains(&child_key) {
+        if tolerant {
+            return;
+        }
+        report_one_diagnostic(
+            path,
+            source,
+            loi::Diagnostic::from_error(
+                format!("import cycle detected while loading '{}'", child.display()),
+                target.declaration_span,
+            )
+            .with_label("this import returns to a file already being loaded"),
+            diagnostics,
+        );
+    }
+    let child_source = match fs::read_to_string(&child) {
+        Ok(source) => source,
+        Err(error) => {
+            if tolerant {
+                return;
             }
-        };
-        for target in targets {
-            // `open import` re-exports a module surface; a single item has no
-            // surface of its own to re-export, so the combination is rejected
-            // instead of inventing a partial module.
-            if let loi::imports::ImportTarget::Item(item) = &target.target
-                && target.public
+            eprintln!("loi: {}: {error}", child.display());
+            process::exit(1);
+        }
+    };
+    stack.push(key.to_path_buf());
+    let module = load_module(
+        &child_source,
+        &child,
+        diagnostics,
+        lib_dirs,
+        registry,
+        stack,
+        tolerant,
+    );
+    stack.pop();
+    register_import_target(
+        path,
+        source,
+        diagnostics,
+        registry,
+        id,
+        target,
+        module,
+        aliases,
+        tolerant,
+    );
+}
+
+/// Bind a loaded import under its alias in the importing module.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn register_import_target(
+    path: &Path,
+    source: &str,
+    diagnostics: DiagnosticOptions,
+    registry: &mut ModuleRegistry,
+    id: usize,
+    target: loi::imports::ResolvedImport,
+    module: usize,
+    aliases: &mut HashMap<String, usize>,
+    tolerant: bool,
+) {
+    match target.target {
+        loi::imports::ImportTarget::Module => {
+            if let Some(&existing) = aliases.get(&target.alias)
+                && existing != module
+                && !tolerant
             {
-                if !tolerant {
-                    report_one_diagnostic(
-                        path,
-                        source,
-                        loi::Diagnostic::from_error(
-                            format!("`open import` cannot re-export the single item '{item}'"),
-                            target.declaration_span,
-                        )
-                        .with_label("item import marked `open`")
-                        .with_help("import the module instead: `import module`"),
-                        diagnostics,
-                    );
-                }
-                continue;
-            }
-            let child = target.path;
-            let child_key = canonical_key(&child);
-            if stack.contains(&child_key) {
-                if tolerant {
-                    continue;
-                }
                 report_one_diagnostic(
                     path,
                     source,
                     loi::Diagnostic::from_error(
-                        format!("import cycle detected while loading '{}'", child.display()),
-                        target.declaration_span,
+                        format!("duplicate module alias '{}'", target.alias),
+                        target.alias_span,
                     )
-                    .with_label("this import returns to a file already being loaded"),
+                    .with_label("this alias is already bound in this module"),
                     diagnostics,
                 );
             }
-            let child_source = match fs::read_to_string(&child) {
-                Ok(source) => source,
-                Err(error) => {
-                    if tolerant {
-                        continue;
-                    }
-                    eprintln!("loi: {}: {error}", child.display());
-                    process::exit(1);
-                }
-            };
-            stack.push(key.clone());
-            let module = load_module(
-                &child_source,
-                &child,
-                diagnostics,
-                lib_dirs,
-                registry,
-                stack,
-                tolerant,
-            );
-            stack.pop();
-            match target.target {
-                loi::imports::ImportTarget::Module => {
-                    if let Some(&existing) = aliases.get(&target.alias)
-                        && existing != module
-                        && !tolerant
-                    {
-                        report_one_diagnostic(
-                            path,
-                            source,
-                            loi::Diagnostic::from_error(
-                                format!("duplicate module alias '{}'", target.alias),
-                                target.alias_span,
-                            )
-                            .with_label("this alias is already bound in this module"),
-                            diagnostics,
-                        );
-                    }
-                    aliases.insert(target.alias.clone(), module);
-                    registry.modules[id]
-                        .imports
-                        .push((target.alias, module, target.public));
-                }
-                loi::imports::ImportTarget::Item(item) => {
-                    // An item binding is a local name, so it must not collide
-                    // with a module alias or with another item import.
-                    let clashes = aliases.contains_key(&target.alias)
-                        || registry.modules[id]
-                            .imported_items
-                            .iter()
-                            .any(|(name, ..)| name == &target.alias);
-                    if clashes && !tolerant {
-                        report_one_diagnostic(
-                            path,
-                            source,
-                            loi::Diagnostic::from_error(
-                                format!("duplicate import name '{}'", target.alias),
-                                target.alias_span,
-                            )
-                            .with_label("this name is already bound in this module")
-                            .with_help(format!(
-                                "bind the item under another name: `as {}",
-                                target.alias
-                            )),
-                            diagnostics,
-                        );
-                    }
-                    registry.modules[id].imported_items.push((
-                        target.alias,
-                        item,
-                        module,
+            aliases.insert(target.alias.clone(), module);
+            registry.modules[id]
+                .imports
+                .push((target.alias, module, target.public));
+        }
+        loi::imports::ImportTarget::Item(item) => {
+            // An item binding is a local name, so it must not collide
+            // with a module alias or with another item import.
+            let clashes = aliases.contains_key(&target.alias)
+                || registry.modules[id]
+                    .imported_items
+                    .iter()
+                    .any(|(name, ..)| name == &target.alias);
+            if clashes && !tolerant {
+                report_one_diagnostic(
+                    path,
+                    source,
+                    loi::Diagnostic::from_error(
+                        format!("duplicate import name '{}'", target.alias),
                         target.alias_span,
-                    ));
-                }
+                    )
+                    .with_label("this name is already bound in this module")
+                    .with_help(format!(
+                        "bind the item under another name: `as {}",
+                        target.alias
+                    )),
+                    diagnostics,
+                );
             }
+            registry.modules[id].imported_items.push((
+                target.alias,
+                item,
+                module,
+                target.alias_span,
+            ));
         }
     }
-    id
 }
 
 /// Build the alias table for each module and the global declaration index used
