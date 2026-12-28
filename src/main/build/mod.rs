@@ -8,6 +8,7 @@ pub mod manifest;
 pub mod timings;
 pub mod unity;
 pub mod llvm;
+pub mod c;
 
 pub(crate) use libdirs::*;
 pub(crate) use request::*;
@@ -15,3 +16,4 @@ pub(crate) use manifest::*;
 pub(crate) use timings::*;
 pub(crate) use unity::*;
 pub(crate) use llvm::*;
+pub(crate) use c::*;
