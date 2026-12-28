@@ -10,6 +10,7 @@ pub mod unity;
 pub mod llvm;
 pub mod c;
 pub mod link;
+pub mod stamp;
 
 pub(crate) use libdirs::*;
 pub(crate) use request::*;
@@ -19,3 +20,4 @@ pub(crate) use unity::*;
 pub(crate) use llvm::*;
 pub(crate) use c::*;
 pub(crate) use link::*;
+pub(crate) use stamp::*;
