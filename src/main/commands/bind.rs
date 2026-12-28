@@ -320,11 +320,18 @@ pub(crate) fn find_bindgen_script() -> Result<PathBuf, String> {
     Err("bindgen script not found; set LOI_BINDGEN to tools/bindgen/bindgen.py".to_string())
 }
 
-pub(crate) fn generate_one(
+/// Real output paths of a package plus the sibling paths `--check` writes.
+struct BindgenPaths {
+    output: PathBuf,
+    skipped: Option<PathBuf>,
+    layout_check: Option<PathBuf>,
+    symbol_check: Option<PathBuf>,
+}
+
+pub(crate) fn bindgen_paths(
     loaded: &loi::bindings::LoadedBindings,
-    script: &Path,
     check: bool,
-) -> Result<Vec<PathBuf>, String> {
+) -> (BindgenPaths, BindgenPaths) {
     let directory = &loaded.package.directory;
     let file = loaded.file.merged_for_target(&loi::bindings::target_key());
     let output_name = file
@@ -348,41 +355,66 @@ pub(crate) fn generate_one(
         .symbol_check
         .as_deref()
         .map(|name| package_path(directory, name));
+    let committed = BindgenPaths {
+        output,
+        skipped,
+        layout_check,
+        symbol_check,
+    };
 
     // `--check` writes siblings of the real files. They share the package
     // directory, so --reproducible labels stay identical, and the comparison
     // covers the exact committed bytes.
-    let (target_output, target_skipped, target_layout_check, target_symbol_check) = if check {
-        (
-            check_sibling(&output),
-            skipped.as_deref().map(check_sibling),
-            layout_check.as_deref().map(check_sibling),
-            symbol_check.as_deref().map(check_sibling),
-        )
-    } else {
-        (
-            output.clone(),
-            skipped.clone(),
-            layout_check.clone(),
-            symbol_check.clone(),
-        )
+    if !check {
+        let target = BindgenPaths {
+            output: committed.output.clone(),
+            skipped: committed.skipped.clone(),
+            layout_check: committed.layout_check.clone(),
+            symbol_check: committed.symbol_check.clone(),
+        };
+        return (committed, target);
+    }
+    let target = BindgenPaths {
+        output: check_sibling(&committed.output),
+        skipped: committed.skipped.as_deref().map(check_sibling),
+        layout_check: committed.layout_check.as_deref().map(check_sibling),
+        symbol_check: committed.symbol_check.as_deref().map(check_sibling),
     };
+    (committed, target)
+}
 
-    let python = env::var("PYTHON").unwrap_or_else(|_| "python3".to_string());
-    let mut command = Command::new(&python);
+pub(crate) fn bindgen_command(
+    python: &str,
+    script: &Path,
+    manifest: &Path,
+    target: &BindgenPaths,
+) -> Command {
+    let mut command = Command::new(python);
     command.arg(script);
-    command.arg("--bindings").arg(&loaded.package.manifest);
-    command.arg("--output").arg(&target_output);
-    if let Some(skipped) = &target_skipped {
+    command.arg("--bindings").arg(manifest);
+    command.arg("--output").arg(&target.output);
+    if let Some(skipped) = &target.skipped {
         command.arg("--skipped").arg(skipped);
     }
-    if let Some(layout_check) = &target_layout_check {
+    if let Some(layout_check) = &target.layout_check {
         command.arg("--layout-check").arg(layout_check);
     }
-    if let Some(symbol_check) = &target_symbol_check {
+    if let Some(symbol_check) = &target.symbol_check {
         command.arg("--symbol-check").arg(symbol_check);
     }
     command.arg("--reproducible");
+    command
+}
+
+pub(crate) fn generate_one(
+    loaded: &loi::bindings::LoadedBindings,
+    script: &Path,
+    check: bool,
+) -> Result<Vec<PathBuf>, String> {
+    let (committed, target) = bindgen_paths(loaded, check);
+
+    let python = env::var("PYTHON").unwrap_or_else(|_| "python3".to_string());
+    let mut command = bindgen_command(&python, script, &loaded.package.manifest, &target);
 
     let run = command.output().map_err(|error| {
         format!("could not run '{python}': {error}; install Python 3 for bindgen")
@@ -390,14 +422,14 @@ pub(crate) fn generate_one(
     if !run.status.success() {
         let stderr = String::from_utf8_lossy(&run.stderr);
         if check {
-            remove_if_exists(&target_output);
-            if let Some(skipped) = &target_skipped {
+            remove_if_exists(&target.output);
+            if let Some(skipped) = &target.skipped {
                 remove_if_exists(skipped);
             }
-            if let Some(layout_check) = &target_layout_check {
+            if let Some(layout_check) = &target.layout_check {
                 remove_if_exists(layout_check);
             }
-            if let Some(symbol_check) = &target_symbol_check {
+            if let Some(symbol_check) = &target.symbol_check {
                 remove_if_exists(symbol_check);
             }
         }
@@ -413,26 +445,26 @@ pub(crate) fn generate_one(
     }
 
     let mut stale = Vec::new();
-    if file_differs(&output, &target_output) {
-        stale.push(output.clone());
+    if file_differs(&committed.output, &target.output) {
+        stale.push(committed.output.clone());
     }
-    if let (Some(committed), Some(fresh)) = (&skipped, &target_skipped)
-        && file_differs(committed, fresh)
+    if let (Some(committed_path), Some(fresh)) = (&committed.skipped, &target.skipped)
+        && file_differs(committed_path, fresh)
     {
-        stale.push(committed.clone());
+        stale.push(committed_path.clone());
     }
-    if let (Some(committed), Some(fresh)) = (&layout_check, &target_layout_check)
-        && file_differs(committed, fresh)
+    if let (Some(committed_path), Some(fresh)) = (&committed.layout_check, &target.layout_check)
+        && file_differs(committed_path, fresh)
     {
-        stale.push(committed.clone());
+        stale.push(committed_path.clone());
     }
-    if let (Some(committed), Some(fresh)) = (&symbol_check, &target_symbol_check)
-        && file_differs(committed, fresh)
+    if let (Some(committed_path), Some(fresh)) = (&committed.symbol_check, &target.symbol_check)
+        && file_differs(committed_path, fresh)
     {
-        stale.push(committed.clone());
+        stale.push(committed_path.clone());
     }
-    remove_if_exists(&target_output);
-    if let Some(skipped) = &target_skipped {
+    remove_if_exists(&target.output);
+    if let Some(skipped) = &target.skipped {
         remove_if_exists(skipped);
     }
     Ok(stale)
