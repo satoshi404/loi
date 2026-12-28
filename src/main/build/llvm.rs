@@ -100,36 +100,8 @@ pub(crate) fn build_llvm_multifile(
     diagnostics: DiagnosticOptions,
     target: loi::LlvmTarget,
 ) {
-    let reject = |message: &str| -> ! {
-        eprintln!("loi: LLVM backend {message}");
-        process::exit(2);
-    };
-
     // Multi-file restrictions (some may be lifted in the future).
-    if options.build_kind != BuildKind::Exe {
-        reject("supports only executable builds");
-    }
-    if options.emit_c.is_some() {
-        reject("does not support '--emit-c'");
-    }
-    if options.emit_h.is_some() {
-        reject("does not support '--emit-h'");
-    }
-    if options.emit_ir.is_some() {
-        reject("does not support '--emit-ir'");
-    }
-    if options.emit_llvm_ir.is_some() {
-        reject("does not support '--emit-llvm-ir'");
-    }
-    if options.arena_size.is_some() {
-        reject("does not support '--arena-size'");
-    }
-    if options.source_map.is_some() {
-        reject("does not support '--source-map'");
-    }
-    if options.auto_c_source {
-        reject("does not support '--auto-c-source'");
-    }
+    reject_llvm_unsupported_options(options);
 
     let (lib_dirs, package_build_config) =
         augment_lib_dirs_with_packages(&options.lib_dirs, primary_path);
