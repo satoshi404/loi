@@ -43,27 +43,16 @@ pub(crate) fn build_unity(
     timings.mark("resolve+check");
 
     // Check the merged program
-    let primary_source = fs::read_to_string(primary_path).unwrap_or_default();
-    let primary_id = registry
-        .by_path
-        .get(&canonical_key(primary_path))
-        .copied()
-        .unwrap_or(0);
-    let primary = loi::Program {
-        items: registry.modules[primary_id].items.clone(),
-    };
-    let expanded = expand_for_build(&merged, primary_path, &primary_source, diagnostics);
-    let semantic_key = semantic_stage_key(&fingerprints);
-    let check_diagnostics =
-        check_stage_cached(&cache_dir, &semantic_key, &expanded, &primary, timings);
-    report_diagnostics(
+    let expanded = check_unity_program(
+        &registry,
+        &merged,
+        &fingerprints,
         primary_path,
-        &primary_source,
-        &check_diagnostics,
+        &cache_dir,
         diagnostics,
+        timings,
     );
-    timings.mark("check");
-
+    let semantic_key = semantic_stage_key(&fingerprints);
     let (mono_program, _) =
         monomorphize_stage_cached(&cache_dir, &semantic_key, &expanded, timings);
     // Generate C for the whole program
@@ -94,11 +83,7 @@ pub(crate) fn build_unity(
     let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
 
     // Write C source
-    let c_path = temporary_c_path();
-    if let Err(error) = fs::write(&c_path, &c_source) {
-        eprintln!("loi: {}: {error}", c_path.display());
-        process::exit(1);
-    }
+    let c_path = write_unity_source(&c_source);
 
     compile_unity_output(
         &compiler,
@@ -118,6 +103,49 @@ pub(crate) fn build_unity(
     let _ = fs::remove_file(&c_path);
     timings.record_cache_hit(&output_path.display().to_string(), false);
     timings.finish("done");
+}
+
+/// Write the generated unity C source to a temporary file.
+pub(crate) fn write_unity_source(c_source: &str) -> PathBuf {
+    let c_path = temporary_c_path();
+    if let Err(error) = fs::write(&c_path, c_source) {
+        eprintln!("loi: {}: {error}", c_path.display());
+        process::exit(1);
+    }
+    c_path
+}
+
+/// Expand and check the merged unity program, reporting diagnostics.
+pub(crate) fn check_unity_program(
+    registry: &ModuleRegistry,
+    merged: &loi::Program,
+    fingerprints: &[ModuleFingerprint],
+    primary_path: &Path,
+    cache_dir: &Path,
+    diagnostics: DiagnosticOptions,
+    timings: &mut Timings,
+) -> loi::Program {
+    let primary_source = fs::read_to_string(primary_path).unwrap_or_default();
+    let primary_id = registry
+        .by_path
+        .get(&canonical_key(primary_path))
+        .copied()
+        .unwrap_or(0);
+    let primary = loi::Program {
+        items: registry.modules[primary_id].items.clone(),
+    };
+    let expanded = expand_for_build(merged, primary_path, &primary_source, diagnostics);
+    let semantic_key = semantic_stage_key(fingerprints);
+    let check_diagnostics =
+        check_stage_cached(cache_dir, &semantic_key, &expanded, &primary, timings);
+    report_diagnostics(
+        primary_path,
+        &primary_source,
+        &check_diagnostics,
+        diagnostics,
+    );
+    timings.mark("check");
+    expanded
 }
 
 /// Load every source of a unity build into one registry.
