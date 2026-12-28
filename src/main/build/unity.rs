@@ -78,9 +78,7 @@ pub(crate) fn build_unity(
     let output_path = unity_output;
     ensure_distinct_output(primary_path, &output_path);
 
-    let compiler = Tool::from_env("CC", "cc");
-    let archiver = (kind == BuildKind::Library).then(|| Tool::from_env("AR", "ar"));
-    let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
+    let (compiler, archiver, arena_flag) = unity_tools(kind, arena_size);
 
     // Write C source
     let c_path = write_unity_source(&c_source);
@@ -103,6 +101,17 @@ pub(crate) fn build_unity(
     let _ = fs::remove_file(&c_path);
     timings.record_cache_hit(&output_path.display().to_string(), false);
     timings.finish("done");
+}
+
+/// Resolve the C compiler, optional archiver and arena define for a build.
+pub(crate) fn unity_tools(
+    kind: BuildKind,
+    arena_size: Option<u64>,
+) -> (Tool, Option<Tool>, Option<String>) {
+    let compiler = Tool::from_env("CC", "cc");
+    let archiver = (kind == BuildKind::Library).then(|| Tool::from_env("AR", "ar"));
+    let arena_flag = arena_size.map(|size| format!("-DLOI_ARENA_SIZE={size}"));
+    (compiler, archiver, arena_flag)
 }
 
 /// Write the generated unity C source to a temporary file.
