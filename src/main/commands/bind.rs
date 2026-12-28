@@ -321,7 +321,7 @@ pub(crate) fn find_bindgen_script() -> Result<PathBuf, String> {
 }
 
 /// Real output paths of a package plus the sibling paths `--check` writes.
-struct BindgenPaths {
+pub(crate) struct BindgenPaths {
     output: PathBuf,
     skipped: Option<PathBuf>,
     layout_check: Option<PathBuf>,
