@@ -193,150 +193,179 @@ pub(crate) fn module_interface_hash(module: &LoadedModule) -> String {
     out.push_str(&module.name);
     out.push('\n');
     for item in &module.items {
-        match item {
-            loi::Item::Import(decl) => {
-                if decl.public {
-                    out.push_str("open-import ");
-                    hash_import_surface(&decl.kind, &mut out);
-                    out.push('\n');
-                }
-            }
-            loi::Item::Interface(decl) if decl.visibility == loi::Visibility::Visible => {
-                out.push_str("shape ");
-                out.push_str(&decl.name);
-                out.push('<');
-                hash_type_params(&decl.type_params, &mut out);
-                out.push_str("> {");
-                for field in &decl.fields {
-                    out.push_str(&field.name);
-                    out.push(':');
-                    out.push_str(&type_fingerprint_text(&field.ty));
-                    if let Some(default) = &field.default {
-                        out.push('=');
-                        out.push_str(&format!("{default:?}"));
-                    }
-                    out.push(';');
-                }
-                hash_attributes(&decl.attributes, &mut out);
-                hash_with_block(decl.with_attrs.as_ref(), &mut out);
-                out.push_str("}\n");
-            }
-            loi::Item::Mark(decl) if decl.visibility == loi::Visibility::Visible => {
-                out.push_str("mark ");
-                out.push_str(&decl.name);
-                out.push('[');
-                for variant in &decl.variants {
-                    out.push_str(&variant.name);
-                    out.push(',');
-                }
-                hash_attributes(&decl.attributes, &mut out);
-                hash_with_block(decl.with_attrs.as_ref(), &mut out);
-                out.push_str("]\n");
-            }
-            loi::Item::Choice(decl) if decl.visibility == loi::Visibility::Visible => {
-                out.push_str("choice ");
-                out.push_str(&decl.name);
-                // Type parameters and payload-free variants change the public
-                // interface, so both must feed the module fingerprint.
-                if !decl.type_params.is_empty() {
-                    out.push('<');
-                    for param in &decl.type_params {
-                        out.push_str(&param.name);
-                        out.push(',');
-                    }
-                    out.push('>');
-                }
-                out.push('[');
-                for variant in &decl.variants {
-                    out.push_str(&variant.name);
-                    if let Some(ty) = &variant.ty {
-                        out.push(':');
-                        out.push_str(&type_fingerprint_text(ty));
-                    }
-                    out.push(',');
-                }
-                hash_attributes(&decl.attributes, &mut out);
-                hash_with_block(decl.with_attrs.as_ref(), &mut out);
-                out.push_str("]\n");
-            }
-            loi::Item::Opaque(decl) if decl.visibility == loi::Visibility::Visible => {
-                out.push_str("opaque ");
-                out.push_str(&decl.name);
-                hash_attributes(&decl.attributes, &mut out);
-                hash_with_block(decl.with_attrs.as_ref(), &mut out);
-                out.push('\n');
-            }
-            loi::Item::Global(decl) if decl.visibility == loi::Visibility::Visible => {
-                out.push_str(if decl.mutable { "var " } else { "let " });
-                out.push_str(&decl.name);
-                out.push(':');
-                if let Some(ty) = &decl.ty {
-                    out.push_str(&type_fingerprint_text(ty));
-                }
-                out.push('=');
-                out.push_str(&format!("{:?}", decl.value));
-                hash_attributes(&decl.attributes, &mut out);
-                hash_with_block(decl.with_attrs.as_ref(), &mut out);
-                out.push('\n');
-            }
-            loi::Item::Function(decl) if decl.visibility == loi::Visibility::Visible => {
-                out.push_str("flow ");
-                out.push_str(&decl.name);
-                out.push('<');
-                hash_type_params(&decl.type_params, &mut out);
-                out.push_str(">(");
-                for param in &decl.params {
-                    out.push_str(match param.direction {
-                        loi::Direction::In => "in:",
-                        loi::Direction::Out => "out:",
-                        loi::Direction::Inout => "inout:",
-                    });
-                    if param.variadic {
-                        out.push_str("...");
-                    }
-                    out.push_str(&param.name);
-                    out.push(':');
-                    out.push_str(&type_fingerprint_text(&param.ty));
-                    out.push(',');
-                }
-                out.push_str(")=>");
-                if let Some(ret) = &decl.return_type {
-                    out.push_str(&type_fingerprint_text(ret));
-                } else {
-                    out.push_str("void");
-                }
-                if decl.comptime {
-                    out.push_str(" comptime");
-                }
-                if decl.pure {
-                    out.push_str(" pure");
-                }
-                if decl.io {
-                    out.push_str(" io");
-                }
-                if decl.allocates {
-                    out.push_str(" alloc");
-                }
-                if decl.external {
-                    out.push_str(" extern");
-                }
-                if let Some(link_name) = &decl.link_name {
-                    out.push_str(" as ");
-                    out.push_str(link_name);
-                }
-                hash_attributes(&decl.attributes, &mut out);
-                hash_with_block(decl.with_attrs.as_ref(), &mut out);
-                // Constant-folded and generic bodies are visible to consumers.
-                if decl.comptime || !decl.type_params.is_empty() {
-                    out.push_str(" body=");
-                    out.push_str(&format!("{:?}", decl.body));
-                }
-                out.push('\n');
-            }
-            _ => {}
-        }
+        hash_item_interface(item, &mut out);
     }
     hash_text(&out)
+}
+
+/// Append the interface contribution of one module item to `out`.
+fn hash_item_interface(item: &loi::Item, out: &mut String) {
+    match item {
+        loi::Item::Import(decl) => {
+            if decl.public {
+                out.push_str("open-import ");
+                hash_import_surface(&decl.kind, out);
+                out.push('\n');
+            }
+        }
+        loi::Item::Interface(decl) if decl.visibility == loi::Visibility::Visible => {
+            hash_interface_decl(decl, out);
+        }
+        loi::Item::Mark(decl) if decl.visibility == loi::Visibility::Visible => {
+            hash_mark_decl(decl, out);
+        }
+        loi::Item::Choice(decl) if decl.visibility == loi::Visibility::Visible => {
+            hash_choice_decl(decl, out);
+        }
+        loi::Item::Opaque(decl) if decl.visibility == loi::Visibility::Visible => {
+            hash_opaque_decl(decl, out);
+        }
+        loi::Item::Global(decl) if decl.visibility == loi::Visibility::Visible => {
+            hash_global_decl(decl, out);
+        }
+        loi::Item::Function(decl) if decl.visibility == loi::Visibility::Visible => {
+            hash_function_decl(decl, out);
+        }
+        _ => {}
+    }
+}
+
+fn hash_interface_decl(decl: &loi::ast::InterfaceDecl, out: &mut String) {
+    out.push_str("shape ");
+    out.push_str(&decl.name);
+    out.push('<');
+    hash_type_params(&decl.type_params, out);
+    out.push_str("> {");
+    for field in &decl.fields {
+        out.push_str(&field.name);
+        out.push(':');
+        out.push_str(&type_fingerprint_text(&field.ty));
+        if let Some(default) = &field.default {
+            out.push('=');
+            out.push_str(&format!("{default:?}"));
+        }
+        out.push(';');
+    }
+    hash_attributes(&decl.attributes, out);
+    hash_with_block(decl.with_attrs.as_ref(), out);
+    out.push_str("}\n");
+}
+
+fn hash_mark_decl(decl: &loi::ast::MarkDecl, out: &mut String) {
+    out.push_str("mark ");
+    out.push_str(&decl.name);
+    out.push('[');
+    for variant in &decl.variants {
+        out.push_str(&variant.name);
+        out.push(',');
+    }
+    hash_attributes(&decl.attributes, out);
+    hash_with_block(decl.with_attrs.as_ref(), out);
+    out.push_str("]\n");
+}
+
+fn hash_choice_decl(decl: &loi::ast::ChoiceDecl, out: &mut String) {
+    out.push_str("choice ");
+    out.push_str(&decl.name);
+    // Type parameters and payload-free variants change the public
+    // interface, so both must feed the module fingerprint.
+    if !decl.type_params.is_empty() {
+        out.push('<');
+        for param in &decl.type_params {
+            out.push_str(&param.name);
+            out.push(',');
+        }
+        out.push('>');
+    }
+    out.push('[');
+    for variant in &decl.variants {
+        out.push_str(&variant.name);
+        if let Some(ty) = &variant.ty {
+            out.push(':');
+            out.push_str(&type_fingerprint_text(ty));
+        }
+        out.push(',');
+    }
+    hash_attributes(&decl.attributes, out);
+    hash_with_block(decl.with_attrs.as_ref(), out);
+    out.push_str("]\n");
+}
+
+fn hash_opaque_decl(decl: &loi::ast::OpaqueDecl, out: &mut String) {
+    out.push_str("opaque ");
+    out.push_str(&decl.name);
+    hash_attributes(&decl.attributes, out);
+    hash_with_block(decl.with_attrs.as_ref(), out);
+    out.push('\n');
+}
+
+fn hash_global_decl(decl: &loi::ast::GlobalDecl, out: &mut String) {
+    out.push_str(if decl.mutable { "var " } else { "let " });
+    out.push_str(&decl.name);
+    out.push(':');
+    if let Some(ty) = &decl.ty {
+        out.push_str(&type_fingerprint_text(ty));
+    }
+    out.push('=');
+    out.push_str(&format!("{:?}", decl.value));
+    hash_attributes(&decl.attributes, out);
+    hash_with_block(decl.with_attrs.as_ref(), out);
+    out.push('\n');
+}
+
+fn hash_function_decl(decl: &loi::ast::FunctionDecl, out: &mut String) {
+    out.push_str("flow ");
+    out.push_str(&decl.name);
+    out.push('<');
+    hash_type_params(&decl.type_params, out);
+    out.push_str(">(");
+    for param in &decl.params {
+        out.push_str(match param.direction {
+            loi::Direction::In => "in:",
+            loi::Direction::Out => "out:",
+            loi::Direction::Inout => "inout:",
+        });
+        if param.variadic {
+            out.push_str("...");
+        }
+        out.push_str(&param.name);
+        out.push(':');
+        out.push_str(&type_fingerprint_text(&param.ty));
+        out.push(',');
+    }
+    out.push_str(")=>");
+    if let Some(ret) = &decl.return_type {
+        out.push_str(&type_fingerprint_text(ret));
+    } else {
+        out.push_str("void");
+    }
+    if decl.comptime {
+        out.push_str(" comptime");
+    }
+    if decl.pure {
+        out.push_str(" pure");
+    }
+    if decl.io {
+        out.push_str(" io");
+    }
+    if decl.allocates {
+        out.push_str(" alloc");
+    }
+    if decl.external {
+        out.push_str(" extern");
+    }
+    if let Some(link_name) = &decl.link_name {
+        out.push_str(" as ");
+        out.push_str(link_name);
+    }
+    hash_attributes(&decl.attributes, out);
+    hash_with_block(decl.with_attrs.as_ref(), out);
+    // Constant-folded and generic bodies are visible to consumers.
+    if decl.comptime || !decl.type_params.is_empty() {
+        out.push_str(" body=");
+        out.push_str(&format!("{:?}", decl.body));
+    }
+    out.push('\n');
 }
 
 /// Direct module dependencies from the real resolver's bookkeeping. `imports`
@@ -478,25 +507,7 @@ pub(crate) fn build_config_hash(
 ) -> String {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     mix_compiler_identity(&mut hash);
-    // Target and `@cfg(feature = "...")` change which declarations exist, so a
-    // different target/feature set must invalidate every cached object.
-    let cfg = loi::attributes::active_cfg();
-    mix(&mut hash, b"target:");
-    mix(&mut hash, cfg.target.os.as_bytes());
-    mix(&mut hash, b"\0");
-    mix(&mut hash, cfg.target.arch.as_bytes());
-    mix(&mut hash, b"\0");
-    mix(&mut hash, cfg.target.target_env.as_bytes());
-    mix(&mut hash, b"\0");
-    mix(&mut hash, &cfg.target.pointer_width.to_le_bytes());
-    mix(&mut hash, cfg.target.triple.as_bytes());
-    let mut features = cfg.features.iter().cloned().collect::<Vec<_>>();
-    features.sort();
-    for feature in features {
-        mix(&mut hash, b"feature:");
-        mix(&mut hash, feature.as_bytes());
-        mix(&mut hash, b"\0");
-    }
+    mix_active_cfg(&mut hash);
     mix_path(&mut hash, primary);
     mix_path(&mut hash, output);
     if let Some(obj_dir) = obj_dir {
@@ -551,18 +562,45 @@ pub(crate) fn build_config_hash(
         mix_path(&mut hash, path);
     }
     mix(&mut hash, binding_digest.as_bytes());
-    // Target is part of the build identity: cross builds must not reuse cache.
-    let t = loi::attributes::active_cfg().target.clone();
-    mix(&mut hash, t.os.as_bytes());
-    mix(&mut hash, b" ");
-    mix(&mut hash, t.arch.as_bytes());
-    mix(&mut hash, b" ");
-    mix(&mut hash, t.target_env.as_bytes());
-    mix(&mut hash, b" ");
-    mix(&mut hash, &t.pointer_width.to_le_bytes());
-    mix(&mut hash, t.triple.as_bytes());
+    mix_active_target(&mut hash);
     format!("{hash:016x}")
 }
+
+fn mix_active_cfg(hash: &mut u64) {
+    // Target and `@cfg(feature = "...")` change which declarations exist, so a
+    // different target/feature set must invalidate every cached object.
+    let cfg = loi::attributes::active_cfg();
+    mix(hash, b"target:");
+    mix(hash, cfg.target.os.as_bytes());
+    mix(hash, b"\0");
+    mix(hash, cfg.target.arch.as_bytes());
+    mix(hash, b"\0");
+    mix(hash, cfg.target.target_env.as_bytes());
+    mix(hash, b"\0");
+    mix(hash, &cfg.target.pointer_width.to_le_bytes());
+    mix(hash, cfg.target.triple.as_bytes());
+    let mut features = cfg.features.iter().cloned().collect::<Vec<_>>();
+    features.sort();
+    for feature in features {
+        mix(hash, b"feature:");
+        mix(hash, feature.as_bytes());
+        mix(hash, b"\0");
+    }
+}
+
+fn mix_active_target(hash: &mut u64) {
+    // Target is part of the build identity: cross builds must not reuse cache.
+    let t = loi::attributes::active_cfg().target.clone();
+    mix(hash, t.os.as_bytes());
+    mix(hash, b" ");
+    mix(hash, t.arch.as_bytes());
+    mix(hash, b" ");
+    mix(hash, t.target_env.as_bytes());
+    mix(hash, b" ");
+    mix(hash, &t.pointer_width.to_le_bytes());
+    mix(hash, t.triple.as_bytes());
+}
+
 pub(crate) fn module_fingerprint_paths(fingerprints: &[ModuleFingerprint]) -> Vec<PathBuf> {
     fingerprints
         .iter()
