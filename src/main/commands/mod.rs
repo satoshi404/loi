@@ -9,6 +9,7 @@ pub mod single;
 pub mod completion;
 pub mod semantic_info;
 pub mod generate;
+pub mod clean;
 
 pub(crate) use init::*;
 pub(crate) use make::*;
@@ -17,3 +18,4 @@ pub(crate) use single::*;
 pub(crate) use completion::*;
 pub(crate) use semantic_info::*;
 pub(crate) use generate::*;
+pub(crate) use clean::*;
