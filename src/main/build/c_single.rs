@@ -198,51 +198,11 @@ pub(crate) fn build_single_source(
     // semantic analysis.
     let expanded = expand_for_build(&program, input_path, &source, diagnostics);
     let semantic_key = semantic_stage_key(&fingerprints);
-    let check_path = stage_cache_path(&cache_dir, "check", &semantic_key);
-    let check_diagnostics = match read_stage_cache::<Vec<loi::Diagnostic>>(&check_path) {
-        Some(diagnostics) => {
-            timings.record_stage("check", 1, 0);
-            diagnostics
-        }
-        None => {
-            let diagnostics = loi::check_expanded_with_warnings_from(&expanded, &primary);
-            timings.record_stage("check", 0, 1);
-            if !diagnostics.iter().any(loi::Diagnostic::is_error) {
-                write_stage_cache(&check_path, &diagnostics);
-            }
-            diagnostics
-        }
-    };
+    let check_diagnostics =
+        check_stage_cached(&cache_dir, &semantic_key, &expanded, &primary, timings);
     report_diagnostics(input_path, &source, &check_diagnostics, diagnostics);
-    let mono_path = stage_cache_path(&cache_dir, "monomorphize", &semantic_key);
-    let mono_program = match read_stage_cache::<MonoStageCache>(&mono_path) {
-        Some(mut stage) => {
-            loi::optimize::optimize_program(&mut stage.program);
-            timings.record_stage("monomorphize", 1, 0);
-            stage.program
-        }
-        None => {
-            let (mut program, mono_errors, instances) =
-                loi::monomorphize::monomorphize_with_instances(&expanded);
-            if let Some(error) = mono_errors.first() {
-                eprintln!(
-                    "loi: {}:{}: {}",
-                    error.span.line, error.span.column, error.message
-                );
-                process::exit(1);
-            }
-            loi::optimize::optimize_program(&mut program);
-            write_stage_cache(
-                &mono_path,
-                &MonoStageCache {
-                    program: program.clone(),
-                    instances,
-                },
-            );
-            timings.record_stage("monomorphize", 0, 1);
-            program
-        }
-    };
+    let (mono_program, _) =
+        monomorphize_stage_cached(&cache_dir, &semantic_key, &expanded, timings);
     let source_file = input_path.display().to_string();
     let c_source = match loi::generate_c_prepared(
         &mono_program,

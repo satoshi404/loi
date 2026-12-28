@@ -255,21 +255,8 @@ pub(crate) fn build_multi_source(
     };
     let expanded = expand_for_build(&merged, primary_path, primary_source, diagnostics);
     let semantic_key = semantic_stage_key(&fingerprints);
-    let check_path = stage_cache_path(&cache_dir, "check", &semantic_key);
-    let check_diagnostics = match read_stage_cache::<Vec<loi::Diagnostic>>(&check_path) {
-        Some(diagnostics) => {
-            timings.record_stage("check", 1, 0);
-            diagnostics
-        }
-        None => {
-            let diagnostics = loi::check_expanded_with_warnings_from(&expanded, &primary);
-            timings.record_stage("check", 0, 1);
-            if !diagnostics.iter().any(loi::Diagnostic::is_error) {
-                write_stage_cache(&check_path, &diagnostics);
-            }
-            diagnostics
-        }
-    };
+    let check_diagnostics =
+        check_stage_cached(&cache_dir, &semantic_key, &expanded, &primary, timings);
     timings.mark("resolve+check");
     report_diagnostics(
         primary_path,
@@ -281,34 +268,8 @@ pub(crate) fn build_multi_source(
     // per-module name lists above are built. Map each instance back to its
     // template so the translation unit owning the template also defines the
     // instance; otherwise multi-object links see undefined symbols.
-    let mono_path = stage_cache_path(&cache_dir, "monomorphize", &semantic_key);
-    let (mono_program, instance_bases) = match read_stage_cache::<MonoStageCache>(&mono_path) {
-        Some(mut stage) => {
-            loi::optimize::optimize_program(&mut stage.program);
-            timings.record_stage("monomorphize", 1, 0);
-            (stage.program, stage.instances)
-        }
-        None => {
-            let (mut program, mono_errors, instances) = loi::monomorphize_with_instances(&expanded);
-            if let Some(error) = mono_errors.first() {
-                eprintln!(
-                    "loi: {}:{}: {}",
-                    error.span.line, error.span.column, error.message
-                );
-                process::exit(1);
-            }
-            loi::optimize::optimize_program(&mut program);
-            write_stage_cache(
-                &mono_path,
-                &MonoStageCache {
-                    program: program.clone(),
-                    instances: instances.clone(),
-                },
-            );
-            timings.record_stage("monomorphize", 0, 1);
-            (program, instances)
-        }
-    };
+    let (mono_program, instance_bases) =
+        monomorphize_stage_cached(&cache_dir, &semantic_key, &expanded, timings);
 
     let extern_flows = collect_extern_flows_from_units(&units, lib_dirs);
     let link_sources = with_auto_c_sources(
