@@ -26,35 +26,8 @@ pub(crate) fn build_unity(
         .map(Path::to_path_buf)
         .unwrap_or_else(|| kind.default_output(primary_path));
     let cache_dir = module_cache_dir(&unity_output);
-    let mut registry = ModuleRegistry::default();
-    registry.cache_dir = Some(cache_dir.clone());
-    let mut all_sources = String::new();
-    for input_path in paths {
-        let source = match fs::read_to_string(input_path) {
-            Ok(source) => source,
-            Err(error) => {
-                eprintln!("loi: {}: {error}", input_path.display());
-                process::exit(1);
-            }
-        };
-        all_sources.push_str(&source);
-        all_sources.push_str("\n");
-        load_module(
-            &source,
-            input_path,
-            diagnostics,
-            &lib_dirs,
-            &mut registry,
-            &mut Vec::new(),
-            false,
-        );
-        if let Some(&id) = registry.by_path.get(&canonical_key(input_path)) {
-            registry.roots.push(id);
-        }
-    }
-    let fingerprints = compute_module_fingerprints(&registry.modules);
-    write_module_interfaces(&cache_dir, &registry.modules, &fingerprints);
-    timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
+    let (registry, all_sources, fingerprints) =
+        load_unity_registry(paths, diagnostics, &lib_dirs, &cache_dir, timings);
 
     let bindings = resolve_bindings(&module_fingerprint_paths(&fingerprints), &lib_dirs);
     let cc_flags = merge_package_cc_flags(
@@ -127,57 +100,128 @@ pub(crate) fn build_unity(
         process::exit(1);
     }
 
-    // Compile and link
+    compile_unity_output(
+        &compiler,
+        archiver.as_ref(),
+        kind,
+        profile,
+        &cc_flags,
+        arena_flag.as_deref(),
+        &output_path,
+        &c_path,
+        &link_sources,
+        &link_inputs,
+        &extern_flows,
+        diagnostics,
+        timings,
+    );
+    let _ = fs::remove_file(&c_path);
+    timings.record_cache_hit(&output_path.display().to_string(), false);
+    timings.finish("done");
+}
+
+/// Load every source of a unity build into one registry.
+pub(crate) fn load_unity_registry(
+    paths: &[PathBuf],
+    diagnostics: DiagnosticOptions,
+    lib_dirs: &[PathBuf],
+    cache_dir: &Path,
+    timings: &mut Timings,
+) -> (ModuleRegistry, String, Vec<ModuleFingerprint>) {
+    let mut registry = ModuleRegistry::default();
+    registry.cache_dir = Some(cache_dir.to_path_buf());
+    let mut all_sources = String::new();
+    for input_path in paths {
+        let source = match fs::read_to_string(input_path) {
+            Ok(source) => source,
+            Err(error) => {
+                eprintln!("loi: {}: {error}", input_path.display());
+                process::exit(1);
+            }
+        };
+        all_sources.push_str(&source);
+        all_sources.push('\n');
+        load_module(
+            &source,
+            input_path,
+            diagnostics,
+            lib_dirs,
+            &mut registry,
+            &mut Vec::new(),
+            false,
+        );
+        if let Some(&id) = registry.by_path.get(&canonical_key(input_path)) {
+            registry.roots.push(id);
+        }
+    }
+    let fingerprints = compute_module_fingerprints(&registry.modules);
+    write_module_interfaces(cache_dir, &registry.modules, &fingerprints);
+    timings.record_stage("parse", registry.parse_hits, registry.parse_misses);
+    (registry, all_sources, fingerprints)
+}
+
+/// Compile the generated unity C source to the requested output kind.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn compile_unity_output(
+    compiler: &Tool,
+    archiver: Option<&Tool>,
+    kind: BuildKind,
+    profile: Option<BuildProfile>,
+    cc_flags: &[String],
+    arena_flag: Option<&str>,
+    output_path: &Path,
+    c_path: &Path,
+    link_sources: &[PathBuf],
+    link_inputs: &[String],
+    extern_flows: &[ExternFlow],
+    diagnostics: DiagnosticOptions,
+    timings: &mut Timings,
+) {
     timings.record_link(kind != BuildKind::Object);
     timings.mark("compile+link");
     let success = match kind {
         BuildKind::Exe => {
             let exe_link_context = LinkContext {
-                extern_flows: extern_flows.clone(),
+                extern_flows: extern_flows.to_vec(),
                 options: diagnostics,
             };
             compile_c(
-                &compiler,
+                compiler,
                 profile,
-                &cc_flags,
-                arena_flag.as_deref(),
-                &output_path,
-                &c_path,
-                &link_sources,
+                cc_flags,
+                arena_flag,
+                output_path,
+                c_path,
+                link_sources,
                 false,
-                &link_inputs,
+                link_inputs,
                 Some(&exe_link_context),
             )
         }
         BuildKind::Object => compile_c(
-            &compiler,
+            compiler,
             profile,
-            &cc_flags,
-            arena_flag.as_deref(),
-            &output_path,
-            &c_path,
+            cc_flags,
+            arena_flag,
+            output_path,
+            c_path,
             &[],
             true,
             &[],
             None,
         ),
         BuildKind::Library => build_library(
-            &compiler,
-            archiver
-                .as_ref()
-                .expect("archiver is configured for libraries"),
+            compiler,
+            archiver.expect("archiver is configured for libraries"),
             profile,
-            &cc_flags,
-            arena_flag.as_deref(),
-            &output_path,
-            &c_path,
-            &link_sources,
+            cc_flags,
+            arena_flag,
+            output_path,
+            c_path,
+            link_sources,
         ),
     };
     if !success {
         process::exit(1);
     }
-    let _ = fs::remove_file(&c_path);
-    timings.record_cache_hit(&output_path.display().to_string(), false);
-    timings.finish("done");
 }
