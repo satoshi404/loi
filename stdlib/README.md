@@ -21,7 +21,7 @@ For a project outside this repository, pass this directory explicitly:
 `loi check main.loi --stdlib-dir /path/to/loi/stdlib` (also accepted by `gen` and
 `build`, repeatable; `--lib-dir` is a legacy alias). A nearer project
 `stdlib/` still wins; `--auto-c-source`
-discovers shims from these roots too.
+discovers C sources from these roots too.
 
 `build.loi` is a toolchain runner, not another stdlib package. `loi make`
 compiles it from this directory and executes it with `LOI_SELF` and
@@ -35,7 +35,7 @@ calls `runner::make`. `build::runner` fills the context, applies
 id selects a declared target; the legacy `exe` / `obj` / `lib` aliases select a
 kind or apply it to the default target. A project `stdlib/` still wins over the
 toolchain copy because logical imports prefer the nearest library root. The
-runner needs `process_shim.c` and the shims found by `--auto-c-source`.
+runner needs `ffi_wrap.c` and the C sources found by `--auto-c-source`.
 
 The original `loi_build::BuildPlan` remains supported for projects that import
 `build` directly. It keeps `new`, `source`, `lib`, `cc_flag`, `mode`,
@@ -70,7 +70,7 @@ the effective compiler path and the bytes of every declared input: sources, C
 sources, headers, assets, include directories, defines, libs, compiler flags,
 link flags, dependency ids, task references and output path. FASE 7 extends the
 key with the transitive contents of declared dependencies and writes manifests
-through a temporary file plus rename (`loi_build_write_atomic` in `os_shim.c`),
+through a temporary file plus rename (`loi_build_write_atomic` in `ffi_wrap.c`),
 so an interrupted write cannot leave a false success. `cache::needs_build` is
 false only when the output and its manifest both exist and still carry that key;
 `cache::write_manifest` commits the key after a successful build. The manifest
@@ -98,13 +98,13 @@ from a declared output's producer to its consumer. Task cache keys use the
 `output/.loi-build/<id>.cache` (or the declared `Artifact` manifest) only after a
 successful action. The caller supplies the compiler path (typically `LOI_SELF`
 read outside this module), so the executor itself reads no environment. Linking a
-script that imports `build::exec` requires `os_shim.c` and `process_shim.c`;
+script that imports `build::exec` requires `ffi_wrap.c` and `ffi_wrap.c`;
 `operation "run"`, parallelism and `loi make` remain unchanged. FASE 6 adds
 `test`, `install` and `clean` below.
 
 FASE 6 extends the same opt-in build modules. `model::asset_dir` (alias
 `model::asset`) declares one source tree and destination; `cache::tree_paths`
-uses `loi_build_list_files` in `os_shim.c` to return relative paths in lexical
+uses `loi_build_list_files` in `ffi_wrap.c` to return relative paths in lexical
 order, skips symlinks and includes their names and bytes in the task key. The
 executor copies that declared tree only when the key changes. `model::embed_file`
 turns one declared file into a public Loi byte array named `_loi_embed_<id>`
@@ -121,7 +121,7 @@ to a destination inside the project with permission bits preserved;
 `exec::run_clean(project)`. Validation rejects absolute paths and `..` in
 install/clean paths before any file is touched, and recognizes outputs produced
 by targets. `operation "run"` remains rejected: no string becomes a shell
-command. Scripts still need `os_shim.c` and `process_shim.c`; `loi make`, the
+command. Scripts still need `ffi_wrap.c` and `ffi_wrap.c`; `loi make`, the
 CLI, the ABI and legacy `build.loi` are unaffected.
 
 FASE 7 adds explicit toolchain/configuration support. `model::BuildToolchain`
@@ -149,7 +149,7 @@ scripts still build. No legacy API was removed or silently rewritten as a
 wrapper, and no parallel scheduling, implicit source discovery, shared library
 on non-native targets, cross toolchain download or JSON build description was
 introduced. See `SINTAXE.md` §19 for the public summary and
-`development/PROGRESS.md` for the phase evidence and limitations.
+`README.md` for the current status and baseline.
 
 | Package | Root | Internal files | Shim status |
 |---|---|---|---|
@@ -157,12 +157,12 @@ introduced. See `SINTAXE.md` §19 for the public summary and
 | Everyday utilities | `std.loi` | `std/num.loi`, `std/convert.loi`, `std/str.loi`, `std/vec.loi`, `std/slice.loi`, `std/map.loi`, `std/hash.loi`, `std/crc32.loi`, `std/random.loi`, `std/ctype.loi`, `std/fmt.loi`, `std/debug.loi`, `std/iter.loi` | none |
 | Runtime concepts | `runtime.loi` | `runtime/arena.loi`, `runtime/panic.loi`, `runtime/hooks.loi` | none today |
 | Pure math | `math.loi` | `math/const.loi`, `math/generic.loi`, `math/float.loi`, `math/integer.loi` | none |
-| Build toolchain | `build.loi`, `build/runner.loi` | `build/cache.loi`, `build/config.loi`, `build/exec.loi`, `build/graph.loi`, `build/model.loi`, `build/order.loi`, `build/validate.loi` | C11 only: `os_shim.c` for env/file/cache and `process_shim.c` |
-| Operating system | `os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | C11: `os_shim.c` for env/file/cache; LLVM defines env/file; time uses intrinsics |
-| Networking | `net.loi` | `net/address.loi`, `net/socket.loi`, `net/tcp.loi`, `net/udp.loi` | C11: `net_shim.c`; LLVM defines TCP |
-| Encodings | `encoding.loi` | `encoding/base64.loi`, `encoding/json.loi`, `encoding/jsonrpc.loi` | C11: `stdio_shim.c` for JSON-RPC I/O; LLVM defines stdio; base64 is pure |
-| Processes | `process.loi` | none | C11 only: `process_shim.c` |
-| LSP helpers | `lsp.loi` | `lsp/protocol.loi`, `lsp/shim.loi` | C11 only: `lsp_shim.c`, plus stdio via JSON-RPC |
+| Build toolchain | `build.loi`, `build/runner.loi` | `build/cache.loi`, `build/config.loi`, `build/exec.loi`, `build/graph.loi`, `build/model.loi`, `build/order.loi`, `build/validate.loi` | C11 only: `ffi_wrap.c` for env/file/cache and `ffi_wrap.c` |
+| Operating system | `os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | C11: `ffi_wrap.c` for env/file/cache; LLVM defines env/file; time uses intrinsics |
+| Networking | `net.loi` | `net/address.loi`, `net/socket.loi`, `net/tcp.loi`, `net/udp.loi` | C11: `ffi_wrap.c`; LLVM defines TCP |
+| Encodings | `encoding.loi` | `encoding/base64.loi`, `encoding/json.loi`, `encoding/jsonrpc.loi` | C11: `ffi_wrap.c` for JSON-RPC I/O; LLVM defines stdio; base64 is pure |
+| Processes | `process.loi` | none | C11 only: `ffi_wrap.c` |
+| LSP helpers | `lsp.loi` | `lsp/protocol.loi`, `lsp/shim.loi` | C11 only: `ffi_wrap.c`, plus stdio via JSON-RPC |
 
 Across the narrow modules the public API uses the short name, because the module
 already supplies the namespace: `import std::fmt` gives `fmt::label`,
@@ -184,14 +184,13 @@ them (`vec::new`, `std::assert`). Short names are program-wide declarations,
 so narrow imports remain the recommended style.
 
 `pid`, `exit`, `io_close` and `close` bind directly to libc
-(`getpid`, `exit`, `close`) through `extern flow ... as`. The C11 backend still
-links the package shims for env/file/cache, TCP, stdio, process and LSP; the
-LLVM backend defines the env, file, TCP and stdio externs itself, so those
-imports need no `--c-source`. `path_exists` in `os/file.loi` takes a runtime
-byte-slice path and returns `false` for a missing entry through
-`loi_os_path_exists`. No whole shim file has been removed: the remaining C
-functions perform ABI conversion, state ownership or process work and stay as
-the C11 parity oracle.
+(`getpid`, `exit`, `close`) through `extern flow ... as`. Other libc calls go
+through `extern flow` with `ptr<T>`, and `stdlib/ffi_wrap.c` is the single
+manual wrapper left for C names or types that cannot be expressed directly.
+Modules that need it are built with `--c-source stdlib/ffi_wrap.c`. C11 is the
+active backend and oracle; LLVM evolution is paused. `path_exists` in
+`os/file.loi` takes a runtime byte-slice path and returns `false` for a missing
+entry through `loi_os_path_exists`.
 
 Dependencies point one way: `core` imports none of the other packages; `std`
 may use `core`; `runtime` is independent; `os` may use `core`/`runtime`; `net`

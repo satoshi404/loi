@@ -149,7 +149,7 @@ fn documentation_describes_the_graph_model_and_legacy_compatibility() {
     let readme = fs::read_to_string(root.join("stdlib/README.md")).expect("lib README");
     let syntax = fs::read_to_string(root.join("SINTAXE.md")).expect("SINTAXE");
     let decisions = fs::read_to_string(root.join("development/DECISIONS.md")).expect("DECISIONS");
-    let progress = fs::read_to_string(root.join("development/PROGRESS.md")).expect("PROGRESS");
+    let progress = fs::read_to_string(root.join("README.md")).expect("README");
     assert!(
         readme.contains("build::model") && readme.contains("build::runner"),
         "stdlib/README.md does not describe the declarative graph API and runner"
@@ -168,7 +168,7 @@ fn documentation_describes_the_graph_model_and_legacy_compatibility() {
     );
     assert!(
         progress.contains("FASE 7") && progress.contains("FASE 8"),
-        "PROGRESS.md has no FASE 7/8 status"
+        "README.md has no FASE 7/8 status"
     );
 }
 

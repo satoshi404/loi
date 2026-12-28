@@ -5,11 +5,9 @@ website snippet and generated binding must use exactly these forms. When in
 doubt, this file wins; if this file and the compiler disagree, fix one of them
 in the same change.
 
-The language specification and rationale live in
-[`development/LOI_SPEC.md`](development/LOI_SPEC.md). Current compiler state
-lives in [`development/PROGRESS.md`](development/PROGRESS.md). Building the
-compiler requires Rust 1.88 or newer, as declared by `rust-version` in
-`Cargo.toml`.
+Decisions and rationale live in [`development/DECISIONS.md`](development/DECISIONS.md)
+and the project rules in [`AGENTS.md`](AGENTS.md). Building the compiler requires
+Rust 1.88 or newer, as declared by `rust-version` in `Cargo.toml`.
 
 **Rule of thumb:** *braces are scopes, brackets are data, arrows are movement.*
 
@@ -620,8 +618,8 @@ index <- find<i32>([i32: 1, 2], 2)
 - A bound is checked when the template is instantiated with concrete type
   arguments, and the diagnostic points at the call or type use that triggered
   it, using source spelling (`Vec<i32>`, not the mangled `Vec__i32`). The
-  exact set of types satisfying each bound is a language rule recorded in
-  `LOI_SPEC.md` §5.1a.
+  exact set of types satisfying each bound is a language rule recorded in this
+  reference.
 - Bounds are documentation and validation only: they do not change mangled
   names, generated C or the ABI. `Clone` is satisfied by every Loi type,
   but cloning a value with slices still allocates and needs `protect`.
@@ -1235,8 +1233,7 @@ p   <- m::Point { x: 1, y: 2 }
   distinct C symbols (`a::helper` → `loi_fn_a__helper`). Names declared in only
   one module keep their original spelling and C symbols, so single-module
   programs are ABI-compatible. `main` and compiler intrinsics cannot be mangled;
-  `extern flow ... as <symbol>` keeps its explicit C symbol. See `LOI_SPEC.md`
-  §4.8 for the full rule.
+  `extern flow ... as <symbol>` keeps its explicit C symbol.
 - Imports must appear as top-level items. The standard library is explicit;
   there is no implicit prelude. Common import: `import "stdlib/std.loi"`.
 - `open import "path.loi"` is the re-export form. It brings the imported
@@ -1364,7 +1361,7 @@ Compiler intrinsics (always available, cannot be redeclared):
   write and close succeeded. It does not trap on ordinary I/O failure.
 - `path_exists(<- path: [u8]) => bool` in `stdlib/os/file.loi` (also
   re-exported by `stdlib/os.loi`) checks a runtime byte-slice
-  path through `loi_os_path_exists` in `stdlib/os_shim.c`. A missing path is an
+  path through `loi_os_path_exists` in `stdlib/ffi_wrap.c`. A missing path is an
   ordinary `false`, not a trap; the build runner uses it to validate its cache.
 - `read_stdin()` reads the rest of standard input, including newlines.
 - `read_line()` reads one line without the terminating `\n` (and without a
@@ -1435,8 +1432,8 @@ print("\n")
 ### Deterministic stdio byte I/O
 
 `stdlib/stdio.loi` is an explicit library for byte-oriented protocols. Import
-it; the C11 backend links `stdlib/stdio_shim.c`, while `--backend llvm` supplies
-the same three symbols directly and needs no shim:
+it; the C11 backend links `stdlib/ffi_wrap.c`. LLVM evolution is paused; the
+existing LLVM tests pass `--c-source stdlib/ffi_wrap.c` where needed:
 
 ```loi
 import "stdlib/stdio.loi"
@@ -1462,7 +1459,7 @@ open flow echo_one_frame
 ```
 
 ```sh
-loi build main.loi -o main --c-source stdlib/stdio_shim.c
+loi build main.loi -o main --c-source stdlib/ffi_wrap.c
 loi build main.loi --backend llvm -o main-llvm
 ```
 
@@ -1649,8 +1646,7 @@ open flow serve_one
 
 All allocating flows require the caller's `protect`. The complete
 initialize/shutdown/diagnostics server is `examples/lsp_server.loi`; build it
-with `loi build examples/lsp_server.loi -o lsp_server --c-source stdlib/stdio_shim.c
---c-source stdlib/process_shim.c --c-source stdlib/os_shim.c --c-source stdlib/lsp_shim.c`.
+with `loi build examples/lsp_server.loi -o lsp_server --c-source stdlib/ffi_wrap.c`.
 
 ### LSP diagnostics
 
@@ -1674,7 +1670,7 @@ the `completionProvider` object shown in the example above,
 `hoverProvider: true`, `definitionProvider: true` and the
 `signatureHelpProvider` object shown in `examples/lsp_server.loi`.
 `didOpen` and `didChange` call `write_document(shadow, text)` from
-`stdlib/lsp.loi` (link `--c-source stdlib/lsp_shim.c`) before checking, so diagnostics
+`stdlib/lsp.loi` (link `--c-source stdlib/ffi_wrap.c`) before checking, so diagnostics
 follow the editor buffer without overwriting the client's file. The server
 chooses `shadow` as a hidden `.loi-lsp-<hash>.loi` file in the document's own
 directory, which keeps relative imports valid, and removes it with
@@ -1776,7 +1772,7 @@ hidden shadow and keeps the edited buffer in its own cache.
 ### Process spawning
 
 `stdlib/process.loi` runs external programs and captures both output streams. It is
-backed by `stdlib/process_shim.c`, which uses `fork` and `/bin/sh -c`, redirects the
+backed by `stdlib/ffi_wrap.c`, which uses `fork` and `/bin/sh -c`, redirects the
 child's stdout and stderr to temporary files before `exec`, and reaps the child
 with `waitpid`. Temporary files avoid the classic pipe deadlock on large output.
 A `Process` is a linear resource: put it in a `guard` block and the
@@ -1816,8 +1812,7 @@ open flow run
   variable into a `protect`-owned byte slice; an unset name yields an empty
   slice. It is useful for locating the program to run.
 
-Build with `loi build main.loi -o main --c-source stdlib/process_shim.c` (add
-`--c-source stdlib/os_shim.c` when using `env`). A realistic runner is
+Build with `loi build main.loi -o main --c-source stdlib/ffi_wrap.c`. A realistic runner is
 `examples/process_run.loi`.
 
 ### Library modules
@@ -1838,10 +1833,10 @@ to the same declarations and C symbols.
 | `stdlib/std.loi` | `std/num.loi`, `std/convert.loi`, `std/str.loi`, `std/vec.loi`, `std/slice.loi`, `std/map.loi`, `std/hash.loi`, `std/crc32.loi`, `std/random.loi`, `std/ctype.loi`, `std/fmt.loi`, `std/color.loi`, `std/debug.loi`, `std/iter.loi`, `std/meta.loi`, `std/bytes.loi` | none |
 | `stdlib/runtime.loi` | `runtime/arena.loi`, `runtime/panic.loi`, `runtime/hooks.loi` | none today |
 | `stdlib/math.loi` | `math/const.loi`, `math/generic.loi`, `math/float.loi`, `math/integer.loi` | none |
-| `stdlib/os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | C11: `stdlib/os_shim.c` for env/file/cache; LLVM implements env/file directly; time uses intrinsics |
-| `stdlib/net.loi` | `net/address.loi`, `net/socket.loi`, `net/tcp.loi`, `net/udp.loi` | C11: `stdlib/net_shim.c`; LLVM implements TCP directly |
-| `stdlib/encoding.loi` | `encoding/base64.loi`, `encoding/json.loi`, `encoding/jsonrpc.loi` | C11: `stdlib/stdio_shim.c` only for JSON-RPC I/O; LLVM implements stdio; base64 is pure |
-| `stdlib/lsp.loi` | `lsp/protocol.loi`, `lsp/shim.loi` | `stdlib/lsp_shim.c`, plus stdio via JSON-RPC |
+| `stdlib/os.loi` | `os/env.loi`, `os/time.loi`, `os/file.loi`, `os/path.loi` | C11: `stdlib/ffi_wrap.c` for env/file/cache; LLVM implements env/file directly; time uses intrinsics |
+| `stdlib/net.loi` | `net/address.loi`, `net/socket.loi`, `net/tcp.loi`, `net/udp.loi` | C11: `stdlib/ffi_wrap.c`; LLVM implements TCP directly |
+| `stdlib/encoding.loi` | `encoding/base64.loi`, `encoding/json.loi`, `encoding/jsonrpc.loi` | C11: `stdlib/ffi_wrap.c` only for JSON-RPC I/O; LLVM implements stdio; base64 is pure |
+| `stdlib/lsp.loi` | `lsp/protocol.loi`, `lsp/shim.loi` | `stdlib/ffi_wrap.c`, plus stdio via JSON-RPC |
 
 Dependency direction: `core` imports nothing from the other packages; `std`
 may depend on `core`; `runtime` is independent; `os` may use `core`/`runtime`;
@@ -1887,14 +1882,14 @@ them, for example `vec::new` or `std::assert`.
 | `stdlib/std/bytes.loi` | `starts_with`, `ends_with`, `index_of`, `eq`, `clone_bytes` | `clone_bytes` allocates |
 | `stdlib/map.loi` | `IntMap<V>`, `StrMap<V>`, `int_new<V>`, `int_len<V>`, `int_capacity<V>`, `int_contains<V>`, `int_get<V>`, `int_get_or<V>`, `int_lookup<V>`, `int_set<V>`, `int_remove<V>`, `int_clear<V>`, and the matching `str_*` flows (`str_len` is spelled `map_str_len` to avoid the `std/str` name) | no; mutators need `protect` |
 | `stdlib/random.loi` | `Rng`, `rng_new`, `rng_state`, `next_u64`, `next_u32`, `below_u64`, `pick<T>`, `shuffle<T>`; a zero seed uses `RNG_FALLBACK_SEED` | no |
-| `stdlib/os.loi` | `pid`, `unix_time`, `sleep`, `has_env`, `env`, `env_i32`, `errno`, `exit`, `File`, `open_read`, `open_write`, `read`, `write`, `file_release`, `is_absolute`, `file_name`, `parent`, `extension` | C11 uses `stdlib/os_shim.c` for env/file/cache; LLVM implements env/file; time uses intrinsics; paths are pure; `env` needs `protect` |
-| `stdlib/net.loi` | `NetIpv4Result`, `ipv4`, `ipv4_octet`, `port_is_valid`, `parse_ipv4`, `tcp_connect`, `close`, `send`, `recv`, `TcpStream`, `stream_connect`, `stream_send`, `stream_recv`, `tcp_stream_release`, `UdpEndpoint`, `endpoint`, `endpoint_port`, `endpoint_is_broadcast`, `endpoint_is_loopback` | C11 uses `stdlib/net_shim.c` for TCP; LLVM implements TCP; address/UDP helpers are pure |
-| `stdlib/stdio.loi` | `read_exact`, `write_all`, `flush` | C11 uses `stdlib/stdio_shim.c`; LLVM implements all three |
+| `stdlib/os.loi` | `pid`, `unix_time`, `sleep`, `has_env`, `env`, `env_i32`, `errno`, `exit`, `File`, `open_read`, `open_write`, `read`, `write`, `file_release`, `is_absolute`, `file_name`, `parent`, `extension` | C11 uses `stdlib/ffi_wrap.c` for env/file/cache; LLVM implements env/file; time uses intrinsics; paths are pure; `env` needs `protect` |
+| `stdlib/net.loi` | `NetIpv4Result`, `ipv4`, `ipv4_octet`, `port_is_valid`, `parse_ipv4`, `tcp_connect`, `close`, `send`, `recv`, `TcpStream`, `stream_connect`, `stream_send`, `stream_recv`, `tcp_stream_release`, `UdpEndpoint`, `endpoint`, `endpoint_port`, `endpoint_is_broadcast`, `endpoint_is_loopback` | C11 uses `stdlib/ffi_wrap.c` for TCP; LLVM implements TCP; address/UDP helpers are pure |
+| `stdlib/stdio.loi` | `read_exact`, `write_all`, `flush` | C11 uses `stdlib/ffi_wrap.c`; LLVM implements all three |
 | `stdlib/encoding/base64.loi` | `encode`, `decode` | no; results need `protect` |
 | `stdlib/json.loi` | `JsonKind`, `JsonDoc`, `parse`, `json_root`, `kind`, `json_bool`, `json_string`, `number_text`, `number_i64`, `array_len`, `array_get`, `object_get`, `stringify`, `new`, `new_null`, `new_bool`, `new_i64`, `new_u64`, `new_number`, `new_string`, `new_array`, `new_object`, `array_push`, `object_set`, `set_root` | no; parsing, building and stringifying need `protect` |
-| `stdlib/jsonrpc.loi` | `JsonRpcRequest`, `read_frame`, `parse_request`, `send_result`, `send_error`, `send_notification` | `stdlib/stdio_shim.c`; all flows need `protect` |
-| `stdlib/lsp.loi` | `publish_diagnostics`, `write_document`, `remove_document` | `stdlib/stdio_shim.c` via `jsonrpc.loi`, plus `stdlib/lsp_shim.c` for shadow-file writes; needs `protect` |
-| `stdlib/process.loi` | `Process`, `spawn`, `spawn_args`, `ok`, `stdout_len`, `stderr_len`, `read_stdout`, `read_stderr`, `stdout`, `stderr`, `exit_code`, `process_release` | `stdlib/process_shim.c`; use it with `guard` |
+| `stdlib/jsonrpc.loi` | `JsonRpcRequest`, `read_frame`, `parse_request`, `send_result`, `send_error`, `send_notification` | `stdlib/ffi_wrap.c`; all flows need `protect` |
+| `stdlib/lsp.loi` | `publish_diagnostics`, `write_document`, `remove_document` | `stdlib/ffi_wrap.c` via `jsonrpc.loi`, plus `stdlib/ffi_wrap.c` for shadow-file writes; needs `protect` |
+| `stdlib/process.loi` | `Process`, `spawn`, `spawn_args`, `ok`, `stdout_len`, `stderr_len`, `read_stdout`, `read_stderr`, `stdout`, `stderr`, `exit_code`, `process_release` | `stdlib/ffi_wrap.c`; use it with `guard` |
 
 `stdlib/std/fmt.loi` exposes `label`, `line` and `parens` as its public names.
 `stdlib/std/color.loi` does the same with `paint`, `red`, `green`, `yellow`,
@@ -1961,19 +1956,17 @@ generator with `u64` / `u32` draws, bounded draws, picking and in-place
 Fisher–Yates shuffling; it needs no `protect`, is not cryptographically secure,
 and replaces a zero seed with the nonzero `RNG_FALLBACK_SEED`. Loi has no
 character literals, so byte queries use numeric values while substring queries
-use string slices; see `development/FRICTION.md`.
+use string slices.
 `stdlib/os.loi`, `stdlib/net.loi` and `stdlib/stdio.loi` are
-thin POSIX bindings. On the C11 path their `extern flow` declarations call
-symbols in the matching C shim:
+thin bindings. Their `extern flow` declarations call libc symbols directly or
+through the single manual wrapper `stdlib/ffi_wrap.c`:
 
 ```sh
-loi build main.loi -o main --c-source stdlib/os_shim.c --c-source stdlib/net_shim.c --c-source stdlib/stdio_shim.c
+loi build main.loi -o main --c-source stdlib/ffi_wrap.c
 ```
 
-With `--backend llvm` the compiler emits definitions for the environment,
-file, stdio and TCP symbols itself, so the same imports need no `--c-source`.
-The C shims remain the oracle for C11 parity tests and for programs that still
-target the C backend.
+C11 is the reference backend and the active evolution path; the LLVM backend is
+paused until C11 is complete.
 
 They also provide linear handles for `guard`: `File` from `stdlib/os.loi` has
 `open_read`, `open_write`, `read`, `write` and `file_release`;
@@ -1982,10 +1975,9 @@ They also provide linear handles for `guard`: `File` from `stdlib/os.loi` has
 the implicit call inserted by `guard` works in the importing module. Handles
 own integer descriptors only; no foreign pointer type enters ordinary Loi
 values. Read buffers passed with `<->` must be owned by an active `protect`
-region. The shims are POSIX-only and are not part of the closed intrinsic set.
-`process`, `lsp`, `encoding/jsonrpc` and `build/cache` still require their C
-shims on the C11 path because they use globals, generics or composite slices
-that LLVM does not lower yet. A runnable example is `examples/handles.loi`.
+region. The wrapper is not part of the closed intrinsic set. `process`, `lsp`,
+`encoding/jsonrpc` and `build/cache` need `stdlib/ffi_wrap.c` on the C11 path.
+A runnable example is `examples/handles.loi`.
 
 ### Generated C headers
 
@@ -2001,9 +1993,9 @@ one or more generated headers without duplicate type definitions.
 
 ### LLVM IR (opt-in)
 
-LLVM is the preferred backend for new programs; C11 remains the reference
-implementation, regression oracle and compatibility path. A broad subset is
-emitted as real LLVM textual IR:
+C11 is the reference implementation, regression oracle and active backend.
+LLVM evolution is paused until C11 is complete. A broad subset is emitted as
+real LLVM textual IR:
 
 ```sh
 loi gen FILE --emit-llvm-ir FILE.ll
@@ -2576,7 +2568,7 @@ target. Artifacts go to the paths declared on each target, defaulting to
 under `output/.loi-build/`; a fresh manifest plus an existing artifact prints
 `[make] up to date`, and `LOI_BUILD_REBUILD=1` invalidates the selected
 manifests first. Model projects import `build::exec`, so `loi make` links
-`stdlib/process_shim.c` and the shims discovered by `--auto-c-source`.
+`stdlib/ffi_wrap.c` and the shims discovered by `--auto-c-source`.
 
 ### 19.2 Legacy BuildPlan compatibility
 
@@ -2623,7 +2615,7 @@ that produce or consume the whole plan:
 profile: `speed` and `size` use `release`, the others use `debug`. Invalid
 names, modes, levels, library names and flags fail immediately with a message
 that names the flow and the accepted values. The legacy runner needs
-`stdlib/process_shim.c` plus the shims discovered by `--auto-c-source`.
+`stdlib/ffi_wrap.c` plus the shims discovered by `--auto-c-source`.
 
 ### 19.3 Direct BuildGraph API
 
@@ -2667,7 +2659,7 @@ success. `config::apply_profile` documents named profiles and precedence, and
 `LOI_BUILD_MODE`, `LOI_BUILD_C_COMPILER` and `LOI_BUILD_ARCHIVER`. A non-native
 `target_os` / `target_arch` / `target_abi` requires an explicit toolchain; no
 cross compiler, linker or flag is guessed. A script importing `build::exec`
-must link `stdlib/os_shim.c` and `stdlib/process_shim.c` explicitly.
+must link `stdlib/ffi_wrap.c` and `stdlib/ffi_wrap.c` explicitly.
 
 ## 20. Package Manager (`loi add` / `fetch` / `tree` / `update` / `remove`)
 

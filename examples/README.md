@@ -1,7 +1,7 @@
 # Examples
 
 All programs here are runnable with `loi build examples/<name>.loi -o <name>` unless
-the file header says otherwise (some need `--backend llvm`, a shim C file, or an
+the file header says otherwise (some need `--backend llvm`, a C wrapper file, or an
 external library such as raylib or sokol).
 
 ## Language basics
@@ -48,7 +48,7 @@ external library such as raylib or sokol).
 
 ## Shims (C helpers)
 
-- `*_shim.c` next to the example that needs it; build with `--c-source`.
+- `stdlib/ffi_wrap.c` is the single manual C wrapper; build with `--c-source stdlib/ffi_wrap.c` when the header asks for it.
 
 Negative examples (`*_error.loi`) are expected to fail `loi check` and are used as
 regression fixtures.

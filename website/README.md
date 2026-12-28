@@ -49,15 +49,15 @@ address. `CC` and `AR` are passed through to `loi build`.
 Each compiler request:
 
 1. creates a fresh temporary directory;
-2. copies every `stdlib/*.loi` module and shim to both `stdlib/` and `examples/stdlib/`,
+2. copies every `stdlib/*.loi` module and the C wrapper to both `stdlib/` and `examples/stdlib/`,
    plus `vendor/raylib/raylib.loi` to `vendor/raylib/`;
 3. writes the submitted program to `examples/main.loi`;
 4. runs `loi check`, `loi fmt` or `loi build` there;
-5. for `/api/run`, compiles with the browser-safe shims and executes the
+5. for `/api/run`, compiles with the browser-safe C sources and executes the
    resulting binary, capturing its output;
 6. deletes the temporary directory.
 
-`process_shim.c` and `lsp_shim.c` are copied for import resolution but are not
+`ffi_wrap.c` is copied for import resolution but is not
 linked into browser-submitted programs. They are linked only in the trusted
 server-side session that builds `examples/lsp_server.loi` for `/api/lsp`, keeping
 the earlier decision not to expose process spawning in the playground.
@@ -95,7 +95,7 @@ public service without adding real sandboxing.
   `python3 tools/sync_examples.py` after editing an example; `--check` fails
   when the mirror is stale.
 - The docs are hand-written HTML so they work without a build step. Keep them in
-  sync with `development/LOI_SPEC.md`, `development/PROGRESS.md` and
+  sync with `README.md`, `AGENTS.md`, `SINTAXE.md` and
   `development/DECISIONS.md`. `tests/website.rs` guards the canonical brace
   syntax in these snippets and presets and checks that the release version is
   identical in Cargo, the site, the VS Code extension and the benchmark record.
@@ -105,10 +105,10 @@ public service without adding real sandboxing.
   RAYLIB_WEB=/caminho/raylib-5.5/src OUT_DIR=website/web \
     sh examples/build_web.sh examples/raylib_web.loi
   RAYLIB_WEB=/caminho/raylib-5.5/src OUT_DIR=website/web \
-    WEB_C_SOURCES=examples/sound_shim.c \
+    WEB_C_SOURCES=examples/ffi_wrap.c \
     sh examples/build_web.sh examples/sound_synth.loi
   RAYLIB_WEB=/caminho/raylib-5.5/src OUT_DIR=website/web \
-    WEB_C_SOURCES=examples/sound_shim.c \
+    WEB_C_SOURCES=examples/ffi_wrap.c \
     sh examples/build_web.sh examples/audio_visualizer.loi
   ```
 
@@ -121,7 +121,7 @@ public service without adding real sandboxing.
   sends `frame-ancestors 'self'` and `script-src 'self' 'wasm-unsafe-eval'` for
   that reason.
 
-  Sound is played directly through WebAudio in the browser: `sound_shim.c` copies
+  Sound is played directly through WebAudio in the browser: `ffi_wrap.c` copies
   the generated `Float32Array` into an `AudioBuffer` and starts a buffer source.
   It bypasses raylib/miniaudio on the web because that backend needs AudioWorklets
   (Wasm workers + COOP/COEP headers); native builds still use raylib's `Sound`.

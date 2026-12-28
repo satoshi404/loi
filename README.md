@@ -31,8 +31,8 @@
 
 Loi is a small systems language: a program is a set of `shape`s (data) and `flow`s
 (functions), memory lives in `protect` regions, and ownership shows up in the
-signature. The compiler is Rust with no third-party dependencies and emits C11 by
-default or LLVM IR on request.
+signature. The compiler is written in Rust and emits C11 by default or LLVM IR on
+request.
 
 **Contents:** [Why Loi](#why-loi) · [Quick start](#quick-start) ·
 [How it compiles](#how-it-compiles) · [Language tour](#language-tour) ·
@@ -135,7 +135,6 @@ $ ./target/debug/loi build examples/contracts.loi -o contracts
 $ ./contracts
 contracts ok
 $ ./target/debug/loi gen examples/contracts.loi -o contracts.c --emit-h contracts.h
-$ ./target/debug/loi build examples/contracts.loi --backend llvm -o contracts-llvm
 ```
 
 `loi init NAME` scaffolds `src/`, `build.loi`, `loi.zon`, `loi.lock`, `output/`,
@@ -158,10 +157,11 @@ flowchart LR
 | Stage | Source | Role |
 |---|---|---|
 | Lexer | `src/lexer.rs` | Tokens, comments, literals |
-| Parser | `src/parser.rs` | AST; `quote`/`splice` expansion runs before checking |
-| Checker | `src/checker.rs`, `src/lint.rs` | Types, ownership, regions, warnings |
-| C backend | `src/codegen.rs` | Reference backend; portable C11 |
-| LLVM backend | `src/llvm.rs` | LLVM IR, compiled by `clang` |
+| Parser | `src/parser/mod.rs` | AST; `quote`/`splice` expansion runs before checking |
+| Checker | `src/checker/mod.rs` | Types, ownership, regions, warnings; warnings in `src/lint.rs` |
+| C backend | `src/codegen/mod.rs` | Reference backend; portable C11 |
+| LLVM backend | `src/llvm/mod.rs` | LLVM IR, compiled by `clang` |
+| Draft IR/ASM | `src/ir.rs`, `src/asm.rs` | Textual IR and x86-64 assembly drafts; `--emit-asm` is disabled |
 
 Both backends share one front end, so diagnostics and semantics are identical.
 
@@ -268,17 +268,7 @@ open flow main
 ```
 
 A `pure flow` may not allocate and may not call an `io` or `alloc` flow; the checker
-enforces both:
-
-```text
-$ loi check bad.loi
-error: pure flow cannot allocate
- --> bad.loi:4:5
-  |
-4 |     alloc(-> v, i32, 2)
-  |     ^^^^^^^^^^^^^^^^^^^ here
-  = note: while checking function 'allocs'
-```
+enforces both.
 
 Every file is a module: `import os` exposes `os::env`, `open import os` brings names
 in unqualified, and `--stdlib-dir DIR` adds an import root (`--lib-dir` is the legacy
@@ -290,7 +280,6 @@ alias). `stdlib/` is ordinary Loi source.
 |---|---|---|
 | [`flow_syntax.loi`](examples/flow_syntax.loi) | Reference program: 256 particles, structs, loops, `give`, a `protect` arena stepped 3600 times. `particles.loi` is a byte-identical historical mirror. | `loi build examples/flow_syntax.loi -o flow && ./flow` |
 | [`tictactoe.loi`](examples/tictactoe.loi) | Deterministic self-play with marks, choices and slices; prints the board after every move. | `loi build examples/tictactoe.loi -o ttt && ./ttt` |
-| [`sound_synth.loi`](examples/sound_synth.loi) | Four waveforms synthesized sample by sample, drawn and played through raylib and `sound_shim.c`; its header carries the full build command. | see the file header |
 | [`contracts.loi`](examples/contracts.loi) | Ownership end to end: `view`, `give`, `clone`, plus the goldens that reject the wrong order. | `loi build examples/contracts.loi -o contracts && ./contracts` |
 
 Browser demos ship as WebAssembly builds: [`website/web/sound_synth.html`](website/web/sound_synth.html),
@@ -298,20 +287,18 @@ Browser demos ship as WebAssembly builds: [`website/web/sound_synth.html`](websi
 [`website/web/raylib_web.html`](website/web/raylib_web.html) and the
 [`website/playground.html`](website/playground.html) scratchpad.
 
-<!-- TODO(docs): record docs/assets/tictactoe.gif and docs/assets/sound_synth.gif
-     from a real session, then embed them here with <img width="640">. -->
-
 ## Backends
 
 | `--backend` | Output | Notes |
 |---|---|---|
-| `c` (default) | C11 | Reference backend and regression oracle; compiled with `$CC` or `cc`. |
-| `llvm` | LLVM IR | Compiled by `clang` (or `$CC`) with `-x ir`. Multi-file builds work for executables but reject `--emit-c`, `--emit-h`, `--emit-ir`, `--emit-llvm-ir`, `--arena-size`, `--source-map` and `--auto-c-source`. |
+| `c` (default) | C11 | Reference backend, active evolution path and semantic oracle; compiled with `$CC` or `cc`. |
+| `llvm` | LLVM IR | Compiled by `clang` (or `$CC`) with `-x ir`. Evolution is paused until C11 is complete; existing tests stay green. Multi-file builds work for executables but reject `--emit-c`, `--emit-h`, `--emit-ir`, `--emit-llvm-ir`, `--arena-size`, `--source-map` and `--auto-c-source`. |
 | `tcc` | C11 | Compiles the C11 output with `tcc`; falls back to the C path with a warning when `tcc` is missing. |
 | `auto` | — | Times the available backends, picks the fastest and caches the choice per source, profile and toolchain in `.loi/backend-cache`. |
 
-`--emit-asm` is disabled: the x86-64 assembly backend is an unfinished draft and the
-CLI rejects the flag.
+The C11 backend is the only backend under active development. `--emit-asm` is
+disabled: the x86-64 assembly backend is an unfinished draft and the CLI rejects
+the flag.
 
 ## Performance
 
@@ -340,44 +327,52 @@ better; `str_map` is the one benchmark where Loi wins.
   definition, references, rename, symbols, semantic tokens, inlay hints, folding
   ranges, code actions, formatting.
 - `loi fmt` — canonical formatting that keeps `//` comments and is idempotent.
-- `loi check` — types, ownership, regions and the warnings from `src/lint.rs`; there is
+- `loi check` — types, ownership, regions and warnings from `src/lint.rs`; there is
   no separate `loi lint` command.
 - `loi gen` — C source, headers, IR and source maps for inspection.
 - Editors in [`editors/`](editors/): VS Code (`vscode-loi`), Neovim (`nvim/loi.lua`),
   Emacs (`emacs-loi.el`).
-- Bindings: `python3 tools/bindgen/bindgen.py --header in.h --output out.loi
-  [--shim out.c]`; generated bindings live in `vendor/`. Each package's
-  `bindings.json` supplies include dirs, defines, shims and link inputs
-  (including explicit `.a` static archives), so programs import the module and
-  build without manual `--c-source`/`--cc-flag` flags. `loi bind generate
-  [PKG...]` regenerates from that metadata deterministically and `loi bind
-  generate --check` verifies the tracked files in CI.
+- Bindings: `python3 tools/bindgen/bindgen.py --header in.h --output out.loi`;
+  generated bindings live in `vendor/`. Each package's `bindings.json` supplies
+  include dirs, defines, link inputs and ABI checks, so programs import the module
+  and build without manual flags. `loi bind generate [PKG...]` regenerates from
+  that metadata deterministically and `loi bind generate --check` verifies the
+  tracked files in CI.
 
 ## Status and open work
 
 Loi runs the programs in `examples/` and its own standard library, and is still under
-active development. Verified gaps:
+active development. Current version: `2.1.0`.
 
-- **Pointers.** `ptr<T>` with `addr_of`, `deref`, `ptr_offset`, `ptr_is_null` and
-  `ptr_null` are available in both backends. The `low` keyword (alias for `unsafe`)
-  gates raw operations, as in Flow. Threads and async are still absent.
-- **`loi init` + `loi make` works** (including on Windows, via the platform-aware
-  `process_shim.c`).
-- **`pure` classifies I/O and allocation intrinsics**: a `pure flow` that calls
-  `print`, `read_file`, `alloc`, etc. is rejected.
-- **LLVM gaps.** Multi-file executables work, but the flags listed under
-  [Backends](#backends) are rejected and `--emit-asm` is disabled.
-- **C shims.** `os`, `net`, `process` and stdio-backed modules still need their
-  `*_shim.c` on the C backend; LLVM implements more of them directly. Removal is
-  tracked in `development/MASTER_PLAN.md` (section 7).
-- **No generic `choice`**, and choice payloads cannot hold slices.
-- **Benchmarks live in a single directory**, `benchmark/` (six workloads plus
-  `results.json` and `run.py`).
+- **Backends.** C11 is the reference backend and the active evolution path. LLVM
+  evolution is paused until C11 is complete. The draft x86-64 assembly backend is
+  disabled (`--emit-asm`).
+- **Generic choices.** Stage 1 exists in the parser and monomorphizer
+  (`choice Name<T>`, unit variants, explicit `Name<T>.Variant`); the checker and
+  codegen still reject `GenericType` references and payload-free variants.
+- **Choice payloads.** Payloads must be scalars, marks or slice-free shapes.
+- **FFI and stdlib.** The standard library uses `extern flow` to call libc.
+  `stdlib/ffi_wrap.c` is the single remaining manual C wrapper; modules that need
+  it require `--c-source stdlib/ffi_wrap.c`. Some `examples/` that use vendor
+  libraries (`raylib`, `sdl2`, `sokol`) or the wrapper still fail without that
+  file or flag.
+- **Build model.** FASE 7 and FASE 8 completed the declarative build model
+  (`build::model`, `build::runner`, `build::graph`, `build::cache`, `build::exec`,
+  `build::config`); `loi make` uses it and the legacy `BuildPlan` stays supported.
+- **Threads and concurrency.** `stdlib/concurrency.loi` provides threads and
+  mutexes over `ffi_wrap.c`; language-level async is still absent.
+- **Fixed-size arrays and slices.** Values and slices work in the C11 backend;
+  callbacks with slices and first-class arrays remain open in parts of the
+  toolchain.
+- **Feedbacks and known defects.** The Fase 0 baseline records 23 failing test
+  suites and `cargo fmt --check` failing in `src/imports.rs`. These are
+  pre-existing and are tracked for the reconstruction work.
 
 ## Contributing and license
 
-Read [`development/AGENTS.md`](development/AGENTS.md) and [`SINTAXE.md`](SINTAXE.md)
-first: the canonical spelling of every construct is in the syntax reference.
+Read [`AGENTS.md`](AGENTS.md), [`SINTAXE.md`](SINTAXE.md) and
+[`development/DECISIONS.md`](development/DECISIONS.md) first. The canonical
+spelling of every construct is in the syntax reference.
 
 ```sh
 ./tools/ci.sh                 # full gate used by CI (LOI_REQUIRE_MSRV=1)
@@ -410,7 +405,7 @@ loi make                         # builds with package roots in import paths
 Manifest example:
 ```toml
 name = "myapp"
-version = "0.1.0"
+version = "2.1.0"
 
 [dependencies.mylib]
 path = "../mylib"
@@ -422,7 +417,7 @@ branch = "main"
 
 The package manager feeds resolved library roots (`<root>`, `<root>/src`, `<root>/lib`)
 into the existing import resolver. `build::package` provides a native Loi API for
-explicit package linking in `build.loi`. See [`development/PACKAGE_MANAGER.md`](development/PACKAGE_MANAGER.md).
+explicit package linking in `build.loi`.
 
 ---
 

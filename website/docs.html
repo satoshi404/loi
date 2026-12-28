@@ -158,8 +158,8 @@ open flow main
               <tr><td><code>examples/</code></td><td>Reference programs, including the particle simulation and tic-tac-toe.</td></tr>
               <tr><td><code>tests/</code></td><td>Integration tests for the lexer, parser, checker, formatter, CLI and code generator.</td></tr>
               <tr><td><code>website/</code></td><td>This site, its shared assets, example mirrors and the playground server.</td></tr>
-              <tr><td><code>development/LOI_SPEC.md</code></td><td>The language specification and development protocol.</td></tr>
-              <tr><td><code>development/PROGRESS.md</code>, <code>development/DECISIONS.md</code></td><td>Current state and the decision log.</td></tr>
+              <tr><td><code>README.md</code>, <code>SINTAXE.md</code>, <code>AGENTS.md</code></td><td>Overview, canonical syntax and contributor rules.</td></tr>
+              <tr><td><code>development/DECISIONS.md</code></td><td>Short decision index and rationale.</td></tr>
             </tbody>
           </table>
         </section>
@@ -1079,7 +1079,7 @@ flow exchange
             handles, process/environment helpers, and <code>stdlib/stdio.loi</code>
             for incremental byte I/O on framed protocols.
             <code>path_exists</code> in <code>stdlib/os/file.loi</code> checks a
-            runtime byte-slice path through <code>os_shim.c</code>; a missing path
+            runtime byte-slice path through <code>ffi_wrap.c</code>; a missing path
             returns <code>false</code>.
             Block L5 adds <code>stdlib/process.loi</code> for spawning children with
             captured output. There is still no directory or seek API, and no
@@ -1184,9 +1184,9 @@ flow exchange
           <h2>C interop</h2>
           <p>
             Foreign C is available through <code>opaque</code> handles, <code>cstr</code>,
-            <code>extern flow</code> and vendored shims. The binding generator
+            <code>extern flow</code> and vendored bindings. The binding generator
             <code>tools/bindgen/bindgen.py</code> turns a C header into a <code>.loi</code> file
-            plus an optional shim.
+            with <code>extern flow</code> and <code>ptr&lt;T&gt;</code> (no shim).
           </p>
 
           <h3>Handles</h3>
@@ -1259,9 +1259,9 @@ flow main
             <code>tools/bindgen/bindgen.py</code> is conservative by design. Unsupported
             declarations (callbacks, variadics, unions, bitfields, inline arrays,
             pointer-to-pointer, wide strings, pointer results, unsafe record layouts)
-            are skipped and listed in the skip report. Add a small hand-written shim
-            for the specific unsupported calls a program needs. <code>vendor/sdl2/</code> and
-            <code>vendor/raylib/</code> are complete worked examples.
+            are skipped and listed in the skip report. <code>loi bind verify --strict</code>
+            checks the generated ABI. <code>vendor/sdl2/</code> and <code>vendor/raylib/</code>
+            are complete worked examples.
           </p>
         </section>
 
@@ -1298,8 +1298,8 @@ flow main
             <li><code>--backend c|llvm</code> — select backend (default: <code>c</code>)</li>
             <li><code>--emit exe|obj|lib</code> — output kind (default: <code>exe</code>)</li>
             <li><code>--obj-dir DIR</code> — multi-object pipeline; forces object-per-file</li>
-            <li><code>--c-source FILE</code> — link explicit C shim (repeatable)</li>
-            <li><code>--auto-c-source</code> — discover shims from imports (C11 only)</li>
+            <li><code>--c-source FILE</code> — link explicit C source (repeatable)</li>
+            <li><code>--auto-c-source</code> — discover C sources from imports (C11 only)</li>
             <li><code>--arena-size BYTES</code> — first <code>protect</code> chunk (default 64 MiB)</li>
             <li><code>--cc-flag FLAG</code> — pass flag to C compiler (repeatable)</li>
             <li><code>--rebuild</code> — ignore incremental stamps</li>
@@ -1430,7 +1430,7 @@ flow main
             <li>Lexical regions (<code>protect</code>) instead of lifetimes</li>
             <li>Arrows at declaration <em>and</em> call site — data flow is always visible</li>
             <li>No hidden runtime — C11 backend is the semantic reference</li>
-            <li>LLVM is the preferred backend for new programs; C11 remains the oracle</li>
+            <li>C11 is the active backend and oracle; LLVM evolution is paused until C11 is complete</li>
             <li>Standard library is explicit <code>import "stdlib/std.loi"</code> — no prelude</li>
             <li>Shapes are data only; <code>mark</code>/<code>choice</code> are sum types</li>
             <li>Generics are templates; monomorphization is explicit and bounded</li>
@@ -1440,11 +1440,11 @@ flow main
         <section id="roadmap">
           <h2>Roadmap</h2>
           <p>
-            See <a href="development/ROADMAP.md">development/ROADMAP.md</a> for the current
-            front-based plan. High-level direction:
+            See the Status section of <a href="../README.md">README.md</a> for current work.
+            High-level direction:
           </p>
           <ol>
-            <li>LLVM backend completeness — indirect calls, generic resolution, full callback ABI</li>
+            <li>C11 backend completeness — generic choices, callbacks, arrays and slices</li>
             <li>More stdlib modules — time, random, crypto, compression</li>
             <li>Editor experience — inline diagnostics, refactoring, better completion</li>
             <li>Playground — authentication, sharing, persistent storage</li>
@@ -1471,7 +1471,7 @@ cargo test --all-targets</code></pre>
             <li>Run <code>./tools/ci.sh</code> (formatting, clippy, all tests, golden files, MSRV, sanitizers)</li>
             <li>Update documentation in the same change if public surface changed</li>
             <li>Run <code>python3 tools/sync_examples.py</code> after editing <code>examples/</code></li>
-            <li>Add entries to <code>development/DECISIONS.md</code> and <code>development/PROGRESS.md</code></li>
+            <li>Add decisions to <code>development/DECISIONS.md</code> and update <code>README.md</code> status</li>
           </ul>
         </section>
       </div>

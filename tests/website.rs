@@ -164,10 +164,7 @@ fn release_version_is_0_2_0_everywhere() {
             "benchmark/results.json",
             include_str!("../benchmark/results.json"),
         ),
-        (
-            "development/PROGRESS.md",
-            include_str!("../development/PROGRESS.md"),
-        ),
+        ("README.md", include_str!("../README.md")),
     ];
     for (path, text) in live_files {
         assert!(

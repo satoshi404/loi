@@ -2664,7 +2664,7 @@ fn extern_read_argument_rejects_a_partially_moved_composite() {
 }
 
 // Comptime flows may assign to fields of a local shape binding (resolves the
-// friction recorded in FRICTION.md Phase 3: "Comptime flows cannot assign to
+// friction recorded during Phase 3: "Comptime flows cannot assign to
 // shape fields").
 #[test]
 fn comptime_flow_can_assign_to_shape_fields() {
