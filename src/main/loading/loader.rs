@@ -259,73 +259,9 @@ pub(crate) fn load_module(
 pub(crate) fn build_resolution_context(
     registry: &ModuleRegistry,
 ) -> (Vec<ModuleView>, ResolutionContext) {
-    let mut views = registry
-        .modules
-        .iter()
-        .map(|module| ModuleView {
-            name: module.name.clone(),
-            aliases: HashMap::new(),
-            open: HashSet::new(),
-            items: HashMap::new(),
-        })
-        .collect::<Vec<_>>();
-    for (id, module) in registry.modules.iter().enumerate() {
-        views[id].aliases.insert(module.name.clone(), id);
-        for (alias, target, _) in &module.imports {
-            views[id].aliases.insert(alias.clone(), *target);
-        }
-    }
-
-    // Direct declarations are the only definitions. Re-exports add lookup
-    // entries to the importing module without creating a second declaration or
-    // changing the C symbol owned by the defining module.
-    let mut direct: Vec<Vec<ModuleExport>> = vec![Vec::new(); registry.modules.len()];
-    for (id, module) in registry.modules.iter().enumerate() {
-        for item in &module.items {
-            if let Some(name) = item.declared_name() {
-                direct[id].push(ModuleExport {
-                    module: id,
-                    owner: id,
-                    name: name.to_string(),
-                    visibility: item.visibility(),
-                    span: item.span(),
-                    return_type: match item {
-                        loi::Item::Function(decl) => match decl.return_type.as_ref() {
-                            Some(loi::ast::Type::Named(name, _)) => {
-                                Some(name.rsplit("::").next().unwrap_or(name).to_string())
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    },
-                });
-            }
-        }
-    }
-
-    // Follow `open import` transitively so a package root can re-export another
-    // package root while keeping the defining file as the single owner.
-    let mut reexports: Vec<HashSet<usize>> = vec![HashSet::new(); registry.modules.len()];
-    for (id, module) in registry.modules.iter().enumerate() {
-        let mut reachable = HashSet::new();
-        let mut work = module
-            .imports
-            .iter()
-            .filter(|(_, _, public)| *public)
-            .map(|(_, target, _)| *target)
-            .collect::<Vec<_>>();
-        while let Some(target) = work.pop() {
-            if target == id || !reachable.insert(target) {
-                continue;
-            }
-            for (_, nested, public) in &registry.modules[target].imports {
-                if *public {
-                    work.push(*nested);
-                }
-            }
-        }
-        reexports[id] = reachable;
-    }
+    let mut views = initial_module_views(registry);
+    let direct = direct_module_exports(registry);
+    let reexports = module_reexports(registry);
 
     // Unqualified visibility: the module itself plus everything it re-exports
     // through `open import`, transitively. Explicit item imports add one local
@@ -378,6 +314,84 @@ pub(crate) fn build_resolution_context(
         }
     }
     (views, context)
+}
+
+/// Create one empty view per module with its local and import aliases bound.
+pub(crate) fn initial_module_views(registry: &ModuleRegistry) -> Vec<ModuleView> {
+    let mut views = registry
+        .modules
+        .iter()
+        .map(|module| ModuleView {
+            name: module.name.clone(),
+            aliases: HashMap::new(),
+            open: HashSet::new(),
+            items: HashMap::new(),
+        })
+        .collect::<Vec<_>>();
+    for (id, module) in registry.modules.iter().enumerate() {
+        views[id].aliases.insert(module.name.clone(), id);
+        for (alias, target, _) in &module.imports {
+            views[id].aliases.insert(alias.clone(), *target);
+        }
+    }
+    views
+}
+
+/// Direct declarations are the only definitions. Re-exports add lookup
+/// entries to the importing module without creating a second declaration or
+/// changing the C symbol owned by the defining module.
+pub(crate) fn direct_module_exports(registry: &ModuleRegistry) -> Vec<Vec<ModuleExport>> {
+    let mut direct: Vec<Vec<ModuleExport>> = vec![Vec::new(); registry.modules.len()];
+    for (id, module) in registry.modules.iter().enumerate() {
+        for item in &module.items {
+            if let Some(name) = item.declared_name() {
+                direct[id].push(ModuleExport {
+                    module: id,
+                    owner: id,
+                    name: name.to_string(),
+                    visibility: item.visibility(),
+                    span: item.span(),
+                    return_type: match item {
+                        loi::Item::Function(decl) => match decl.return_type.as_ref() {
+                            Some(loi::ast::Type::Named(name, _)) => {
+                                Some(name.rsplit("::").next().unwrap_or(name).to_string())
+                            }
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                });
+            }
+        }
+    }
+    direct
+}
+
+/// Follow `open import` transitively so a package root can re-export another
+/// package root while keeping the defining file as the single owner.
+pub(crate) fn module_reexports(registry: &ModuleRegistry) -> Vec<HashSet<usize>> {
+    let mut reexports: Vec<HashSet<usize>> = vec![HashSet::new(); registry.modules.len()];
+    for (id, module) in registry.modules.iter().enumerate() {
+        let mut reachable = HashSet::new();
+        let mut work = module
+            .imports
+            .iter()
+            .filter(|(_, _, public)| *public)
+            .map(|(_, target, _)| *target)
+            .collect::<Vec<_>>();
+        while let Some(target) = work.pop() {
+            if target == id || !reachable.insert(target) {
+                continue;
+            }
+            for (_, nested, public) in &registry.modules[target].imports {
+                if *public {
+                    work.push(*nested);
+                }
+            }
+        }
+        reexports[id] = reachable;
+    }
+    reexports
 }
 
 /// Resolve every module's references and flatten the items into the single
