@@ -119,6 +119,91 @@ impl Checker {
         regions
     }
 
+    pub(crate) fn collect_call_regions(&self, callee: &Expr, args: &[CallArg], regions: &mut Vec<usize>) {
+        if let ExprKind::Ident(name) = &callee.kind
+            && name == "view"
+            && let Some(source) = args.first()
+        {
+            self.collect_value_regions(&source.value, regions);
+        }
+        if let ExprKind::Ident(name) = &callee.kind
+            && let Some(returns) =
+                self.summary(name).map(FlowSummary::view_returns_data_paths)
+            && matches!(self.functions.get(name), Some(sig) if matches!(sig.return_type, Ty::Slice(_)))
+        {
+            for (index, _) in returns {
+                if let Some(arg) = args.get(index) {
+                    self.collect_value_regions(&arg.value, regions);
+                }
+            }
+        }
+        if let ExprKind::Ident(name) = &callee.kind
+            && matches!(
+                name.as_str(),
+                "read_file" | "read_stdin" | "read_line" | "format" | "fmt::"
+            )
+            && let Some(region) = self.current_protect_region()
+        {
+            regions.push(region);
+        }
+        // A callee's allocations belong to the caller's protect region,
+        // not to a lexical protect inside the callee. Escape through a
+        // callee is diagnosed at the callee's `return`/`out`.
+        //
+        // Composite results may also carry data moved out of a consumed
+        // `inout` argument; propagate those regions conservatively.
+        // A callee that recursively clones slice-containing values
+        // allocates its result in the caller's active arena, which
+        // must be a `protect` region that outlives the result.
+        if let ExprKind::Ident(name) = &callee.kind
+            && self
+                .summary(name)
+                .is_some_and(|summary| summary.clone_allocations)
+            && let Some(region) = self.current_protect_region()
+        {
+            regions.push(region);
+        }
+        // An allocating callee without its own `protect` allocates in
+        // the caller's active region. A slice-containing result points
+        // into that region even though the allocation happened across
+        // the call boundary.
+        if let ExprKind::Ident(name) = &callee.kind
+            && self
+                .summary(name)
+                .is_some_and(|summary| summary.unguarded_allocations)
+            && self
+                .functions
+                .get(name)
+                .is_some_and(|signature| self.type_contains_slice(&signature.return_type))
+            && let Some(region) = self.current_protect_region()
+        {
+            regions.push(region);
+        }
+        if let ExprKind::Ident(name) = &callee.kind
+            && let Some(signature) = self.functions.get(name)
+            && self.type_contains_slice(&signature.return_type)
+            && let Some(consumed) = self.summary(name).map(|summary| {
+                (0..signature.params.len())
+                    .map(|index| summary.move_paths(index).clone())
+                    .collect::<Vec<_>>()
+            })
+        {
+            for (index, arg) in args.iter().enumerate() {
+                if consumed.get(index).is_none_or(|paths| paths.is_empty()) {
+                    continue;
+                }
+                let direction = signature
+                    .params
+                    .get(index)
+                    .map(|param| param.direction)
+                    .unwrap_or(arg.direction);
+                if direction == Direction::Inout {
+                    self.collect_value_regions(&arg.value, regions);
+                }
+            }
+        }
+    }
+
     pub(crate) fn collect_value_regions(&self, expr: &Expr, regions: &mut Vec<usize>) {
         match &expr.kind {
             ExprKind::GenericType { .. } => {}
@@ -152,88 +237,7 @@ impl Checker {
                 self.collect_value_regions(right, regions);
             }
             ExprKind::Call { callee, args, .. } => {
-                if let ExprKind::Ident(name) = &callee.kind
-                    && name == "view"
-                    && let Some(source) = args.first()
-                {
-                    self.collect_value_regions(&source.value, regions);
-                }
-                if let ExprKind::Ident(name) = &callee.kind
-                    && let Some(returns) =
-                        self.summary(name).map(FlowSummary::view_returns_data_paths)
-                    && matches!(self.functions.get(name), Some(sig) if matches!(sig.return_type, Ty::Slice(_)))
-                {
-                    for (index, _) in returns {
-                        if let Some(arg) = args.get(index) {
-                            self.collect_value_regions(&arg.value, regions);
-                        }
-                    }
-                }
-                if let ExprKind::Ident(name) = &callee.kind
-                    && matches!(
-                        name.as_str(),
-                        "read_file" | "read_stdin" | "read_line" | "format" | "fmt::"
-                    )
-                    && let Some(region) = self.current_protect_region()
-                {
-                    regions.push(region);
-                }
-                // A callee's allocations belong to the caller's protect region,
-                // not to a lexical protect inside the callee. Escape through a
-                // callee is diagnosed at the callee's `return`/`out`.
-                //
-                // Composite results may also carry data moved out of a consumed
-                // `inout` argument; propagate those regions conservatively.
-                // A callee that recursively clones slice-containing values
-                // allocates its result in the caller's active arena, which
-                // must be a `protect` region that outlives the result.
-                if let ExprKind::Ident(name) = &callee.kind
-                    && self
-                        .summary(name)
-                        .is_some_and(|summary| summary.clone_allocations)
-                    && let Some(region) = self.current_protect_region()
-                {
-                    regions.push(region);
-                }
-                // An allocating callee without its own `protect` allocates in
-                // the caller's active region. A slice-containing result points
-                // into that region even though the allocation happened across
-                // the call boundary.
-                if let ExprKind::Ident(name) = &callee.kind
-                    && self
-                        .summary(name)
-                        .is_some_and(|summary| summary.unguarded_allocations)
-                    && self
-                        .functions
-                        .get(name)
-                        .is_some_and(|signature| self.type_contains_slice(&signature.return_type))
-                    && let Some(region) = self.current_protect_region()
-                {
-                    regions.push(region);
-                }
-                if let ExprKind::Ident(name) = &callee.kind
-                    && let Some(signature) = self.functions.get(name)
-                    && self.type_contains_slice(&signature.return_type)
-                    && let Some(consumed) = self.summary(name).map(|summary| {
-                        (0..signature.params.len())
-                            .map(|index| summary.move_paths(index).clone())
-                            .collect::<Vec<_>>()
-                    })
-                {
-                    for (index, arg) in args.iter().enumerate() {
-                        if consumed.get(index).is_none_or(|paths| paths.is_empty()) {
-                            continue;
-                        }
-                        let direction = signature
-                            .params
-                            .get(index)
-                            .map(|param| param.direction)
-                            .unwrap_or(arg.direction);
-                        if direction == Direction::Inout {
-                            self.collect_value_regions(&arg.value, regions);
-                        }
-                    }
-                }
+                self.collect_call_regions(callee, args, regions);
             }
             ExprKind::Alloc { .. } => {}
             ExprKind::Move(value) => self.collect_value_regions(value, regions),

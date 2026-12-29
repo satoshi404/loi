@@ -1,6 +1,66 @@
 use super::*;
 
 impl Checker {
+    pub(crate) fn check_import_attributes(&mut self, decl: &ImportDecl) {
+        use crate::attributes::AttrTarget;
+        // Only @cfg is allowed on imports (parser enforces too, but be defensive).
+        for attr in &decl.attributes {
+            if attr.name != "cfg" {
+                self.diagnostics.push(Diagnostic::error(
+                    format!("'@{}' cannot be applied to import", attr.name),
+                    attr.span,
+                ));
+            } else {
+                for issue in crate::attributes::validate(
+                    std::slice::from_ref(attr),
+                    AttrTarget::Flow,
+                ) {
+                    // validate() will complain about wrong target; validate cfg manually.
+                    let _ = issue;
+                }
+                // manual cfg validation (reuse validate_cfg logic via validate on a fake flow is wrong)
+                // so just check unknown keys/shape directly:
+                if attr.args.is_empty() {
+                    self.diagnostics.push(Diagnostic::error(
+                        "'@cfg' needs at least one condition".to_string(),
+                        attr.span,
+                    ));
+                }
+                for arg in &attr.args {
+                    let Some(key) = arg.key.as_deref() else {
+                        self.diagnostics.push(Diagnostic::error(
+                            "'@cfg' conditions must be named, e.g. os = \"linux\""
+                                .to_string(),
+                            arg.span,
+                        ));
+                        continue;
+                    };
+                    if !["os", "arch", "feature", "target_env"].contains(&key) {
+                        self.diagnostics.push(
+                            Diagnostic::error(
+                                format!("unknown '@cfg' key '{key}'"),
+                                arg.span,
+                            )
+                            .with_help("valid keys: os, arch, feature, target_env"),
+                        );
+                        continue;
+                    }
+                    let ok = matches!(
+                        &arg.value,
+                        crate::ast::AttributeValue::String(_)
+                            | crate::ast::AttributeValue::Identifier(_)
+                    );
+                    if !ok {
+                        self.diagnostics.push(Diagnostic::error(
+                            format!("'@cfg' key '{key}' expects a string or identifier"),
+                            arg.span,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     /// Validate `@attributes` on every declaration and check cross-declaration
     /// rules (one entry point, unique exported symbols).
     pub(crate) fn check_all_attributes(&mut self, program: &Program) {
@@ -12,62 +72,7 @@ impl Checker {
 
         for item in &program.items {
             if let Item::Import(decl) = item {
-                // Only @cfg is allowed on imports (parser enforces too, but be defensive).
-                for attr in &decl.attributes {
-                    if attr.name != "cfg" {
-                        self.diagnostics.push(Diagnostic::error(
-                            format!("'@{}' cannot be applied to import", attr.name),
-                            attr.span,
-                        ));
-                    } else {
-                        for issue in crate::attributes::validate(
-                            std::slice::from_ref(attr),
-                            AttrTarget::Flow,
-                        ) {
-                            // validate() will complain about wrong target; validate cfg manually.
-                            let _ = issue;
-                        }
-                        // manual cfg validation (reuse validate_cfg logic via validate on a fake flow is wrong)
-                        // so just check unknown keys/shape directly:
-                        if attr.args.is_empty() {
-                            self.diagnostics.push(Diagnostic::error(
-                                "'@cfg' needs at least one condition".to_string(),
-                                attr.span,
-                            ));
-                        }
-                        for arg in &attr.args {
-                            let Some(key) = arg.key.as_deref() else {
-                                self.diagnostics.push(Diagnostic::error(
-                                    "'@cfg' conditions must be named, e.g. os = \"linux\""
-                                        .to_string(),
-                                    arg.span,
-                                ));
-                                continue;
-                            };
-                            if !["os", "arch", "feature", "target_env"].contains(&key) {
-                                self.diagnostics.push(
-                                    Diagnostic::error(
-                                        format!("unknown '@cfg' key '{key}'"),
-                                        arg.span,
-                                    )
-                                    .with_help("valid keys: os, arch, feature, target_env"),
-                                );
-                                continue;
-                            }
-                            let ok = matches!(
-                                &arg.value,
-                                crate::ast::AttributeValue::String(_)
-                                    | crate::ast::AttributeValue::Identifier(_)
-                            );
-                            if !ok {
-                                self.diagnostics.push(Diagnostic::error(
-                                    format!("'@cfg' key '{key}' expects a string or identifier"),
-                                    arg.span,
-                                ));
-                            }
-                        }
-                    }
-                }
+                self.check_import_attributes(decl);
                 continue;
             }
             let (attrs, target): (&[Attribute], AttrTarget) = match item {

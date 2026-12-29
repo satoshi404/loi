@@ -1,8 +1,8 @@
 use super::*;
 
 impl Checker {
-    pub(crate) fn collect_names(&mut self, program: &Program) {
-        // Intrinsics: a closed, reserved set of compiler-known functions with
+    pub(crate) fn register_intrinsics(&mut self) {
+// Intrinsics: a closed, reserved set of compiler-known functions with
         // direct backend mappings (`SINTAXE.md`). Everything else belongs
         // to the explicitly imported standard library in `stdlib/std.loi`.
         //
@@ -99,105 +99,10 @@ impl Checker {
                 sig.allocates = true;
             }
         }
+    }
 
-        for item in &program.items {
-            match item {
-                Item::Import(_) => {}
-                Item::Opaque(decl) => {
-                    if is_intrinsic_name(&decl.name) {
-                        self.error_use_instead(
-                            decl.span,
-                            format!("intrinsic '{}' cannot be redeclared", decl.name),
-                            format!("a different name like my_{}", decl.name),
-                        );
-                    } else if self.opaques.contains(&decl.name)
-                        || self.interfaces.contains_key(&decl.name)
-                        || self.marks.contains_key(&decl.name)
-                        || self.choices.contains_key(&decl.name)
-                        || self.functions.contains_key(&decl.name)
-                        || self.global_names.contains(&decl.name)
-                    {
-                        self.error(decl.span, format!("duplicate type '{}'", decl.name));
-                    } else {
-                        self.opaques.insert(decl.name.clone());
-                    }
-                }
-                Item::Global(decl) => {
-                    if is_intrinsic_name(&decl.name) {
-                        self.error_use_instead(
-                            decl.span,
-                            format!("intrinsic '{}' cannot be redeclared", decl.name),
-                            format!("a different name like my_{}", decl.name),
-                        );
-                        continue;
-                    }
-                    if self.opaques.contains(&decl.name) {
-                        self.error(
-                            decl.span,
-                            format!(
-                                "global '{}' conflicts with an opaque type of the same name",
-                                decl.name
-                            ),
-                        );
-                    }
-                    if self.marks.contains_key(&decl.name) || self.choices.contains_key(&decl.name)
-                    {
-                        self.error(
-                            decl.span,
-                            format!(
-                                "global '{}' conflicts with a type of the same name",
-                                decl.name
-                            ),
-                        );
-                    }
-                    if !self.global_names.insert(decl.name.clone()) {
-                        self.error(decl.span, format!("duplicate global '{}'", decl.name));
-                    }
-                    if self.functions.contains_key(&decl.name) {
-                        self.error(
-                            decl.span,
-                            format!(
-                                "global '{}' conflicts with a function of the same name",
-                                decl.name
-                            ),
-                        );
-                    }
-                }
-                Item::Interface(decl) => {
-                    if is_intrinsic_name(&decl.name) {
-                        self.error_use_instead(
-                            decl.span,
-                            format!("intrinsic '{}' cannot be redeclared", decl.name),
-                            format!("a different name like my_{}", decl.name),
-                        );
-                    } else if self.interfaces.contains_key(&decl.name) {
-                        self.error(decl.span, format!("duplicate shape '{}'", decl.name));
-                    } else if self.opaques.contains(&decl.name)
-                        || self.marks.contains_key(&decl.name)
-                        || self.choices.contains_key(&decl.name)
-                        || self.functions.contains_key(&decl.name)
-                        || self.global_names.contains(&decl.name)
-                    {
-                        self.error(decl.span, format!("duplicate type '{}'", decl.name));
-                    } else {
-                        self.interfaces.insert(
-                            decl.name.clone(),
-                            InterfaceInfo {
-                                span: decl.span,
-                                fields: Vec::new(),
-                                field_index: HashMap::new(),
-                            },
-                        );
-                    }
-                }
-                Item::Mark(decl) => {
-                    self.register_sum_type_name(&decl.name, decl.span, "mark");
-                }
-                Item::Choice(decl) => {
-                    self.register_sum_type_name(&decl.name, decl.span, "choice");
-                }
-                Item::Function(decl) => {
-                    if is_intrinsic_name(&decl.name) {
+    pub(crate) fn collect_function_name(&mut self, decl: &FunctionDecl) {
+if is_intrinsic_name(&decl.name) {
                         self.error_use_instead(
                             decl.span,
                             format!("intrinsic '{}' cannot be redeclared", decl.name),
@@ -248,9 +153,119 @@ impl Checker {
                             },
                         );
                     }
+    }
+
+    pub(crate) fn collect_global_name(&mut self, decl: &GlobalDecl) {
+if is_intrinsic_name(&decl.name) {
+                        self.error_use_instead(
+                            decl.span,
+                            format!("intrinsic '{}' cannot be redeclared", decl.name),
+                            format!("a different name like my_{}", decl.name),
+                        );
+                        return;
+                    }
+                    if self.opaques.contains(&decl.name) {
+                        self.error(
+                            decl.span,
+                            format!(
+                                "global '{}' conflicts with an opaque type of the same name",
+                                decl.name
+                            ),
+                        );
+                    }
+                    if self.marks.contains_key(&decl.name) || self.choices.contains_key(&decl.name)
+                    {
+                        self.error(
+                            decl.span,
+                            format!(
+                                "global '{}' conflicts with a type of the same name",
+                                decl.name
+                            ),
+                        );
+                    }
+                    if !self.global_names.insert(decl.name.clone()) {
+                        self.error(decl.span, format!("duplicate global '{}'", decl.name));
+                    }
+                    if self.functions.contains_key(&decl.name) {
+                        self.error(
+                            decl.span,
+                            format!(
+                                "global '{}' conflicts with a function of the same name",
+                                decl.name
+                            ),
+                        );
+                    }
+    }
+
+    pub(crate) fn collect_item_name(&mut self, item: &Item) {
+        match item {
+
+                Item::Import(_) => {}
+                Item::Opaque(decl) => {
+                    if is_intrinsic_name(&decl.name) {
+                        self.error_use_instead(
+                            decl.span,
+                            format!("intrinsic '{}' cannot be redeclared", decl.name),
+                            format!("a different name like my_{}", decl.name),
+                        );
+                    } else if self.opaques.contains(&decl.name)
+                        || self.interfaces.contains_key(&decl.name)
+                        || self.marks.contains_key(&decl.name)
+                        || self.choices.contains_key(&decl.name)
+                        || self.functions.contains_key(&decl.name)
+                        || self.global_names.contains(&decl.name)
+                    {
+                        self.error(decl.span, format!("duplicate type '{}'", decl.name));
+                    } else {
+                        self.opaques.insert(decl.name.clone());
+                    }
                 }
-            }
+                Item::Global(decl) => self.collect_global_name(decl),
+                Item::Interface(decl) => {
+                    if is_intrinsic_name(&decl.name) {
+                        self.error_use_instead(
+                            decl.span,
+                            format!("intrinsic '{}' cannot be redeclared", decl.name),
+                            format!("a different name like my_{}", decl.name),
+                        );
+                    } else if self.interfaces.contains_key(&decl.name) {
+                        self.error(decl.span, format!("duplicate shape '{}'", decl.name));
+                    } else if self.opaques.contains(&decl.name)
+                        || self.marks.contains_key(&decl.name)
+                        || self.choices.contains_key(&decl.name)
+                        || self.functions.contains_key(&decl.name)
+                        || self.global_names.contains(&decl.name)
+                    {
+                        self.error(decl.span, format!("duplicate type '{}'", decl.name));
+                    } else {
+                        self.interfaces.insert(
+                            decl.name.clone(),
+                            InterfaceInfo {
+                                span: decl.span,
+                                fields: Vec::new(),
+                                field_index: HashMap::new(),
+                            },
+                        );
+                    }
+                }
+                Item::Mark(decl) => {
+                    self.register_sum_type_name(&decl.name, decl.span, "mark");
+                }
+                Item::Choice(decl) => {
+                    self.register_sum_type_name(&decl.name, decl.span, "choice");
+                }
+                Item::Function(decl) => self.collect_function_name(decl),
+
         }
+    }
+
+    pub(crate) fn collect_names(&mut self, program: &Program) {
+        self.register_intrinsics();
+
+        for item in &program.items {
+            self.collect_item_name(item);
+        }
+
     }
 
     /// Register a `mark` or `choice` name during `collect_names`. Variant

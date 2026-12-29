@@ -226,6 +226,95 @@ impl Checker {
         color.insert(name.to_string(), 2);
     }
 
+    pub(crate) fn resolve_one_param(
+        &mut self,
+        decl: &FunctionDecl,
+        param: &Param,
+        seen: &mut HashSet<String>,
+    ) -> Option<ParamSig> {
+        let ty = self.resolve_type(&param.ty);
+        if matches!(ty, Ty::Callback(_)) && param.direction != Direction::In {
+            self.error(
+                param.span,
+                format!(
+                    "callback parameter '{}' must use '<-'; callbacks are input-only",
+                    param.name
+                ),
+            );
+        }
+        if param.variadic {
+            if param.direction != Direction::In {
+                self.error(
+                    param.span,
+                    format!(
+                        "variadic parameter '{}' must use '...', not a direction",
+                        param.name
+                    ),
+                );
+            }
+            if decl.external {
+                self.error(
+                    param.span,
+                    format!(
+                        "extern flow '{}' cannot have a variadic parameter",
+                        decl.name
+                    ),
+                );
+            }
+            let scalar = ty.is_numeric()
+                || matches!(ty, Ty::Bool | Ty::CStr | Ty::Opaque(_) | Ty::Error);
+            if !scalar {
+                self.error(
+                    param.span,
+                    format!(
+                        "variadic parameter '{}' must have a scalar or cstr element type, found {ty}",
+                        param.name
+                    ),
+                );
+            }
+        }
+        if !seen.insert(param.name.clone()) {
+            self.error(
+                param.span,
+                format!(
+                    "duplicate parameter '{}' in function '{}'",
+                    param.name, decl.name
+                ),
+            );
+            return None;
+        }
+        // Validate `c_pass: "data"`: only on extern flow slice params.
+        if let Some(ref mode) = param.c_pass {
+            if mode != "data" {
+                self.error(
+                    param.span,
+                    format!("unknown c_pass value '{mode}'; expected 'data'"),
+                );
+            } else if !decl.external {
+                self.error(
+                    param.span,
+                    "'c_pass: \"data\"' is only valid on extern flow parameters",
+                );
+            } else if !matches!(ty, Ty::Slice(_)) {
+                self.error(
+                    param.span,
+                    "'c_pass: \"data\"' is only valid on slice parameters",
+                );
+            }
+        }
+        Some(ParamSig {
+            name: param.name.clone(),
+            direction: param.direction,
+            ty: if param.variadic {
+                Ty::Slice(Box::new(ty))
+            } else {
+                ty
+            },
+            variadic: param.variadic,
+            c_pass: param.c_pass.clone(),
+        })
+    }
+
     pub(crate) fn resolve_functions(&mut self, program: &Program) {
         for item in &program.items {
             let Item::Function(decl) = item else {
@@ -260,87 +349,9 @@ impl Checker {
                 );
             }
             for param in &decl.params {
-                let ty = self.resolve_type(&param.ty);
-                if matches!(ty, Ty::Callback(_)) && param.direction != Direction::In {
-                    self.error(
-                        param.span,
-                        format!(
-                            "callback parameter '{}' must use '<-'; callbacks are input-only",
-                            param.name
-                        ),
-                    );
+                if let Some(sig) = self.resolve_one_param(decl, param, &mut seen) {
+                    params.push(sig);
                 }
-                if param.variadic {
-                    if param.direction != Direction::In {
-                        self.error(
-                            param.span,
-                            format!(
-                                "variadic parameter '{}' must use '...', not a direction",
-                                param.name
-                            ),
-                        );
-                    }
-                    if decl.external {
-                        self.error(
-                            param.span,
-                            format!(
-                                "extern flow '{}' cannot have a variadic parameter",
-                                decl.name
-                            ),
-                        );
-                    }
-                    let scalar = ty.is_numeric()
-                        || matches!(ty, Ty::Bool | Ty::CStr | Ty::Opaque(_) | Ty::Error);
-                    if !scalar {
-                        self.error(
-                            param.span,
-                            format!(
-                                "variadic parameter '{}' must have a scalar or cstr element type, found {ty}",
-                                param.name
-                            ),
-                        );
-                    }
-                }
-                if !seen.insert(param.name.clone()) {
-                    self.error(
-                        param.span,
-                        format!(
-                            "duplicate parameter '{}' in function '{}'",
-                            param.name, decl.name
-                        ),
-                    );
-                    continue;
-                }
-                // Validate `c_pass: "data"`: only on extern flow slice params.
-                if let Some(ref mode) = param.c_pass {
-                    if mode != "data" {
-                        self.error(
-                            param.span,
-                            format!("unknown c_pass value '{mode}'; expected 'data'"),
-                        );
-                    } else if !decl.external {
-                        self.error(
-                            param.span,
-                            "'c_pass: \"data\"' is only valid on extern flow parameters",
-                        );
-                    } else if !matches!(ty, Ty::Slice(_)) {
-                        self.error(
-                            param.span,
-                            "'c_pass: \"data\"' is only valid on slice parameters",
-                        );
-                    }
-                }
-                params.push(ParamSig {
-                    name: param.name.clone(),
-                    direction: param.direction,
-                    ty: if param.variadic {
-                        Ty::Slice(Box::new(ty))
-                    } else {
-                        ty
-                    },
-                    variadic: param.variadic,
-                    c_pass: param.c_pass.clone(),
-                });
             }
 
             let return_type = match &decl.return_type {

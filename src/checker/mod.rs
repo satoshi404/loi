@@ -15,6 +15,11 @@
 
 mod api;
 mod attributes;
+mod call_checks;
+mod literals;
+mod call_args;
+mod paths;
+mod calls;
 mod bodies;
 mod effects;
 mod expressions;
@@ -26,11 +31,13 @@ mod regions;
 mod resolve;
 mod resources;
 mod scope;
+mod statements;
 mod state;
 
 pub use api::*;
 pub use effects::intrinsic_names;
 pub(crate) use effects::*;
+pub(crate) use paths::*;
 pub(crate) use state::*;
 
 use std::collections::{BTreeSet, HashMap, HashSet};

@@ -47,6 +47,56 @@ impl Checker {
     /// the prepass; during body checking it is empty and `self.lookup` resolves
     /// every name. Unknown expressions resolve to `Ty::Error`, which is never
     /// reported as containing a slice, so this helper stays diagnostic-free.
+    pub(crate) fn scan_call_ty(
+        &self,
+        callee: &Expr,
+        type_args: &[Type],
+        args: &[CallArg],
+        locals: &HashMap<String, Ty>,
+    ) -> Ty {
+        match &callee.kind {
+            ExprKind::Ident(name) if name == "addr_of" => args
+                .first()
+                .map(|arg| {
+                    Ty::Ptr(Box::new(self.scan_expr_ty(&arg.value, locals).concretize()))
+                })
+                .unwrap_or(Ty::Error),
+            ExprKind::Ident(name) if name == "deref" => args
+                .first()
+                .map(|arg| match self.scan_expr_ty(&arg.value, locals) {
+                    Ty::Ptr(inner) => *inner,
+                    _ => Ty::Error,
+                })
+                .unwrap_or(Ty::Error),
+            ExprKind::Ident(name) if name == "ptr_offset" => args
+                .first()
+                .map(|arg| self.scan_expr_ty(&arg.value, locals))
+                .unwrap_or(Ty::Error),
+            ExprKind::Ident(name) if name == "ptr_is_null" => Ty::Bool,
+            ExprKind::Ident(name) if name == "ptr_null" => type_args
+                .first()
+                .map(|ty| Ty::Ptr(Box::new(self.resolve_type_pure(ty))))
+                .unwrap_or(Ty::Error),
+            ExprKind::Ident(name) if name == "zeroed" => type_args
+                .first()
+                .map(|ty| self.resolve_type_pure(ty))
+                .unwrap_or(Ty::Error),
+            ExprKind::Ident(name) => {
+                if matches!(name.as_str(), "format" | "fmt::") {
+                    Ty::Slice(Box::new(Ty::U8))
+                } else if name == "printf" {
+                    Ty::Void
+                } else {
+                    self.functions
+                        .get(name)
+                        .map(|signature| signature.return_type.clone())
+                        .unwrap_or(Ty::Error)
+                }
+            }
+            _ => Ty::Error,
+        }
+    }
+
     pub(crate) fn scan_expr_ty(&self, expr: &Expr, locals: &HashMap<String, Ty>) -> Ty {
         match &expr.kind {
             ExprKind::GenericType { .. } => Ty::Error,
@@ -86,47 +136,7 @@ impl Checker {
                 callee,
                 type_args,
                 args,
-            } => match &callee.kind {
-                ExprKind::Ident(name) if name == "addr_of" => args
-                    .first()
-                    .map(|arg| {
-                        Ty::Ptr(Box::new(self.scan_expr_ty(&arg.value, locals).concretize()))
-                    })
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "deref" => args
-                    .first()
-                    .map(|arg| match self.scan_expr_ty(&arg.value, locals) {
-                        Ty::Ptr(inner) => *inner,
-                        _ => Ty::Error,
-                    })
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "ptr_offset" => args
-                    .first()
-                    .map(|arg| self.scan_expr_ty(&arg.value, locals))
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "ptr_is_null" => Ty::Bool,
-                ExprKind::Ident(name) if name == "ptr_null" => type_args
-                    .first()
-                    .map(|ty| Ty::Ptr(Box::new(self.resolve_type_pure(ty))))
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "zeroed" => type_args
-                    .first()
-                    .map(|ty| self.resolve_type_pure(ty))
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) => {
-                    if matches!(name.as_str(), "format" | "fmt::") {
-                        Ty::Slice(Box::new(Ty::U8))
-                    } else if name == "printf" {
-                        Ty::Void
-                    } else {
-                        self.functions
-                            .get(name)
-                            .map(|signature| signature.return_type.clone())
-                            .unwrap_or(Ty::Error)
-                    }
-                }
-                _ => Ty::Error,
-            },
+            } => self.scan_call_ty(callee, type_args, args, locals),
             ExprKind::SliceLiteral {
                 element_type,
                 elements,
