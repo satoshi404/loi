@@ -51,6 +51,10 @@ do_clippy() {
     cargo clippy --all-targets -- -D warnings
 }
 
+do_raiz() {
+    bash .opencode/skills/projeto-limpo/verificar-raiz.sh
+}
+
 do_ratchet() {
     bash tools/verificar_catraca.sh
 }
@@ -149,7 +153,7 @@ do_differential() {
 }
 
 case "$TARGET" in
-    all | tool-inventory | fmt | clippy | ratchet | tests | goldens | msrv | examples | sync | bindings | diff-check | c11-strict | sanitizers | runtime | contracts | fuzz-smoke | differential) ;;
+    all | tool-inventory | fmt | clippy | raiz | ratchet | tests | goldens | msrv | examples | sync | bindings | diff-check | c11-strict | sanitizers | runtime | contracts | fuzz-smoke | differential) ;;
     *)
         printf 'unknown step: %s\n' "$TARGET" >&2
         exit 2
@@ -159,6 +163,7 @@ esac
 run_step tool-inventory do_tool_inventory
 run_step fmt do_fmt
 run_step clippy do_clippy
+run_step raiz do_raiz
 run_step ratchet do_ratchet
 run_step tests do_tests
 run_step goldens do_goldens
