@@ -57,6 +57,7 @@ do_raiz() {
 
 do_ratchet() {
     bash tools/verificar_catraca.sh
+    python3 tools/verificar_catraca_funcoes.py
 }
 
 do_tests() {

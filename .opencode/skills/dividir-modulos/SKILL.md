@@ -5,8 +5,8 @@ description: Divide arquivos acima de 800 linhas e funções acima de 100 linhas
 
 # dividir-modulos
 
-Arquivo acima de **800 linhas** ou função acima de **100 linhas** deve ser
-dividido por responsabilidade. Não é regra de estilo: é limite de manutenção.
+Limites de **800 linhas** por arquivo e **100 linhas** por função: `bash tools/verificar_catraca.sh`
+e `python3 tools/verificar_catraca_funcoes.py` (passo `ratchet` de `tools/ci.sh`).
 
 ## Como dividir
 
@@ -43,12 +43,4 @@ argumentos e a chamada do driver.
 
 ## Verificação
 
-O script abaixo lista arquivos acima de 800 linhas e funções acima de 100
-linhas (heurística por chaves). Use como guia, não como substituto da revisão.
-
-```sh
-bash .opencode/skills/dividir-modulos/verificar-limites.sh
-```
-
-O comando sai com código 1 se encontrar violação. Não enfraqueça o limite nem
-adicione exceções sem registrar a decisão.
+Não enfraqueça o limite nem adicione exceções sem registrar a decisão.

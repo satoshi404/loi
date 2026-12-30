@@ -52,8 +52,8 @@ compilador, o backend C11 de referência e a biblioteca padrão.
 
 ## Modularização
 
-- Arquivo acima de 800 linhas ou função acima de 100 linhas deve ser dividido
-  por responsabilidade. Detalhes na skill `dividir-modulos`.
+- Limites de 800 linhas por arquivo e 100 linhas por função: `tools/verificar_catraca.sh` e
+  `python3 tools/verificar_catraca_funcoes.py` (passo `ratchet` de `tools/ci.sh`).
 - Um diretório por responsabilidade; `mod.rs` só declarações e API pública.
 - Testes unitários em arquivo próprio ao lado do código.
 - Um conceito tem um único dono. Estenda o módulo dono; não copie a lógica.
