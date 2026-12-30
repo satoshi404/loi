@@ -27,6 +27,12 @@ use crate::const_eval::ConstValue;
 use crate::ir::*;
 use crate::types::{self, CallbackSig, ComparisonEnv, Ty};
 
+pub(crate) mod intrinsic;
+
+pub(crate) mod expr;
+
+pub(crate) mod stmt;
+
 /// A failure that prevents C emission.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodegenError {
@@ -290,6 +296,108 @@ fn c_function_attributes(decl: &FunctionDecl) -> String {
 /// Reject two resolved Loi names that would produce the same C identifier.
 /// Qualified names are sanitized for C, so a user declaration such as
 /// `a__helper` could otherwise collide with `a::helper`.
+fn function_symbol(decl: &FunctionDecl) -> (String, bool) {
+    let exported = crate::attributes::export_name(&decl.attributes);
+    let explicit_link =
+    exported.is_some() || (decl.external && decl.link_name.is_some());
+    let symbol = if decl.name == "main" {
+    "main".to_string()
+    } else if let Some(exported) = exported {
+    exported
+    } else if decl.external {
+    decl.link_name
+    .clone()
+    .unwrap_or_else(|| c_symbol(&decl.name))
+    } else {
+    format!("loi_fn_{}", c_symbol(&decl.name))
+    };
+    (symbol, explicit_link)
+}
+
+
+fn init_intrinsic_return_types(map: &mut std::collections::HashMap<String, Ty>) {
+    map.insert("print".to_string(), Ty::Void);
+    map.insert("eprint".to_string(), Ty::Void);
+    map.insert("panic".to_string(), Ty::Void);
+    map.insert("sqrt".to_string(), Ty::F64);
+    map.insert("floor".to_string(), Ty::F64);
+    map.insert("ceil".to_string(), Ty::F64);
+    map.insert("pow".to_string(), Ty::F64);
+    map.insert("fabs".to_string(), Ty::F64);
+    map.insert("fmod".to_string(), Ty::F64);
+    map.insert("len".to_string(), Ty::U64);
+    map.insert("assert_eq".to_string(), Ty::I32);
+    map.insert("callback".to_string(), Ty::Callback(CallbackSig::fixed()));
+    map.insert("read_file".to_string(), Ty::Slice(Box::new(Ty::U8)));
+    map.insert("read_stdin".to_string(), Ty::Slice(Box::new(Ty::U8)));
+    map.insert("read_line".to_string(), Ty::Slice(Box::new(Ty::U8)));
+    map.insert("write_file".to_string(), Ty::Bool);
+    map.insert("print_int".to_string(), Ty::Void);
+    map.insert("print_float".to_string(), Ty::Void);
+    map.insert("printf".to_string(), Ty::Void);
+    map.insert("clock_time".to_string(), Ty::I64);
+    map.insert("sleep_ms".to_string(), Ty::Void);
+    let bytes = Ty::Slice(Box::new(Ty::U8));
+    map.insert("format".to_string(), bytes.clone());
+    map.insert("fmt::".to_string(), bytes);
+}
+
+
+fn register_program_items<'a>(
+    program: &'a Program,
+    interfaces: &mut HashMap<String, &'a InterfaceDecl>,
+    marks: &mut HashMap<String, &'a MarkDecl>,
+    choices: &mut HashMap<String, &'a ChoiceDecl>,
+    opaques: &mut HashSet<String>,
+    functions: &mut HashMap<String, &'a FunctionDecl>,
+    globals: &mut HashMap<String, &'a GlobalDecl>,
+    interface_order: &mut Vec<String>,
+    mark_order: &mut Vec<String>,
+    choice_order: &mut Vec<String>,
+    global_order: &mut Vec<String>,
+    function_order: &mut Vec<String>,
+) {
+for item in &program.items {
+    match item {
+        Item::Import(_) => {}
+        Item::Interface(decl) => {
+            if !interfaces.contains_key(&decl.name) {
+                interfaces.insert(decl.name.clone(), decl);
+                interface_order.push(decl.name.clone());
+            }
+        }
+        Item::Mark(decl) => {
+            if !marks.contains_key(&decl.name) {
+                marks.insert(decl.name.clone(), decl);
+                mark_order.push(decl.name.clone());
+            }
+        }
+        Item::Choice(decl) => {
+            if !choices.contains_key(&decl.name) {
+                choices.insert(decl.name.clone(), decl);
+                choice_order.push(decl.name.clone());
+            }
+        }
+        Item::Opaque(decl) => {
+            opaques.insert(decl.name.clone());
+        }
+        Item::Global(decl) => {
+            if !globals.contains_key(&decl.name) {
+                globals.insert(decl.name.clone(), decl);
+                global_order.push(decl.name.clone());
+            }
+        }
+        Item::Function(decl) => {
+            if !functions.contains_key(&decl.name) {
+                functions.insert(decl.name.clone(), decl);
+                function_order.push(decl.name.clone());
+            }
+        }
+    }
+}
+}
+
+
 fn validate_c_symbols(program: &Program) -> Result<(), CodegenError> {
     #[derive(Clone)]
     enum Claim {
@@ -383,20 +491,7 @@ fn validate_c_symbols(program: &Program) -> Result<(), CodegenError> {
                 )?;
             }
             Item::Function(decl) => {
-                let exported = crate::attributes::export_name(&decl.attributes);
-                let explicit_link =
-                    exported.is_some() || (decl.external && decl.link_name.is_some());
-                let symbol = if decl.name == "main" {
-                    "main".to_string()
-                } else if let Some(exported) = exported {
-                    exported
-                } else if decl.external {
-                    decl.link_name
-                        .clone()
-                        .unwrap_or_else(|| c_symbol(&decl.name))
-                } else {
-                    format!("loi_fn_{}", c_symbol(&decl.name))
-                };
+                let (symbol, explicit_link) = function_symbol(decl);
                 claim(&mut seen, symbol, &decl.name, explicit_link)?;
             }
         }
@@ -1364,69 +1459,22 @@ impl<'a> Generator<'a> {
 
         // Intrinsics map to C library calls; they are not user functions and
         // have no AST declaration, so their signatures are tracked separately.
-        intrinsic_return_ty.insert("print".to_string(), Ty::Void);
-        intrinsic_return_ty.insert("eprint".to_string(), Ty::Void);
-        intrinsic_return_ty.insert("panic".to_string(), Ty::Void);
-        intrinsic_return_ty.insert("sqrt".to_string(), Ty::F64);
-        intrinsic_return_ty.insert("floor".to_string(), Ty::F64);
-        intrinsic_return_ty.insert("ceil".to_string(), Ty::F64);
-        intrinsic_return_ty.insert("pow".to_string(), Ty::F64);
-        intrinsic_return_ty.insert("fabs".to_string(), Ty::F64);
-        intrinsic_return_ty.insert("fmod".to_string(), Ty::F64);
-        intrinsic_return_ty.insert("len".to_string(), Ty::U64);
-        intrinsic_return_ty.insert("assert_eq".to_string(), Ty::I32);
-        intrinsic_return_ty.insert("callback".to_string(), Ty::Callback(CallbackSig::fixed()));
-        intrinsic_return_ty.insert("read_file".to_string(), Ty::Slice(Box::new(Ty::U8)));
-        intrinsic_return_ty.insert("read_stdin".to_string(), Ty::Slice(Box::new(Ty::U8)));
-        intrinsic_return_ty.insert("read_line".to_string(), Ty::Slice(Box::new(Ty::U8)));
-        intrinsic_return_ty.insert("write_file".to_string(), Ty::Bool);
-        intrinsic_return_ty.insert("print_int".to_string(), Ty::Void);
-        intrinsic_return_ty.insert("print_float".to_string(), Ty::Void);
-        intrinsic_return_ty.insert("printf".to_string(), Ty::Void);
-        intrinsic_return_ty.insert("clock_time".to_string(), Ty::I64);
-        intrinsic_return_ty.insert("sleep_ms".to_string(), Ty::Void);
-        let bytes = Ty::Slice(Box::new(Ty::U8));
-        intrinsic_return_ty.insert("format".to_string(), bytes.clone());
-        intrinsic_return_ty.insert("fmt::".to_string(), bytes);
+        init_intrinsic_return_types(&mut intrinsic_return_ty);
 
-        for item in &program.items {
-            match item {
-                Item::Import(_) => {}
-                Item::Interface(decl) => {
-                    if !interfaces.contains_key(&decl.name) {
-                        interfaces.insert(decl.name.clone(), decl);
-                        interface_order.push(decl.name.clone());
-                    }
-                }
-                Item::Mark(decl) => {
-                    if !marks.contains_key(&decl.name) {
-                        marks.insert(decl.name.clone(), decl);
-                        mark_order.push(decl.name.clone());
-                    }
-                }
-                Item::Choice(decl) => {
-                    if !choices.contains_key(&decl.name) {
-                        choices.insert(decl.name.clone(), decl);
-                        choice_order.push(decl.name.clone());
-                    }
-                }
-                Item::Opaque(decl) => {
-                    opaques.insert(decl.name.clone());
-                }
-                Item::Global(decl) => {
-                    if !globals.contains_key(&decl.name) {
-                        globals.insert(decl.name.clone(), decl);
-                        global_order.push(decl.name.clone());
-                    }
-                }
-                Item::Function(decl) => {
-                    if !functions.contains_key(&decl.name) {
-                        functions.insert(decl.name.clone(), decl);
-                        function_order.push(decl.name.clone());
-                    }
-                }
-            }
-        }
+        register_program_items(
+            program,
+            &mut interfaces,
+            &mut marks,
+            &mut choices,
+            &mut opaques,
+            &mut functions,
+            &mut globals,
+            &mut interface_order,
+            &mut mark_order,
+            &mut choice_order,
+            &mut global_order,
+            &mut function_order,
+        );
 
         let mut strings = HashMap::new();
         let mut string_order = Vec::new();
@@ -3797,451 +3845,6 @@ impl<'a> Generator<'a> {
         self.scopes.pop();
     }
 
-    fn gen_stmt(&mut self, statement: &Stmt) {
-        match &statement.kind {
-            StmtKind::Let {
-                name, ty, value, ..
-            } => {
-                let declared = ty.as_ref().map(|ty| self.resolve_type(ty));
-                let value_ty = value.as_ref().map(|value| self.ty_of(value));
-                let resolved = match (declared, value_ty) {
-                    (Some(declared), _) => declared,
-                    (None, Some(value_ty)) => value_ty.concretize(),
-                    (None, None) => Ty::Error,
-                };
-                let initializer = value
-                    .as_ref()
-                    .map(|value| self.gen_coerced_expr(value, &resolved));
-                let c_type = self.c_type(&resolved);
-                let c_name = self.c_local(name);
-                match initializer {
-                    Some(value) => self.emit(format!("{c_type} {c_name} = {value};")),
-                    None => self.emit(format!("{c_type} {c_name};")),
-                }
-                self.declare_var(name, resolved, Repr::Value);
-            }
-            StmtKind::Assign { target, op, value } => {
-                let target_ty = self.ty_of(target);
-                // A slice's `len` is a writable field, but the raw store must
-                // go through a runtime capacity check. Keep the base place so
-                // the checked setter can receive its address.
-                let slice_len_base = match &target.kind {
-                    ExprKind::Member { base, field }
-                        if field == "len" && matches!(self.ty_of(base), Ty::Slice(_)) =>
-                    {
-                        Some(base.as_ref())
-                    }
-                    _ => None,
-                };
-                let place_expr = slice_len_base.unwrap_or(target);
-                let (target_steps, base_place) = self.gen_place(place_expr);
-                let len_place = if slice_len_base.is_some() {
-                    format!("{base_place}.len")
-                } else {
-                    base_place.clone()
-                };
-                for step in target_steps {
-                    self.emit(format!("{step};"));
-                }
-                let (value_steps, value) = self.ordered_expr(value, Some(&target_ty), false);
-
-                // A compound assignment reads its left operand. Snapshot that
-                // value before an effectful right operand can change it.
-                let mut lhs_expr = len_place.clone();
-                if !matches!(op, AssignOp::Assign)
-                    && !value_steps.is_empty()
-                    && !matches!(target_ty, Ty::Void | Ty::Error)
-                {
-                    let lhs_temp = self.declare_temp(&target_ty, "lhs");
-                    self.emit(format!("{lhs_temp} = {len_place};"));
-                    lhs_expr = lhs_temp;
-                }
-                for step in value_steps {
-                    self.emit(format!("{step};"));
-                }
-
-                if matches!(op, AssignOp::Assign) {
-                    if slice_len_base.is_some() {
-                        self.emit(format!(
-                            "loi_set_len(&{base_place}, {value}, {}, {});",
-                            statement.span.line, statement.span.column
-                        ));
-                    } else {
-                        self.emit(format!("{len_place} = {value};"));
-                    }
-                } else {
-                    let result_ty = target_ty.concretize();
-                    let call = match op {
-                        AssignOp::Add
-                        | AssignOp::Sub
-                        | AssignOp::Mul
-                        | AssignOp::Div
-                        | AssignOp::Mod => {
-                            let (helper, operator) = match op {
-                                AssignOp::Add => ("add", "+"),
-                                AssignOp::Sub => ("sub", "-"),
-                                AssignOp::Mul => ("mul", "*"),
-                                AssignOp::Div => ("div", "/"),
-                                AssignOp::Mod => ("rem", "%"),
-                                _ => unreachable!(),
-                            };
-                            match integer_suffix(&result_ty) {
-                                Some(suffix)
-                                    if matches!(op, AssignOp::Div | AssignOp::Mod)
-                                        || (is_signed_integer(&result_ty)
-                                            && self.checked_arithmetic) =>
-                                {
-                                    format!(
-                                        "loi_{helper}_{suffix}({lhs_expr}, {value}, {}, {})",
-                                        statement.span.line, statement.span.column
-                                    )
-                                }
-                                Some(_) => {
-                                    let c_type = self.c_type(&result_ty);
-                                    if is_signed_integer(&result_ty) {
-                                        let unsigned_type = match &result_ty {
-                                            Ty::I8 => "uint8_t",
-                                            Ty::I16 => "uint16_t",
-                                            Ty::I32 => "uint32_t",
-                                            Ty::I64 => "uint64_t",
-                                            _ => "uint64_t",
-                                        };
-                                        format!(
-                                            "(({c_type})((({unsigned_type})({lhs_expr})) {operator} (({unsigned_type})({value}))))"
-                                        )
-                                    } else {
-                                        format!("(({c_type})(({lhs_expr}) {operator} ({value})))")
-                                    }
-                                }
-                                None => format!("({lhs_expr} {operator} {value})"),
-                            }
-                        }
-                        AssignOp::Shl | AssignOp::Shr => {
-                            let helper = if matches!(op, AssignOp::Shl) {
-                                "shl"
-                            } else {
-                                "shr"
-                            };
-                            match integer_suffix(&result_ty) {
-                                Some(suffix) => format!(
-                                    "loi_{helper}_{suffix}({lhs_expr}, {value}, {}, {})",
-                                    statement.span.line, statement.span.column
-                                ),
-                                None => format!("({lhs_expr} {helper} {value})"),
-                            }
-                        }
-                        AssignOp::BitAnd | AssignOp::BitOr | AssignOp::BitXor => {
-                            let operator = match op {
-                                AssignOp::BitAnd => "&",
-                                AssignOp::BitOr => "|",
-                                AssignOp::BitXor => "^",
-                                _ => unreachable!(),
-                            };
-                            let c_type = self.c_type(&result_ty);
-                            format!("(({c_type})(({lhs_expr}) {operator} ({value})))")
-                        }
-                        AssignOp::Assign => unreachable!(),
-                    };
-                    if slice_len_base.is_some() {
-                        self.emit(format!(
-                            "loi_set_len(&{base_place}, {call}, {}, {});",
-                            statement.span.line, statement.span.column
-                        ));
-                    } else {
-                        self.emit(format!("{len_place} = {call};"));
-                    }
-                }
-            }
-            StmtKind::Expr(expr) => {
-                if let ExprKind::Alloc {
-                    target,
-                    element_type,
-                    count,
-                } = &expr.kind
-                {
-                    self.gen_alloc(expr.span, target, element_type, count);
-                } else {
-                    let value = self.gen_expr(expr);
-                    self.emit(format!("(void)({value});"));
-                }
-            }
-            StmtKind::If {
-                condition,
-                then_block,
-                else_branch,
-            } => {
-                let condition = self.gen_expr(condition);
-                self.emit(format!("if ({condition})"));
-                self.gen_block(then_block);
-                if let Some(else_branch) = else_branch {
-                    match else_branch {
-                        ElseBranch::Block(block) => {
-                            self.emit("else");
-                            self.gen_block(block);
-                        }
-                        ElseBranch::If(inner) => {
-                            // A nested `if` may declare sequencing temporaries
-                            // for its condition, so it needs an `else` block.
-                            self.emit("else {");
-                            self.depth += 1;
-                            self.gen_stmt(inner);
-                            self.depth -= 1;
-                            self.emit("}");
-                        }
-                    }
-                }
-            }
-            StmtKind::While { condition, body } => {
-                let condition = self.gen_expr(condition);
-                self.emit(format!("while ({condition})"));
-                self.loop_bases.push(self.protect_saves.len());
-                self.guard_bases.push(self.guard_cleanups.len());
-                self.gen_block(body);
-                self.loop_bases.pop();
-                self.guard_bases.pop();
-            }
-            StmtKind::ForRange {
-                variable,
-                start,
-                end,
-                body,
-            } => {
-                let start_ty = self.ty_of(start);
-                let end_ty = self.ty_of(end);
-                let loop_ty = types::common_numeric(&start_ty, &end_ty)
-                    .filter(Ty::is_integer)
-                    .map(|ty| ty.concretize())
-                    .unwrap_or(Ty::I64);
-                // `int64_t` covers every integer width except u64 values above
-                // i64::MAX, which need an unsigned induction variable.
-                let index_c = if loop_ty == Ty::U64 {
-                    "uint64_t"
-                } else {
-                    "int64_t"
-                };
-                self.emit_open("");
-                // Evaluate `start` before `end`. A pure start stays inline in
-                // the loop header; only an effectful start needs a snapshot.
-                let (start_steps, start_value) = self.ordered_expr(start, None, false);
-                for step in start_steps {
-                    self.emit(format!("{step};"));
-                }
-                let end = self.gen_expr(end);
-                let end_temp = self.fresh("end");
-                self.emit(format!("{index_c} {end_temp} = ({index_c})({end});"));
-
-                let c_var = if variable.as_str() == "_" {
-                    self.fresh("index")
-                } else {
-                    self.c_local(variable)
-                };
-                self.emit(format!(
-                    "for ({index_c} {c_var} = ({index_c})({start_value}); {c_var} < {end_temp}; {c_var}++) {{"
-                ));
-                self.depth += 1;
-                self.scopes.push(HashMap::new());
-                if variable.as_str() != "_" {
-                    self.declare_var(variable, loop_ty, Repr::Value);
-                }
-                self.loop_bases.push(self.protect_saves.len());
-                self.guard_bases.push(self.guard_cleanups.len());
-                for statement in &body.statements {
-                    self.gen_stmt(statement);
-                }
-                self.loop_bases.pop();
-                self.guard_bases.pop();
-                self.scopes.pop();
-                self.depth -= 1;
-                self.emit("}");
-                self.emit_close();
-            }
-            StmtKind::ForEach {
-                index,
-                direction,
-                variable,
-                iterable,
-                body,
-            } => {
-                let iterable_ty = self.ty_of(iterable);
-                let element_ty = match iterable_ty {
-                    Ty::Slice(element) => *element,
-                    _ => Ty::Error,
-                };
-                let iterable = self.gen_expr(iterable);
-                let slice_temp = self.fresh("slice");
-                let index_temp = match index {
-                    Some(name) if name != "_" => self.c_local(name),
-                    _ => self.fresh("index"),
-                };
-                let element_c = self.c_type(&element_ty);
-
-                self.emit_open("");
-                self.emit(format!("LoiSlice {slice_temp} = {iterable};"));
-                self.emit(format!(
-                    "for (uint64_t {index_temp} = 0; {index_temp} < {slice_temp}.len; {index_temp}++) {{"
-                ));
-                self.depth += 1;
-                self.scopes.push(HashMap::new());
-                if let Some(name) = index {
-                    if name != "_" {
-                        self.declare_var(name, Ty::U64, Repr::Value);
-                    }
-                }
-                if variable.as_str() != "_" {
-                    let c_var = self.c_local(variable);
-                    if *direction == Direction::Inout {
-                        self.emit(format!(
-                            "{element_c}* {c_var} = &((({element_c}*){slice_temp}.data)[{index_temp}]);"
-                        ));
-                        self.declare_var(variable, element_ty, Repr::Pointer);
-                    } else {
-                        self.emit(format!(
-                            "{element_c} {c_var} = (({element_c}*){slice_temp}.data)[{index_temp}];"
-                        ));
-                        self.declare_var(variable, element_ty, Repr::Value);
-                    }
-                }
-                self.loop_bases.push(self.protect_saves.len());
-                self.guard_bases.push(self.guard_cleanups.len());
-                for statement in &body.statements {
-                    self.gen_stmt(statement);
-                }
-                self.loop_bases.pop();
-                self.guard_bases.pop();
-                self.scopes.pop();
-                self.depth -= 1;
-                self.emit("}");
-                self.emit_close();
-            }
-            StmtKind::Guard {
-                name,
-                ty,
-                value,
-                body,
-            } => {
-                let declared = ty.as_ref().map(|ty| self.resolve_type(ty));
-                let value_ty = self.ty_of(value);
-                let resolved = declared.unwrap_or_else(|| value_ty.concretize());
-                let release = types::release_flow_name(&resolved).unwrap_or_default();
-                let initializer = self.gen_coerced_expr(value, &resolved);
-                let c_type = self.c_type(&resolved);
-                let c_name = self.c_local(name);
-
-                // A nested C block scopes the guard local exactly as the source
-                // guard scopes its binding.
-                self.scopes.push(HashMap::new());
-                self.emit_open("");
-                self.emit(format!("{c_type} {c_name} = {initializer};"));
-                self.declare_var(name, resolved, Repr::Value);
-                self.guard_cleanups.push(GuardCleanup {
-                    name: name.clone(),
-                    release,
-                });
-                for statement in &body.statements {
-                    self.gen_stmt(statement);
-                }
-                let cleanup = self
-                    .guard_cleanups
-                    .pop()
-                    .expect("a guard pushes one cleanup");
-                self.emit(format!(
-                    "{}(&({}));",
-                    self.c_func(&cleanup.release),
-                    self.c_local(&cleanup.name)
-                ));
-                self.emit_close();
-                self.scopes.pop();
-            }
-            StmtKind::Protect(block) => {
-                self.scopes.push(HashMap::new());
-                self.emit_open("");
-                let arena_save = self.fresh("arena");
-                let cap_save = self.fresh("cap_save");
-                self.emit(format!("size_t {arena_save} = loi_arena_top;"));
-                self.emit(format!("size_t {cap_save} = loi_cap_count;"));
-                self.protect_saves.push(ProtectSave {
-                    arena: arena_save.clone(),
-                    cap: cap_save.clone(),
-                });
-                for statement in &block.statements {
-                    self.gen_stmt(statement);
-                }
-                self.protect_saves.pop();
-                self.emit(format!("loi_arena_top = {arena_save};"));
-                self.emit(format!("loi_cap_restore({cap_save});"));
-                self.emit_close();
-                self.scopes.pop();
-            }
-            StmtKind::Region(block) => {
-                // Region-based memory: allocations are not restored at the
-                // closing brace; they live until the enclosing function returns.
-                self.scopes.push(HashMap::new());
-                self.emit_open("");
-                for statement in &block.statements {
-                    self.gen_stmt(statement);
-                }
-                self.emit_close();
-                self.scopes.pop();
-            }
-            StmtKind::Unsafe(block) => {
-                self.scopes.push(HashMap::new());
-                self.emit_open("");
-                for statement in &block.statements {
-                    self.gen_stmt(statement);
-                }
-                self.emit_close();
-                self.scopes.pop();
-            }
-            StmtKind::Return(value) => {
-                let expected = self.function_return_ty(&self.current_function);
-                let value_ty = value.as_ref().map(|value| {
-                    if matches!(expected, Ty::CStr) {
-                        expected.clone()
-                    } else {
-                        self.ty_of(value)
-                    }
-                });
-                let value = value
-                    .as_ref()
-                    .map(|value| self.gen_coerced_expr(value, &expected));
-                match value {
-                    Some(value) => {
-                        let temp = self.fresh("ret");
-                        let temp_ty = value_ty.unwrap_or(Ty::Error).concretize();
-                        self.emit(format!("{} {temp} = {value};", self.c_type(&temp_ty)));
-                        self.emit_guard_releases(0);
-                        self.restore_protects(0);
-                        self.emit(format!("return {temp};"));
-                    }
-                    None => {
-                        self.emit_guard_releases(0);
-                        self.restore_protects(0);
-                        if self.current_function == "main" {
-                            self.emit("return 0;");
-                        } else {
-                            self.emit("return;");
-                        }
-                    }
-                }
-            }
-            StmtKind::Continue => {
-                let base = self.loop_bases.last().copied().unwrap_or(0);
-                let guard_base = self.guard_bases.last().copied().unwrap_or(0);
-                self.emit_guard_releases(guard_base);
-                self.restore_protects(base);
-                self.emit("continue;");
-            }
-            StmtKind::Break => {
-                let base = self.loop_bases.last().copied().unwrap_or(0);
-                let guard_base = self.guard_bases.last().copied().unwrap_or(0);
-                self.emit_guard_releases(guard_base);
-                self.restore_protects(base);
-                self.emit("break;");
-            }
-            StmtKind::Splice(_) => unreachable!("splice must be expanded before codegen"),
-        }
-    }
-
     fn gen_alloc(&mut self, span: Span, target: &Expr, element_type: &Type, count: &Expr) {
         let element_ty = self.resolve_type(element_type);
         let element_c = self.c_type(&element_ty);
@@ -4305,6 +3908,128 @@ impl<'a> Generator<'a> {
     // ------------------------------------------------------------------
     // Expressions
     // ------------------------------------------------------------------
+
+    fn ty_of_binary(&self, op: &BinaryOp, left: &Expr, right: &Expr) -> Ty {
+        match op {
+        BinaryOp::Is
+        | BinaryOp::Or
+        | BinaryOp::And
+        | BinaryOp::Eq
+        | BinaryOp::Neq
+        | BinaryOp::Lt
+        | BinaryOp::Lte
+        | BinaryOp::Gt
+        | BinaryOp::Gte => Ty::Bool,
+        BinaryOp::Add => {
+            if let (Ty::Slice(a_elem), Ty::Slice(b_elem)) =
+                (&self.ty_of(left), &self.ty_of(right))
+                && **a_elem == **b_elem
+            {
+                return self.ty_of(left);
+            }
+            types::common_numeric(&self.ty_of(left), &self.ty_of(right))
+                .unwrap_or(Ty::Error)
+        }
+        BinaryOp::Mul => {
+            // Repetição de slices: [T] * n => [T] e n * [T] => [T].
+            if let (Ty::Slice(_), _) = (&self.ty_of(left), &self.ty_of(right)) {
+                return self.ty_of(left);
+            }
+            if let (_, Ty::Slice(_)) = (&self.ty_of(left), &self.ty_of(right)) {
+                return self.ty_of(right);
+            }
+            types::common_numeric(&self.ty_of(left), &self.ty_of(right))
+                .unwrap_or(Ty::Error)
+        }
+        BinaryOp::Sub | BinaryOp::Div | BinaryOp::Mod => {
+            types::common_numeric(&self.ty_of(left), &self.ty_of(right))
+                .unwrap_or(Ty::Error)
+        }
+        BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::BitAnd => {
+            types::common_numeric(&self.ty_of(left), &self.ty_of(right))
+                .unwrap_or(Ty::Error)
+        }
+        BinaryOp::Shl | BinaryOp::Shr => self.ty_of(left),
+        }
+    }
+
+
+    fn ty_of_call(&self, callee: &Expr, type_args: &[Type], args: &[CallArg]) -> Ty {
+        match &callee.kind {
+        // Raw-pointer intrinsics are generic over their operand.
+        ExprKind::Ident(name) if name == "addr_of" => args
+            .first()
+            .map(|arg| Ty::Ptr(Box::new(self.ty_of(&arg.value).concretize())))
+            .unwrap_or(Ty::Error),
+        ExprKind::Ident(name) if name == "deref" => args
+            .first()
+            .map(|arg| match self.ty_of(&arg.value) {
+                Ty::Ptr(inner) => *inner,
+                _ => Ty::Error,
+            })
+            .unwrap_or(Ty::Error),
+        ExprKind::Ident(name) if name == "ptr_offset" => args
+            .first()
+            .map(|arg| self.ty_of(&arg.value))
+            .unwrap_or(Ty::Error),
+        ExprKind::Ident(name) if name == "ptr_is_null" => Ty::Bool,
+        ExprKind::Ident(name) if name == "ptr_null" => type_args
+            .first()
+            .map(|ty| Ty::Ptr(Box::new(self.resolve_type(ty))))
+            .unwrap_or(Ty::Error),
+        ExprKind::Ident(name) if name == "zeroed" => type_args
+            .first()
+            .map(|ty| self.resolve_type(ty))
+            .unwrap_or(Ty::Error),
+        // The view intrinsic has no fixed signature: its element type
+        // comes from the source slice.
+        ExprKind::Ident(name) if name == "view" => args
+            .first()
+            .map(|arg| match self.ty_of(&arg.value) {
+                Ty::Slice(element) => Ty::Slice(element),
+                _ => Ty::Error,
+            })
+            .unwrap_or(Ty::Error),
+        // The callback signature comes from the target flow rather than
+        // from a fixed intrinsic signature.
+        ExprKind::Ident(name) if name == "callback" => args
+            .first()
+            .and_then(|arg| match &arg.value.kind {
+                ExprKind::Ident(flow) => self.functions.get(flow).copied(),
+                _ => None,
+            })
+            .map(|decl| {
+                Ty::Callback(CallbackSig {
+                    params: decl
+                        .params
+                        .iter()
+                        .map(|param| self.resolve_type(&param.ty))
+                        .collect(),
+                    result: Box::new(
+                        decl.return_type
+                            .as_ref()
+                            .map(|ty| self.resolve_type(ty))
+                            .unwrap_or(Ty::Void),
+                    ),
+                })
+            })
+            .unwrap_or(Ty::Error),
+        ExprKind::Ident(name) => self.function_return_ty(name),
+        ExprKind::Member { base, field } => {
+            if let ExprKind::Ident(choice) = &base.kind
+                && self.choices.contains_key(choice)
+            {
+                self.choice_variant_ty(choice, field)
+                    .map(|_| Ty::Choice(choice.clone()))
+                    .unwrap_or(Ty::Error)
+            } else {
+                Ty::Error
+            }
+        }
+        _ => Ty::Error,
+        }
+    }
+
 
     fn ty_of(&self, expr: &Expr) -> Ty {
         match &expr.kind {
@@ -4373,125 +4098,9 @@ impl<'a> Generator<'a> {
                 UnaryOp::Not => Ty::Bool,
                 UnaryOp::BitNot => self.ty_of(operand),
             },
-            ExprKind::Binary { op, left, right } => match op {
-                BinaryOp::Is
-                | BinaryOp::Or
-                | BinaryOp::And
-                | BinaryOp::Eq
-                | BinaryOp::Neq
-                | BinaryOp::Lt
-                | BinaryOp::Lte
-                | BinaryOp::Gt
-                | BinaryOp::Gte => Ty::Bool,
-                BinaryOp::Add => {
-                    if let (Ty::Slice(a_elem), Ty::Slice(b_elem)) =
-                        (&self.ty_of(left), &self.ty_of(right))
-                        && **a_elem == **b_elem
-                    {
-                        return self.ty_of(left);
-                    }
-                    types::common_numeric(&self.ty_of(left), &self.ty_of(right))
-                        .unwrap_or(Ty::Error)
-                }
-                BinaryOp::Mul => {
-                    // Repetição de slices: [T] * n => [T] e n * [T] => [T].
-                    if let (Ty::Slice(_), _) = (&self.ty_of(left), &self.ty_of(right)) {
-                        return self.ty_of(left);
-                    }
-                    if let (_, Ty::Slice(_)) = (&self.ty_of(left), &self.ty_of(right)) {
-                        return self.ty_of(right);
-                    }
-                    types::common_numeric(&self.ty_of(left), &self.ty_of(right))
-                        .unwrap_or(Ty::Error)
-                }
-                BinaryOp::Sub | BinaryOp::Div | BinaryOp::Mod => {
-                    types::common_numeric(&self.ty_of(left), &self.ty_of(right))
-                        .unwrap_or(Ty::Error)
-                }
-                BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::BitAnd => {
-                    types::common_numeric(&self.ty_of(left), &self.ty_of(right))
-                        .unwrap_or(Ty::Error)
-                }
-                BinaryOp::Shl | BinaryOp::Shr => self.ty_of(left),
-            },
+            ExprKind::Binary { op, left, right } => self.ty_of_binary(op, left, right),
             ExprKind::Cast { ty, .. } => self.resolve_type(ty),
-            ExprKind::Call {
-                callee,
-                type_args,
-                args,
-            } => match &callee.kind {
-                // Raw-pointer intrinsics are generic over their operand.
-                ExprKind::Ident(name) if name == "addr_of" => args
-                    .first()
-                    .map(|arg| Ty::Ptr(Box::new(self.ty_of(&arg.value).concretize())))
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "deref" => args
-                    .first()
-                    .map(|arg| match self.ty_of(&arg.value) {
-                        Ty::Ptr(inner) => *inner,
-                        _ => Ty::Error,
-                    })
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "ptr_offset" => args
-                    .first()
-                    .map(|arg| self.ty_of(&arg.value))
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "ptr_is_null" => Ty::Bool,
-                ExprKind::Ident(name) if name == "ptr_null" => type_args
-                    .first()
-                    .map(|ty| Ty::Ptr(Box::new(self.resolve_type(ty))))
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) if name == "zeroed" => type_args
-                    .first()
-                    .map(|ty| self.resolve_type(ty))
-                    .unwrap_or(Ty::Error),
-                // The view intrinsic has no fixed signature: its element type
-                // comes from the source slice.
-                ExprKind::Ident(name) if name == "view" => args
-                    .first()
-                    .map(|arg| match self.ty_of(&arg.value) {
-                        Ty::Slice(element) => Ty::Slice(element),
-                        _ => Ty::Error,
-                    })
-                    .unwrap_or(Ty::Error),
-                // The callback signature comes from the target flow rather than
-                // from a fixed intrinsic signature.
-                ExprKind::Ident(name) if name == "callback" => args
-                    .first()
-                    .and_then(|arg| match &arg.value.kind {
-                        ExprKind::Ident(flow) => self.functions.get(flow).copied(),
-                        _ => None,
-                    })
-                    .map(|decl| {
-                        Ty::Callback(CallbackSig {
-                            params: decl
-                                .params
-                                .iter()
-                                .map(|param| self.resolve_type(&param.ty))
-                                .collect(),
-                            result: Box::new(
-                                decl.return_type
-                                    .as_ref()
-                                    .map(|ty| self.resolve_type(ty))
-                                    .unwrap_or(Ty::Void),
-                            ),
-                        })
-                    })
-                    .unwrap_or(Ty::Error),
-                ExprKind::Ident(name) => self.function_return_ty(name),
-                ExprKind::Member { base, field } => {
-                    if let ExprKind::Ident(choice) = &base.kind
-                        && self.choices.contains_key(choice)
-                    {
-                        self.choice_variant_ty(choice, field)
-                            .map(|_| Ty::Choice(choice.clone()))
-                            .unwrap_or(Ty::Error)
-                    } else {
-                        Ty::Error
-                    }
-                }
-                _ => Ty::Error,
-            },
+            ExprKind::Call { callee, type_args, args, .. } => self.ty_of_call(callee, type_args, args),
             ExprKind::Alloc { .. } => Ty::Void,
             ExprKind::Move(value) | ExprKind::Copy(value) => self.ty_of(value),
             ExprKind::Member { base, field } => match &base.kind {
@@ -4515,520 +4124,6 @@ impl<'a> Generator<'a> {
         }
     }
 
-    fn gen_expr(&mut self, expr: &Expr) -> String {
-        match &expr.kind {
-            ExprKind::GenericType { .. } => String::new(),
-            ExprKind::Int(value) => c_int_literal(value),
-            ExprKind::Float(value) => c_float_literal(value),
-            ExprKind::Bool(value) => value.to_string(),
-            ExprKind::Char(value) => value.to_string(),
-            ExprKind::String(text) => {
-                let index = self.string_index(text);
-                format!("(LoiSlice){{ (void*)loi_str_{index}, {} }}", text.len())
-            }
-            ExprKind::SliceLiteral {
-                element_type,
-                elements,
-            } => {
-                let element_ty = match self.ty_of(expr) {
-                    Ty::Slice(element) => *element,
-                    _ => element_type
-                        .as_ref()
-                        .map(|ty| self.resolve_type(ty))
-                        .unwrap_or(Ty::Error),
-                };
-                if elements.is_empty() {
-                    "(LoiSlice){ NULL, 0 }".to_string()
-                } else {
-                    let element_c = self.c_type(&element_ty);
-                    let items = elements
-                        .iter()
-                        .map(|element| (element, Some(&element_ty)))
-                        .collect();
-                    let (steps, values) = self.order_values(items);
-                    let code = format!(
-                        "(LoiSlice){{ (void*)({element_c}[]){{ {} }}, {} }}",
-                        values.join(", "),
-                        elements.len()
-                    );
-                    Self::with_order(steps, code)
-                }
-            }
-            ExprKind::ArrayLiteral {
-                element_type: _,
-                kind,
-            } => {
-                let ty = self.ty_of(expr);
-                let Ty::Array(element_ty, size) = ty else {
-                    return "/* array literal */".to_string();
-                };
-                let array_c = self.c_type(&Ty::Array(element_ty.clone(), size));
-
-                match kind {
-                    ArrayLiteralKind::Repeated(value, _) => {
-                        // `order_values` evaluates a side-effecting initializer
-                        // once into a temporary, so repeating the resulting
-                        // expression initializes every element with the same
-                        // value without running the expression N times.
-                        let (steps, values) = self.order_values(vec![(value, Some(&element_ty))]);
-                        let value = &values[0];
-                        let repeated = std::iter::repeat_n(value.as_str(), size as usize)
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let code = format!("(({array_c}){{ {{ {repeated} }} }})");
-                        Self::with_order(steps, code)
-                    }
-                    ArrayLiteralKind::Explicit(elements) => {
-                        if elements.is_empty() {
-                            format!("(({array_c}){{ {{ 0 }} }})")
-                        } else {
-                            let items = elements
-                                .iter()
-                                .map(|element| (element, Some(&*element_ty)))
-                                .collect();
-                            let (steps, values) = self.order_values(items);
-                            let code = format!("(({array_c}){{ {{ {} }} }})", values.join(", "));
-                            Self::with_order(steps, code)
-                        }
-                    }
-                }
-            }
-            ExprKind::Ident(name) => self.var_ref(name),
-            ExprKind::InterfaceLiteral { name, fields, .. } => {
-                self.interface_literal_code(name, fields)
-            }
-            ExprKind::Unary { op, operand } => {
-                let operand_ty = self.ty_of(operand).concretize();
-                let (steps, values) = self.order_values(vec![(operand, None)]);
-                let operand = &values[0];
-                let code = match op {
-                    UnaryOp::Neg => {
-                        if let Some(suffix) = integer_suffix(&operand_ty) {
-                            if is_signed_integer(&operand_ty) && self.checked_arithmetic {
-                                format!(
-                                    "loi_neg_{suffix}({operand}, {}, {})",
-                                    expr.span.line, expr.span.column
-                                )
-                            } else {
-                                let c_type = self.c_type(&operand_ty);
-                                if is_signed_integer(&operand_ty) {
-                                    let unsigned_type = match &operand_ty {
-                                        Ty::I8 => "uint8_t",
-                                        Ty::I16 => "uint16_t",
-                                        Ty::I32 => "uint32_t",
-                                        Ty::I64 => "uint64_t",
-                                        _ => "uint64_t",
-                                    };
-                                    format!(
-                                        "(({c_type})((({unsigned_type})0) - (({unsigned_type})({operand}))))"
-                                    )
-                                } else {
-                                    format!("(({c_type})(-({c_type})({operand})))")
-                                }
-                            }
-                        } else {
-                            format!("(-{operand})")
-                        }
-                    }
-                    UnaryOp::Not => format!("(!{operand})"),
-                    UnaryOp::BitNot => {
-                        let c_type = self.c_type(&operand_ty);
-                        format!("(({c_type})(~({operand})))")
-                    }
-                };
-                Self::with_order(steps, code)
-            }
-            ExprKind::Binary { op, left, right } => {
-                if *op == BinaryOp::Is {
-                    return self.gen_is_expr(left, right);
-                }
-                // C's `&&` and `||` already sequence their left operand and
-                // short-circuit the right one. Their children are generated as
-                // expressions with internal comma steps, so no RHS work is
-                // hoisted out of the conditional.
-                if matches!(op, BinaryOp::And | BinaryOp::Or) {
-                    let left = self.gen_expr(left);
-                    let right = self.gen_expr(right);
-                    let operator = if *op == BinaryOp::And { "&&" } else { "||" };
-                    return format!("({left} {operator} {right})");
-                }
-                let left_ty = self.ty_of(left);
-                let right_ty = self.ty_of(right);
-                let (steps, values) = self.order_values(vec![(left, None), (right, None)]);
-                let left = &values[0];
-                let right = &values[1];
-                let is_eq = matches!(op, BinaryOp::Eq | BinaryOp::Neq);
-                let is_ord = matches!(
-                    op,
-                    BinaryOp::Lt | BinaryOp::Lte | BinaryOp::Gt | BinaryOp::Gte
-                );
-                let byte_slice_eq =
-                    is_eq && matches!(&left_ty, Ty::Slice(element) if **element == Ty::U8);
-                let concat_code = if *op == BinaryOp::Add
-                    && matches!(&left_ty, Ty::Slice(_))
-                    && matches!(&right_ty, Ty::Slice(_))
-                {
-                    if let (Ty::Slice(a_elem), Ty::Slice(b_elem)) = (&left_ty, &right_ty) {
-                        if **a_elem == **b_elem {
-                            let element_c = self.c_type(a_elem);
-                            Some(format!(
-                                "loi_slice_concat({left}, {right}, sizeof({element_c}), {}, {})",
-                                expr.span.line, expr.span.column
-                            ))
-                        } else {
-                            None
-                        }
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                let helper = if is_eq && !byte_slice_eq && !self.native_eq(&left_ty) {
-                    Some((false, left_ty.clone()))
-                } else if is_ord && !self.native_ord(&left_ty) {
-                    Some((true, left_ty.clone()))
-                } else {
-                    None
-                };
-                let code = if let Some(code) = concat_code {
-                    code
-                } else if let Some((ord, ty)) = helper {
-                    let call = self.cmp_expr(&ty, ord, left, right);
-                    if is_eq && *op == BinaryOp::Neq {
-                        format!("(!{call})")
-                    } else if is_ord {
-                        let operator = match op {
-                            BinaryOp::Lt => "<",
-                            BinaryOp::Lte => "<=",
-                            BinaryOp::Gt => ">",
-                            BinaryOp::Gte => ">=",
-                            _ => unreachable!(),
-                        };
-                        format!("({call} {operator} 0)")
-                    } else {
-                        call
-                    }
-                } else if byte_slice_eq {
-                    let call = format!("loi_slice_eq({left}, {right})");
-                    if *op == BinaryOp::Eq {
-                        call
-                    } else {
-                        format!("(!{call})")
-                    }
-                } else {
-                    // C's `%` is integer-only; float remainder uses `fmod`.
-                    if *op == BinaryOp::Mod
-                        && (matches!(left_ty, Ty::F32 | Ty::F64)
-                            || matches!(right_ty, Ty::F32 | Ty::F64))
-                    {
-                        let result_ty = types::common_numeric(&left_ty, &right_ty)
-                            .unwrap_or(Ty::Error)
-                            .concretize();
-                        let c_type = self.c_type(&result_ty);
-                        format!("(({c_type})fmod({left}, {right}))")
-                    } else {
-                        let operator = match op {
-                            BinaryOp::Is => "==",
-                            BinaryOp::Eq => "==",
-                            BinaryOp::Neq => "!=",
-                            BinaryOp::Lt => "<",
-                            BinaryOp::Lte => "<=",
-                            BinaryOp::Gt => ">",
-                            BinaryOp::Gte => ">=",
-                            BinaryOp::Add => "+",
-                            BinaryOp::Sub => "-",
-                            BinaryOp::Mul => "*",
-                            BinaryOp::Div => "/",
-                            BinaryOp::Mod => "%",
-                            BinaryOp::BitOr => "|",
-                            BinaryOp::BitXor => "^",
-                            BinaryOp::BitAnd => "&",
-                            BinaryOp::Shl => "<<",
-                            BinaryOp::Shr => ">>",
-                            BinaryOp::And | BinaryOp::Or => unreachable!(),
-                        };
-                        let result_ty = if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
-                            || (*op == BinaryOp::Add
-                                && matches!(&left_ty, Ty::Slice(_))
-                                && matches!(&right_ty, Ty::Slice(_)))
-                        {
-                            left_ty.concretize()
-                        } else {
-                            types::common_numeric(&left_ty, &right_ty)
-                                .unwrap_or(Ty::Error)
-                                .concretize()
-                        };
-                        if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
-                            && let Some(suffix) = integer_suffix(&result_ty)
-                        {
-                            let helper = if *op == BinaryOp::Shl { "shl" } else { "shr" };
-                            format!(
-                                "loi_{helper}_{suffix}({left}, {right}, {}, {})",
-                                expr.span.line, expr.span.column
-                            )
-                        } else {
-                            let helper = match op {
-                                BinaryOp::Add => Some("add"),
-                                BinaryOp::Sub => Some("sub"),
-                                BinaryOp::Mul => Some("mul"),
-                                BinaryOp::Div => Some("div"),
-                                BinaryOp::Mod => Some("rem"),
-                                _ => None,
-                            };
-                            if let Some(helper) = helper
-                                && let Some(suffix) = integer_suffix(&result_ty)
-                            {
-                                let checked = matches!(op, BinaryOp::Div | BinaryOp::Mod)
-                                    || (is_signed_integer(&result_ty) && self.checked_arithmetic);
-                                if checked {
-                                    format!(
-                                        "loi_{helper}_{suffix}({left}, {right}, {}, {})",
-                                        expr.span.line, expr.span.column
-                                    )
-                                } else {
-                                    let c_type = self.c_type(&result_ty);
-                                    if is_signed_integer(&result_ty) {
-                                        let unsigned_type = match &result_ty {
-                                            Ty::I8 => "uint8_t",
-                                            Ty::I16 => "uint16_t",
-                                            Ty::I32 => "uint32_t",
-                                            Ty::I64 => "uint64_t",
-                                            _ => "uint64_t",
-                                        };
-                                        format!(
-                                            "(({c_type})((({unsigned_type})({left})) {operator} (({unsigned_type})({right}))))"
-                                        )
-                                    } else {
-                                        format!("(({c_type})(({left}) {operator} ({right})))")
-                                    }
-                                }
-                            } else if *op == BinaryOp::Mul
-                                && (matches!(&left_ty, Ty::Slice(_))
-                                    || matches!(&right_ty, Ty::Slice(_)))
-                            {
-                                // Repetição de slices: [T] * n => [T] ou n * [T] => [T].
-                                let (slice_val, count_val, elem_ty) =
-                                    if let Ty::Slice(elem) = &left_ty {
-                                        (&values[0], &values[1], elem.clone())
-                                    } else {
-                                        (&values[1], &values[0], {
-                                            if let Ty::Slice(elem) = &right_ty {
-                                                elem.clone()
-                                            } else {
-                                                unreachable!()
-                                            }
-                                        })
-                                    };
-                                let element_c = self.c_type(&elem_ty);
-                                let code = format!(
-                                    "loi_slice_repeat({slice_val}, {count_val}, sizeof({element_c}), {}, {})",
-                                    expr.span.line, expr.span.column
-                                );
-                                Self::with_order(steps.clone(), code)
-                            } else if matches!(
-                                op,
-                                BinaryOp::BitOr | BinaryOp::BitXor | BinaryOp::BitAnd
-                            ) {
-                                let c_type = self.c_type(&result_ty);
-                                format!("(({c_type})(({left}) {operator} ({right})))")
-                            } else {
-                                format!("({left} {operator} {right})")
-                            }
-                        }
-                    }
-                };
-                Self::with_order(steps, code)
-            }
-            ExprKind::Cast { expr: inner, ty } => {
-                let (steps, values) = self.order_values(vec![(inner, None)]);
-                let source_ty = self.ty_of(inner).concretize();
-                let target_ty = self.resolve_type(ty).concretize();
-                // cstr <-> [u8] conversions need runtime helpers; plain numeric
-                // casts use a C cast.
-                if source_ty.is_cstr() && target_ty.is_slice_of_u8() {
-                    let code = format!("loi_cstr_to_slice({})", values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if source_ty.is_slice_of_u8() && target_ty.is_cstr() {
-                    let code = format!(
-                        "loi_slice_to_cstr({}, {}, {})",
-                        values[0], expr.span.line, expr.span.column
-                    );
-                    return Self::with_order(steps, code);
-                }
-                // opaque <-> numeric casts need uintptr_t to avoid C warnings
-                // on pointer-integer conversions.
-                if source_ty.is_opaque() && target_ty.is_numeric() {
-                    let code = format!("((uintptr_t){})", values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if source_ty.is_numeric() && target_ty.is_opaque() {
-                    let code = format!("((void*)(uintptr_t){})", values[0]);
-                    return Self::with_order(steps, code);
-                }
-                // bool <-> numeric: C converts _Bool to/from integer directly,
-                // but numeric->bool needs an explicit != 0 comparison.
-                if source_ty.is_bool() && target_ty.is_numeric() {
-                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if source_ty.is_numeric() && target_ty.is_bool() {
-                    let code = format!("(({}) != 0)", values[0]);
-                    return Self::with_order(steps, code);
-                }
-                // mark <-> numeric: marks are i32 in the C ABI, so a direct cast
-                // suffices.
-                if source_ty.is_mark() && target_ty.is_numeric() {
-                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if source_ty.is_numeric() && target_ty.is_mark() {
-                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
-                    return Self::with_order(steps, code);
-                }
-                // choice -> numeric: extract the tag field.
-                if source_ty.is_choice() && target_ty.is_numeric() {
-                    let code = format!("(({})({}).loi_f_tag)", self.c_type(&target_ty), values[0]);
-                    return Self::with_order(steps, code);
-                }
-                // Raw pointers interconvert with integers and the other
-                // address-like handles through uintptr_t.
-                if source_ty.is_ptr() && target_ty.is_numeric() {
-                    let code = format!("((uintptr_t){})", values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if source_ty.is_numeric() && target_ty.is_ptr() {
-                    let code = format!("(({})(uintptr_t){})", self.c_type(&target_ty), values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if (source_ty.is_opaque() || source_ty.is_cstr() || source_ty.is_ptr())
-                    && target_ty.is_ptr()
-                {
-                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if source_ty.is_ptr() && (target_ty.is_opaque() || target_ty.is_cstr()) {
-                    let code = format!("(({}){})", self.c_type(&target_ty), values[0]);
-                    return Self::with_order(steps, code);
-                }
-                let c_type = self.c_type(&target_ty);
-                let code = format!("(({c_type}){})", values[0]);
-                Self::with_order(steps, code)
-            }
-            ExprKind::Call {
-                callee,
-                type_args,
-                args,
-            } => self.gen_call(callee, type_args, args),
-            ExprKind::Alloc {
-                target,
-                element_type,
-                count,
-            } => {
-                let element_c = self.c_type(&self.resolve_type(element_type));
-                let (mut steps, target_place) = self.gen_place(target);
-                let target_ty = self.ty_of(target).concretize();
-                let c_type = self.c_type(&target_ty);
-                let target_ptr = self.declare_temp_typed(&format!("{c_type}*"), "alloc_target");
-                steps.push(format!("{target_ptr} = &({target_place})"));
-                let (count_steps, count_value) = self.ordered_expr(count, None, false);
-                steps.extend(count_steps);
-                let code = format!(
-                    "(*{target_ptr} = loi_alloc_slice((size_t)({count_value}), sizeof({element_c}), {}, {}))",
-                    expr.span.line, expr.span.column
-                );
-                Self::with_order(steps, code)
-            }
-            ExprKind::Move(value) => self.gen_expr(value),
-            ExprKind::Copy(value) => {
-                let ty = self.ty_of(value).concretize();
-                if self.ty_contains_slice(&ty) {
-                    self.ensure_clone_helper(&ty);
-                    let helper = self.clone_helper_name(&ty);
-                    let (steps, values) = self.order_values(vec![(value, None)]);
-                    let code = format!(
-                        "{helper}({}, {}, {})",
-                        values[0], expr.span.line, expr.span.column
-                    );
-                    Self::with_order(steps, code)
-                } else {
-                    self.gen_expr(value)
-                }
-            }
-            ExprKind::Member { base, field } => {
-                if let ExprKind::Ident(name) = &base.kind
-                    && self.marks.contains_key(name)
-                {
-                    return self.c_mark_variant(name, field);
-                }
-                let base_ty = self.ty_of(base);
-                if field == "len" && matches!(base_ty, Ty::Slice(_)) {
-                    let (steps, values) = self.order_values(vec![(base, None)]);
-                    let code = format!("((uint64_t)({}).len)", values[0]);
-                    return Self::with_order(steps, code);
-                }
-                if field == "len"
-                    && let Ty::Array(_, size) = base_ty
-                {
-                    return format!("((uint64_t){size})");
-                }
-                if let Ty::Choice(choice) = base_ty {
-                    let (steps, values) = self.order_values(vec![(base, None)]);
-                    let helper = self.c_choice_getter(&choice, field);
-                    let code = format!(
-                        "{helper}({}, {}, {})",
-                        values[0], expr.span.line, expr.span.column
-                    );
-                    return Self::with_order(steps, code);
-                }
-                let (steps, values) = self.order_values(vec![(base, None)]);
-                let code = format!("({}).{}", values[0], self.c_field(field));
-                Self::with_order(steps, code)
-            }
-            ExprKind::Index { base, index } => {
-                let base_ty = self.ty_of(base);
-                let (element_ty, array_length) = match &base_ty {
-                    Ty::Slice(element) => ((**element).clone(), None),
-                    Ty::Array(element, size) => ((**element).clone(), Some(*size)),
-                    _ => (Ty::Error, None),
-                };
-                let element_c = self.c_type(&element_ty);
-                let (mut steps, values) = self.order_values(vec![(base, None), (index, None)]);
-                let base_value = values[0].clone();
-                let index_value = &values[1];
-                let code = match array_length {
-                    Some(length) => {
-                        let base_address = if self.is_place(base) {
-                            format!("&({base_value})")
-                        } else {
-                            let temp = self.declare_temp(&base_ty, "array");
-                            steps.push(format!("{temp} = {base_value}"));
-                            format!("&({temp})")
-                        };
-                        format!(
-                            "(*({element_c}*)loi_array_index((const void*)({base_address}), (size_t)({index_value}), {length}, sizeof({element_c}), {}, {}))",
-                            expr.span.line, expr.span.column
-                        )
-                    }
-                    None => format!(
-                        "(*({element_c}*)loi_index(({base_value}), (size_t)({index_value}), sizeof({element_c}), {}, {}))",
-                        expr.span.line, expr.span.column
-                    ),
-                };
-                Self::with_order(steps, code)
-            }
-            ExprKind::Comptime(inner) => match self.const_expr_value(inner) {
-                Some(value) => self.const_value_code(&value),
-                None => self.gen_expr(inner),
-            },
-            ExprKind::Quote(_) | ExprKind::Unquote(_) => {
-                unreachable!("quote/unquote must be expanded before codegen")
-            }
-        }
-    }
-
-    /// `value is Name.Variant` compares the choice tag with the variant index.
     fn gen_is_expr(&mut self, left: &Expr, right: &Expr) -> String {
         let ExprKind::Member { base, field } = &right.kind else {
             return "0".to_string();
@@ -5159,336 +4254,6 @@ impl<'a> Generator<'a> {
     /// Generate C for a built-in intrinsic call. Returns `None` for user
     /// functions. Intrinsics are defined in the checker's `collect_names`;
     //  their C mappings are temporary pending resolution of spec question 9.
-    fn gen_intrinsic_call(
-        &mut self,
-        name: &str,
-        type_args: &[Type],
-        args: &[CallArg],
-        _span: Span,
-    ) -> Option<String> {
-        match name {
-            "addr_of" => {
-                let arg = args.first()?;
-                let (steps, place) = self.gen_place(&arg.value);
-                Some(Self::with_order(steps, format!("(&({place}))")))
-            }
-            "ptr_of" | "slice_ptr" => {
-                // `ptr_of(xs)` / `slice_ptr(xs)` returns a raw pointer to the
-                // underlying buffer of a slice: `(T *)xs.data`.
-                let arg = args.first()?;
-                let ty = self.ty_of(&arg.value).concretize();
-                let Ty::Slice(element) = ty else {
-                    return None;
-                };
-                let element_c = self.c_type(&element);
-                let (steps, value) = self.ordered_expr(&arg.value, None, false);
-                Some(Self::with_order(
-                    steps,
-                    format!("(({element_c} *)({value}).data)"),
-                ))
-            }
-            "deref" => {
-                let arg = args.first()?;
-                let (steps, value) = self.ordered_expr(&arg.value, None, false);
-                Some(Self::with_order(steps, format!("(*({value}))")))
-            }
-            "ptr_offset" => {
-                args.get(1)?;
-                let items = args.iter().take(2).map(|arg| (&arg.value, None)).collect();
-                let (steps, values) = self.order_values(items);
-                Some(Self::with_order(
-                    steps,
-                    format!("(({}) + ({}))", values[0], values[1]),
-                ))
-            }
-            "ptr_is_null" => {
-                let arg = args.first()?;
-                let (steps, value) = self.ordered_expr(&arg.value, None, false);
-                Some(Self::with_order(steps, format!("(({value}) == NULL)")))
-            }
-            "ptr_null" => {
-                let inner = type_args.first().map(|ty| self.resolve_type(ty))?;
-                let pointer = self.c_type(&inner);
-                Some(format!("(({pointer}*)0)"))
-            }
-            "zeroed" => {
-                let ty = type_args.first().map(|ty| self.resolve_type(ty))?;
-                let c_ty = self.c_type(&ty);
-                // A C compound literal zeroes scalars, pointers and aggregates
-                // alike, matching the LLVM `zeroinitializer` used for
-                // uninitialized typed bindings.
-                Some(format!("({c_ty}){{0}}"))
-            }
-            "assert_eq" => {
-                if args.len() != 2 {
-                    return None;
-                }
-                let left = &args[0].value;
-                let right = &args[1].value;
-                let neq = Expr {
-                    kind: ExprKind::Binary {
-                        op: BinaryOp::Neq,
-                        left: Box::new(left.clone()),
-                        right: Box::new(right.clone()),
-                    },
-                    span: _span,
-                };
-                let cmp = self.gen_expr(&neq);
-                Some(format!(
-                    "({cmp} ? (printf(\"assertion failed: not equal\\n\"), 1) : 0)"
-                ))
-            }
-            "print" | "eprint" => {
-                let arg = args.first()?;
-                let (steps, value) = self.ordered_expr(&arg.value, None, false);
-                // Declare the temporary without evaluating the argument. The
-                // assignment is a comma step in the returned expression, so a
-                // short-circuited operand never runs it.
-                let slice_ty = self.ty_of(&arg.value);
-                let slice_c = self.c_type(&slice_ty);
-                let temp = self.declare_temp_typed(&slice_c, "print_arg");
-                let mut steps = steps;
-                steps.push(format!("{temp} = {value}"));
-                let stream = if name == "print" { "stdout" } else { "stderr" };
-                Some(Self::with_order(
-                    steps,
-                    format!("fwrite({temp}.data, 1, {temp}.len, {stream})"),
-                ))
-            }
-            "len" => {
-                let arg = args.first()?;
-                if let Ty::Array(_, size) = self.ty_of(&arg.value) {
-                    return Some(format!("((uint64_t){size})"));
-                }
-                let (steps, value) = self.ordered_expr(&arg.value, None, false);
-                let slice_ty = self.ty_of(&arg.value);
-                let slice_c = self.c_type(&slice_ty);
-                let temp = self.declare_temp_typed(&slice_c, "len_arg");
-                let mut steps = steps;
-                steps.push(format!("{temp} = {value}"));
-                Some(Self::with_order(steps, format!("((uint64_t){temp}.len)")))
-            }
-            "callback" => {
-                let arg = args.first()?;
-                let ExprKind::Ident(flow) = &arg.value.kind else {
-                    return None;
-                };
-                // The flow's C symbol already has the callback signature, so it
-                // is passed directly instead of generating a thunk.
-                Some(self.c_func(flow))
-            }
-            "view" => {
-                args.get(2)?;
-                let element = match self.ty_of(&args[0].value) {
-                    Ty::Slice(element) => element.concretize(),
-                    _ => Ty::U8,
-                };
-                let items = args.iter().map(|arg| (&arg.value, None)).collect();
-                let (steps, values) = self.order_values(items);
-                let element_c = self.c_type(&element);
-                let call = format!(
-                    "loi_view({}, (uint64_t)({}), (uint64_t)({}), sizeof({}), {}, {})",
-                    values[0], values[1], values[2], element_c, _span.line, _span.column
-                );
-                Some(Self::with_order(steps, call))
-            }
-            "panic" => {
-                let arg = args.first()?;
-                let (steps, value) = self.ordered_expr(&arg.value, None, false);
-                let slice_ty = self.ty_of(&arg.value);
-                let slice_c = self.c_type(&slice_ty);
-                let temp = self.declare_temp_typed(&slice_c, "panic_arg");
-                let mut steps = steps;
-                steps.push(format!("{temp} = {value}"));
-                Some(Self::with_order(
-                    steps,
-                    format!(
-                        "loi_panic({temp}.data, {temp}.len, {}, {})",
-                        _span.line, _span.column
-                    ),
-                ))
-            }
-            "sqrt" | "floor" | "ceil" | "fabs" => {
-                let arg = args.first()?;
-                let value = self.gen_expr(&arg.value);
-                Some(format!("{name}({value})"))
-            }
-            "pow" | "fmod" => {
-                args.get(1)?;
-                let items = args.iter().take(2).map(|arg| (&arg.value, None)).collect();
-                let (steps, values) = self.order_values(items);
-                let call = format!("{name}({}, {})", values[0], values[1]);
-                Some(Self::with_order(steps, call))
-            }
-            "read_file" => {
-                let path = self.gen_expr(&args.first()?.value);
-                Some(format!(
-                    "loi_read_file({path}, {}, {})",
-                    _span.line, _span.column
-                ))
-            }
-            "write_file" => {
-                args.get(1)?;
-                let items = args.iter().take(2).map(|arg| (&arg.value, None)).collect();
-                let (steps, values) = self.order_values(items);
-                let call = format!(
-                    "loi_write_file({}, {}, {}, {})",
-                    values[0], values[1], _span.line, _span.column
-                );
-                Some(Self::with_order(steps, call))
-            }
-            "read_stdin" => Some(format!("loi_read_stdin({}, {})", _span.line, _span.column)),
-            "read_line" => Some(format!("loi_read_line({}, {})", _span.line, _span.column)),
-            "clock_time" => Some("loi_clock_time()".to_string()),
-            "sleep_ms" => {
-                let value = self.gen_expr(&args.first()?.value);
-                Some(format!("loi_sleep_ms((int32_t)({value}))"))
-            }
-            "print_int" => {
-                let arg = args.first()?;
-                let ty = self.ty_of(&arg.value).concretize();
-                let value = self.gen_expr(&arg.value);
-                if matches!(ty, Ty::U8 | Ty::U16 | Ty::U32 | Ty::U64) {
-                    Some(format!("loi_print_uint((uint64_t)({value}))"))
-                } else {
-                    Some(format!("loi_print_int((int64_t)({value}))"))
-                }
-            }
-            "print_float" => {
-                let value = self.gen_expr(&args.first()?.value);
-                Some(format!("loi_print_float((double)({value}))"))
-            }
-            "printf" => {
-                let fmt = args.first()?;
-                let ExprKind::String(text) = &fmt.value.kind else {
-                    return None;
-                };
-                let pieces = crate::format::parse_format(text).ok()?;
-                let specs = pieces
-                    .iter()
-                    .filter_map(|piece| match piece {
-                        crate::format::FormatPiece::Spec(spec) => Some(spec),
-                        crate::format::FormatPiece::Text(_) => None,
-                    })
-                    .collect::<Vec<_>>();
-                let cstr_ty = Ty::CStr;
-                let items = specs
-                    .iter()
-                    .zip(args.iter().skip(1))
-                    .map(|(spec, arg)| {
-                        if spec.kind() == Some(crate::format::FormatKind::Str) {
-                            (&arg.value, Some(&cstr_ty))
-                        } else {
-                            (&arg.value, None)
-                        }
-                    })
-                    .collect();
-                let (steps, values) = self.order_values(items);
-                // The literal already has a trailing NUL, so it is safe as a C
-                // string without creating another static array.
-                let index = self.string_index(text);
-                let mut lowered = vec![format!("((const char*)loi_str_{index})")];
-                for (spec, value) in specs.iter().zip(values) {
-                    if spec.kind() == Some(crate::format::FormatKind::Str) {
-                        lowered.push(value);
-                    } else {
-                        lowered.push(format!("(({})( {value} ))", spec.c_cast()));
-                    }
-                }
-                let call = format!("printf({})", lowered.join(", "));
-                Some(Self::with_order(steps, call))
-            }
-            "format" | "fmt::" => {
-                let fmt = args.first()?;
-                let ExprKind::String(text) = &fmt.value.kind else {
-                    return None;
-                };
-                let pieces = crate::format::parse_braced_format(text).ok()?;
-                let mut fmt_c = String::new();
-                let mut arg_items: Vec<(&Expr, Option<&Ty>)> = Vec::new();
-                let mut arg_kinds: Vec<Ty> = Vec::new();
-                let mut arg_index = 0usize;
-                for piece in &pieces {
-                    match piece {
-                        crate::format::BracedPiece::Text(t) => {
-                            for ch in t.chars() {
-                                match ch {
-                                    '%' => fmt_c.push_str("%%"),
-                                    '\\' => fmt_c.push_str("\\\\"),
-                                    '"' => fmt_c.push_str("\\\""),
-                                    '\n' => fmt_c.push_str("\\n"),
-                                    '\r' => fmt_c.push_str("\\r"),
-                                    '\t' => fmt_c.push_str("\\t"),
-                                    _ => fmt_c.push(ch),
-                                }
-                            }
-                        }
-                        crate::format::BracedPiece::Placeholder => {
-                            let arg = args.get(arg_index + 1)?;
-                            let ty = self.ty_of(&arg.value).concretize();
-                            if ty.is_float() {
-                                fmt_c.push_str("%g");
-                                arg_items.push((&arg.value, None));
-                                arg_kinds.push(ty);
-                            } else if matches!(ty, Ty::Bool) {
-                                fmt_c.push_str("%s");
-                                arg_items.push((&arg.value, None));
-                                arg_kinds.push(ty);
-                            } else if matches!(ty, Ty::CStr) {
-                                fmt_c.push_str("%s");
-                                arg_items.push((&arg.value, Some(&Ty::CStr)));
-                                arg_kinds.push(ty);
-                            } else if matches!(&ty, Ty::Slice(inner) if matches!(inner.as_ref(), Ty::U8))
-                            {
-                                // A `[u8]` value is a `(data, len)` slice header,
-                                // not a NUL-terminated string. Pass its bytes
-                                // with an explicit precision instead of handing
-                                // the struct to varargs.
-                                fmt_c.push_str("%.*s");
-                                arg_items.push((&arg.value, None));
-                                arg_kinds.push(ty);
-                            } else if matches!(ty, Ty::U64 | Ty::U32 | Ty::U16 | Ty::U8) {
-                                fmt_c.push_str("%llu");
-                                arg_items.push((&arg.value, None));
-                                arg_kinds.push(ty);
-                            } else {
-                                fmt_c.push_str("%lld");
-                                arg_items.push((&arg.value, None));
-                                arg_kinds.push(ty);
-                            }
-                            arg_index += 1;
-                        }
-                    }
-                }
-                let (steps, values) = self.order_values(arg_items);
-                let mut lowered = vec![
-                    format!("{}", _span.line),
-                    format!("{}", _span.column),
-                    format!("\"{}\"", fmt_c),
-                ];
-                for (value, ty) in values.iter().zip(arg_kinds.iter()) {
-                    if ty.is_float() {
-                        lowered.push(format!("((double)({value}))"));
-                    } else if matches!(ty, Ty::Bool) {
-                        lowered.push(format!("(({value}) ? \"true\" : \"false\")"));
-                    } else if matches!(ty, Ty::CStr) {
-                        lowered.push(value.clone());
-                    } else if matches!(&ty, Ty::Slice(inner) if matches!(inner.as_ref(), Ty::U8)) {
-                        lowered.push(format!("((int)(({value}).len))"));
-                        lowered.push(format!("((const char*)(({value}).data))"));
-                    } else if matches!(ty, Ty::U64 | Ty::U32 | Ty::U16 | Ty::U8) {
-                        lowered.push(format!("((unsigned long long)({value}))"));
-                    } else {
-                        lowered.push(format!("((long long)({value}))"));
-                    }
-                }
-                let call = format!("loi_format({})", lowered.join(", "));
-                Some(Self::with_order(steps, call))
-            }
-            _ => None,
-        }
-    }
-
     fn interface_literal_code(&mut self, name: &str, fields: &[FieldInit]) -> String {
         let declared = self
             .interfaces
@@ -6220,340 +4985,9 @@ fn resolve_primitive(name: &str) -> Option<IrType> {
 /// Generate IR statements into the current block.
 fn gen_block(builder: &mut IrBuilder, block: &Block) -> Result<(), CodegenError> {
     for stmt in &block.statements {
-        gen_stmt(builder, stmt)?;
+        stmt::gen_stmt(builder, stmt)?;
     }
     Ok(())
-}
-
-fn gen_stmt(builder: &mut IrBuilder, stmt: &Stmt) -> Result<(), CodegenError> {
-    match &stmt.kind {
-        StmtKind::Let {
-            mutable: _,
-            name: _,
-            ty,
-            value,
-        } => {
-            let ty = match ty {
-                Some(t) => resolve_ir_type(t)?,
-                None => IrType::Int(32), // default for inferred
-            };
-            let reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::Alloca(reg, ty.clone()));
-            if let Some(value) = value {
-                let val_reg = gen_expr(builder, value)?;
-                builder.emit_inst(IrInst::Store(ty, reg, val_reg));
-            }
-        }
-        StmtKind::Assign { target, op, value } => {
-            let value_reg = gen_expr(builder, value)?;
-            match op {
-                AssignOp::Assign => {
-                    // Store into target - need to resolve target to a reg/ptr
-                    let target_reg = gen_expr(builder, target)?;
-                    builder.emit_inst(IrInst::Store(IrType::Int(32), target_reg, value_reg));
-                }
-                _ => {
-                    // Compound assignment - for now just store
-                    let target_reg = gen_expr(builder, target)?;
-                    builder.emit_inst(IrInst::Store(IrType::Int(32), target_reg, value_reg));
-                }
-            }
-        }
-        StmtKind::Expr(expr) => {
-            gen_expr(builder, expr)?;
-        }
-        StmtKind::If {
-            condition,
-            then_block,
-            else_branch,
-        } => {
-            let cond_reg = gen_expr(builder, condition)?;
-            let then_label = builder.fresh_block();
-            let else_label = builder.fresh_block();
-            let end_label = builder.fresh_block();
-            builder.emit_inst(IrInst::CondJump(
-                cond_reg,
-                then_label.clone(),
-                else_label.clone(),
-            ));
-            builder.finish_block();
-            builder.start_block(&then_label);
-            gen_block(builder, then_block)?;
-            builder.emit_inst(IrInst::Jump(end_label.clone()));
-            builder.finish_block();
-            builder.start_block(&else_label);
-            if let Some(else_branch) = else_branch {
-                match else_branch {
-                    ElseBranch::Block(block) => gen_block(builder, block)?,
-                    ElseBranch::If(inner) => gen_stmt(builder, inner)?,
-                }
-            }
-            builder.emit_inst(IrInst::Jump(end_label.clone()));
-            builder.finish_block();
-            builder.start_block(&end_label);
-        }
-        StmtKind::While { condition, body } => {
-            let cond_label = builder.fresh_block();
-            let body_label = builder.fresh_block();
-            let end_label = builder.fresh_block();
-            builder.emit_inst(IrInst::Jump(cond_label.clone()));
-            builder.finish_block();
-            builder.start_block(&cond_label);
-            let cond_reg = gen_expr(builder, condition)?;
-            builder.emit_inst(IrInst::CondJump(
-                cond_reg,
-                body_label.clone(),
-                end_label.clone(),
-            ));
-            builder.finish_block();
-            builder.start_block(&body_label);
-            gen_block(builder, body)?;
-            builder.emit_inst(IrInst::Jump(cond_label.clone()));
-            builder.finish_block();
-            builder.start_block(&end_label);
-        }
-        StmtKind::ForRange {
-            variable: _,
-            start,
-            end,
-            body: _,
-        } => {
-            // Simple for-range: for i in start..end
-            let start_reg = gen_expr(builder, start)?;
-            let end_reg = gen_expr(builder, end)?;
-            let i_reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::Alloca(i_reg, IrType::Int(32)));
-            builder.emit_inst(IrInst::Store(IrType::Int(32), i_reg, start_reg));
-            let cond_label = builder.fresh_block();
-            let body_label = builder.fresh_block();
-            let end_label = builder.fresh_block();
-            builder.emit_inst(IrInst::Jump(cond_label.clone()));
-            builder.finish_block();
-            builder.start_block(&cond_label);
-            let i_val_reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::Load(i_reg, IrType::Int(32), i_reg));
-            let cmp_result = builder.fresh_reg();
-            builder.emit_inst(IrInst::Cmp(
-                CmpOp::Slt,
-                IrType::Int(32),
-                cmp_result,
-                i_val_reg,
-                end_reg,
-            ));
-            // For simplicity, we'll just store and continue - a full implementation
-            // would need proper SSA. For now, emit a simple structure.
-            let _ = cond_label;
-            let _ = body_label;
-            let _ = end_label;
-        }
-        StmtKind::ForEach { .. } => {
-            // For-each not yet fully implemented in IR
-        }
-        StmtKind::Protect(block) => {
-            gen_block(builder, block)?;
-        }
-        StmtKind::Region(block) => {
-            gen_block(builder, block)?;
-        }
-        StmtKind::Unsafe(block) => {
-            gen_block(builder, block)?;
-        }
-        StmtKind::Guard { body, .. } => {
-            // The draft IR has no resource release instruction yet.
-            gen_block(builder, body)?;
-        }
-        StmtKind::Return(value) => {
-            if let Some(value) = value {
-                let val_reg = gen_expr(builder, value)?;
-                builder.emit_inst(IrInst::Return(Some(val_reg)));
-            } else {
-                builder.emit_inst(IrInst::Return(None));
-            }
-        }
-        StmtKind::Continue => {}
-        StmtKind::Break => {}
-        StmtKind::Splice(_) => {
-            return Err(CodegenError::new(
-                "splice must be expanded before IR generation".to_string(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// Generate an expression into a register.
-fn gen_expr(builder: &mut IrBuilder, expr: &Expr) -> Result<Reg, CodegenError> {
-    match &expr.kind {
-        ExprKind::GenericType { .. } => Err(CodegenError::new(
-            // TODO(generics): lower `Name<T>.Variant` and unit variants once
-            // the checker accepts them.
-            "generic choice variant references are not supported yet".to_string(),
-        )),
-        ExprKind::Int(text) => {
-            let digits = text.replace('_', "");
-            // Detect hex/binary prefixes
-            let (radix, digits) =
-                if let Some(rest) = digits.strip_prefix("0x").or(digits.strip_prefix("0X")) {
-                    (16, rest)
-                } else if let Some(rest) = digits.strip_prefix("0b").or(digits.strip_prefix("0B")) {
-                    (2, rest)
-                } else {
-                    (10, digits.as_str())
-                };
-            let value: i128 = i128::from_str_radix(digits, radix).unwrap_or(0);
-            let reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::Imm(reg, IrType::Int(32), value));
-            Ok(reg)
-        }
-        ExprKind::Float(text) => {
-            let value: f64 = text.replace('_', "").parse().unwrap_or(0.0);
-            let reg = builder.fresh_reg();
-            // For floats, we store the bits as an integer immediate
-            builder.emit_inst(IrInst::Imm(reg, IrType::Float(64), value.to_bits() as i128));
-            Ok(reg)
-        }
-        ExprKind::Bool(value) => {
-            let reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::Imm(reg, IrType::Bool, if *value { 1 } else { 0 }));
-            Ok(reg)
-        }
-        ExprKind::Char(value) => {
-            let reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::Imm(reg, IrType::Int(32), *value as i128));
-            Ok(reg)
-        }
-        ExprKind::String(_) | ExprKind::SliceLiteral { .. } => Err(CodegenError::new(
-            "string and slice literals are not supported by the draft IR backend",
-        )),
-        ExprKind::Ident(name) => {
-            let reg = builder.get_var_reg(name);
-            builder.emit_inst(IrInst::Load(reg, IrType::Int(32), reg));
-            Ok(reg)
-        }
-        ExprKind::Binary { op, left, right } => {
-            let lhs = gen_expr(builder, left)?;
-            let rhs = gen_expr(builder, right)?;
-            let result = builder.fresh_reg();
-            let bin_op = match op {
-                BinaryOp::Add => BinOp::Add,
-                BinaryOp::Sub => BinOp::Sub,
-                BinaryOp::Mul => BinOp::Mul,
-                BinaryOp::Div => BinOp::SDiv,
-                BinaryOp::Mod => BinOp::SRem,
-                BinaryOp::BitAnd => BinOp::And,
-                BinaryOp::BitOr => BinOp::Or,
-                BinaryOp::BitXor => BinOp::Xor,
-                BinaryOp::Shl => BinOp::Shl,
-                BinaryOp::Shr => BinOp::AShr,
-                _ => BinOp::Add,
-            };
-            builder.emit_inst(IrInst::BinOp(bin_op, IrType::Int(32), result, lhs, rhs));
-            Ok(result)
-        }
-        ExprKind::Unary { op, operand } => {
-            let operand_reg = gen_expr(builder, operand)?;
-            let result = builder.fresh_reg();
-            let un_op = match op {
-                UnaryOp::Neg => UnOp::Neg,
-                UnaryOp::Not => UnOp::Not,
-                UnaryOp::BitNot => UnOp::BitNot,
-            };
-            builder.emit_inst(IrInst::UnOp(un_op, IrType::Int(32), result, operand_reg));
-            Ok(result)
-        }
-        ExprKind::Call { callee, args, .. } => {
-            if let ExprKind::Ident(name) = &callee.kind {
-                let mut arg_regs = Vec::new();
-                for arg in args {
-                    let arg_reg = gen_expr(builder, &arg.value)?;
-                    arg_regs.push(arg_reg);
-                }
-                let result = builder.fresh_reg();
-                builder.emit_inst(IrInst::Call(
-                    result,
-                    name.clone(),
-                    arg_regs,
-                    IrType::Int(32),
-                ));
-                Ok(result)
-            } else {
-                let reg = builder.fresh_reg();
-                builder.emit_inst(IrInst::BinOp(
-                    BinOp::Add,
-                    IrType::Int(32),
-                    reg,
-                    Reg(0),
-                    Reg(0),
-                ));
-                Ok(reg)
-            }
-        }
-        ExprKind::Alloc { .. } => {
-            let reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::AllocSlice(reg, IrType::Int(32), Reg(0), Reg(0)));
-            Ok(reg)
-        }
-        ExprKind::InterfaceLiteral { .. } => {
-            let reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::Alloca(reg, IrType::Int(32)));
-            Ok(reg)
-        }
-        ExprKind::Cast { .. } => {
-            let reg = builder.fresh_reg();
-            builder.emit_inst(IrInst::BitCast(
-                reg,
-                IrType::Int(32),
-                IrType::Int(32),
-                Reg(0),
-            ));
-            Ok(reg)
-        }
-        ExprKind::Move(inner) | ExprKind::Copy(inner) => gen_expr(builder, inner),
-        ExprKind::Member { base, field: _ } => {
-            let base_reg = gen_expr(builder, base)?;
-            let result = builder.fresh_reg();
-            // Simplified: just add field offset (0 for now, real implementation needs field offsets)
-            builder.emit_inst(IrInst::GetElemPtr(
-                result,
-                IrType::Int(32),
-                base_reg,
-                Reg(0),
-            ));
-            Ok(result)
-        }
-        ExprKind::Index { base, index } => {
-            let base_reg = gen_expr(builder, base)?;
-            let index_reg = gen_expr(builder, index)?;
-            let result = builder.fresh_reg();
-            builder.emit_inst(IrInst::IndexSlice(
-                result,
-                IrType::Int(32),
-                base_reg,
-                index_reg,
-            ));
-            Ok(result)
-        }
-        ExprKind::Comptime(inner) => gen_expr(builder, inner),
-        ExprKind::ArrayLiteral { kind, .. } => {
-            match kind {
-                ArrayLiteralKind::Repeated(value, _) => gen_expr(builder, value),
-                ArrayLiteralKind::Explicit(elements) => {
-                    // For array literals, we'd need to allocate and initialize
-                    // For now, just evaluate the first element as a placeholder
-                    if let Some(first) = elements.first() {
-                        gen_expr(builder, first)
-                    } else {
-                        let reg = builder.fresh_reg();
-                        builder.emit_inst(IrInst::Imm(reg, IrType::Int(32), 0));
-                        Ok(reg)
-                    }
-                }
-            }
-        }
-        ExprKind::Quote(_) | ExprKind::Unquote(_) => Err(CodegenError::new(
-            "quote/unquote must be expanded before IR generation".to_string(),
-        )),
-    }
 }
 
 fn compute_pure_functions(program: &Program) -> HashSet<String> {
