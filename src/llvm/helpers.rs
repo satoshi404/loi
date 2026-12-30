@@ -1,5 +1,4 @@
 use super::*;
-
 pub(crate) const SUPPORTED_INTRINSICS: &[&str] = &[
     "callback",
     "print",
@@ -34,11 +33,9 @@ pub(crate) const SUPPORTED_INTRINSICS: &[&str] = &[
     "slice_ptr",
     "zeroed",
 ];
-
 pub(crate) fn is_signed(ty: &Ty) -> bool {
     matches!(ty, Ty::I8 | Ty::I16 | Ty::I32 | Ty::I64 | Ty::IntLiteral)
 }
-
 /// Bit width of an integer Loi type (booleans are not counted: their shifts
 /// are rejected elsewhere).
 pub(crate) fn int_bits(ty: &Ty) -> Option<usize> {
@@ -50,7 +47,6 @@ pub(crate) fn int_bits(ty: &Ty) -> Option<usize> {
         _ => None,
     }
 }
-
 /// The most negative value of a signed type, in LLVM integer syntax.
 pub(crate) fn signed_min(ty: &Ty) -> Option<&'static str> {
     match ty {
@@ -61,7 +57,6 @@ pub(crate) fn signed_min(ty: &Ty) -> Option<&'static str> {
         _ => None,
     }
 }
-
 pub(crate) fn op_to_binary(op: AssignOp) -> BinaryOp {
     match op {
         AssignOp::Add => BinaryOp::Add,
@@ -77,7 +72,6 @@ pub(crate) fn op_to_binary(op: AssignOp) -> BinaryOp {
         AssignOp::Assign => BinaryOp::Add,
     }
 }
-
 pub(crate) fn sanitize(name: &str) -> String {
     name.chars()
         .map(|ch| {
@@ -89,14 +83,12 @@ pub(crate) fn sanitize(name: &str) -> String {
         })
         .collect()
 }
-
 /// LLVM local type identifiers cannot contain `::`, which qualified imports
 /// use in their Loi names. Mirror the C11 `loi_t_` prefix so both backends have
 /// a stable, collision-free spelling for each shape.
 pub(crate) fn llvm_type_name(name: &str) -> String {
     format!("%loi_t_{}", sanitize(name))
 }
-
 /// Fold a negative integer literal into an LLVM constant of the expected
 /// signed width. Returns `None` if the literal is malformed or out of range.
 pub(crate) fn negative_int_literal(text: &str, ty: &Ty) -> Option<String> {
@@ -134,7 +126,6 @@ pub(crate) fn negative_int_literal(text: &str, ty: &Ty) -> Option<String> {
     }
     Some(value.to_string())
 }
-
 pub(crate) fn int_literal(text: &str, ty: &Ty) -> Result<String, String> {
     let text = text.replace('_', "");
     // Unquoting a compile-time integer can produce a signed literal directly,
@@ -155,7 +146,6 @@ pub(crate) fn int_literal(text: &str, ty: &Ty) -> Result<String, String> {
     .map_err(|_| format!("LLVM backend could not parse integer literal '{text}'"))?;
     Ok(value.to_string())
 }
-
 /// LLVM requires a decimal point in the mantissa even when an exponent is
 /// present: `1e-6` is parsed as an integer constant, while `1.0e-6` is valid.
 pub(crate) fn normalize_float_text(text: String) -> String {
@@ -173,7 +163,6 @@ pub(crate) fn normalize_float_text(text: String) -> String {
         format!("{text}.0")
     }
 }
-
 pub(crate) fn float_literal(text: &str, ty: &Ty) -> String {
     let text = text.replace('_', "");
     if *ty == Ty::F32 {
@@ -188,7 +177,6 @@ pub(crate) fn float_literal(text: &str, ty: &Ty) -> String {
         .unwrap_or(text.clone());
     normalize_float_text(parsed)
 }
-
 pub(crate) fn escape(text: &str) -> String {
     let mut out = String::new();
     for byte in text.as_bytes() {
@@ -205,11 +193,9 @@ pub(crate) fn escape(text: &str) -> String {
     out.push_str("\\00");
     out
 }
-
 pub(crate) fn declare_float_helper_decls() -> String {
     "@.loi_float_fmt = internal constant [5 x i8] c\"%.*g\\00\"\n".to_string()
 }
-
 pub(crate) fn loi_print_float_helper(sz: &str, lg: &str) -> String {
     let mut s = String::from(
         r#"define void @loi_print_float(double %value) {
@@ -218,12 +204,10 @@ entry:
   %precision = alloca i32
   store i32 1, ptr %precision
   br label %loop
-
 loop:
   %prec = load i32, ptr %precision
   %within = icmp ule i32 %prec, 17
   br i1 %within, label %body, label %fallback
-
 body:
   %fmt = getelementptr inbounds [5 x i8], ptr @.loi_float_fmt, i64 0, i64 0
   %bufptr = getelementptr inbounds [32 x i8], ptr %buf, i64 0, i64 0
@@ -231,25 +215,21 @@ body:
   %parsed = call double @strtod(ptr %bufptr, ptr null)
   %same = fcmp oeq double %parsed, %value
   br i1 %same, label %done, label %next
-
 next:
   %incremented = add i32 %prec, 1
   store i32 %incremented, ptr %precision
   br label %loop
-
 fallback:
   %final = getelementptr inbounds [32 x i8], ptr %buf, i64 0, i64 0
   %stdout = call ptr @loi_stream(i32 1)
   call i32 @fputs(ptr %final, ptr %stdout)
   ret void
-
 done:
   %donebuf = getelementptr inbounds [32 x i8], ptr %buf, i64 0, i64 0
   %donestream = call ptr @loi_stream(i32 1)
   call i32 @fputs(ptr %donebuf, ptr %donestream)
   ret void
 }
-
 declare double @strtod(ptr, ptr)
 "#,
     );
@@ -260,21 +240,17 @@ declare double @strtod(ptr, ptr)
     }
     s
 }
-
 /// POSIX millisecond sleep. The helper mirrors `nanosleep` retries from the
 /// C11 runtime so LLVM builds do not need a C shim for the clock package.
 pub(crate) fn loi_sleep_ms_helper(sz: &str, lg: &str) -> String {
     let mut s = String::from(
         r#"
 %LoiTimespec = type { i64, __LG__ }
-
 declare i32 @nanosleep(ptr, ptr)
-
 define void @loi_sleep_ms(i32 %millis) {
 entry:
   %negative = icmp slt i32 %millis, 0
   br i1 %negative, label %done, label %setup
-
 setup:
   %ms64 = sext i32 %millis to i64
   %seconds = sdiv i64 %ms64, 1000
@@ -288,12 +264,10 @@ __NANOS_CONVERT__
   %nsec_ptr = getelementptr %LoiTimespec, ptr %request, i32 0, i32 1
   store __LG__ %nanos, ptr %nsec_ptr
   br label %loop
-
 loop:
   %status = call i32 @nanosleep(ptr %request, ptr %remaining)
   %finished = icmp eq i32 %status, 0
   br i1 %finished, label %done, label %resume
-
 resume:
   %rest_sec_ptr = getelementptr %LoiTimespec, ptr %remaining, i32 0, i32 0
   %rest_sec = load i64, ptr %rest_sec_ptr, align 8
@@ -302,7 +276,6 @@ resume:
   store i64 %rest_sec, ptr %sec_ptr, align 8
   store __LG__ %rest_nsec, ptr %nsec_ptr
   br label %loop
-
 done:
   ret void
 }
@@ -320,4 +293,3 @@ done:
     }
     s
 }
-

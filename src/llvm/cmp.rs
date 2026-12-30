@@ -1,5 +1,4 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     pub(crate) fn cmp_helper_name(&self, ty: &Ty, ord: bool) -> String {
         format!(
@@ -8,7 +7,6 @@ impl<'a> Emitter<'a> {
             self.clone_suffix(ty)
         )
     }
-
     pub(crate) fn native_eq(ty: &Ty) -> bool {
         matches!(
             ty,
@@ -30,7 +28,6 @@ impl<'a> Emitter<'a> {
                 | Ty::FloatLiteral
         )
     }
-
     pub(crate) fn native_ord(ty: &Ty) -> bool {
         matches!(
             ty,
@@ -50,7 +47,6 @@ impl<'a> Emitter<'a> {
                 | Ty::FloatLiteral
         )
     }
-
     pub(crate) fn native_cmp(&self, ty: &Ty, ord: bool) -> bool {
         if ord {
             Self::native_ord(ty)
@@ -58,17 +54,14 @@ impl<'a> Emitter<'a> {
             Self::native_eq(ty)
         }
     }
-
     pub(crate) fn cmp_fresh(counter: &mut usize, prefix: &str) -> String {
         *counter += 1;
         format!("{prefix}{}", *counter)
     }
-
     pub(crate) fn cmp_label(counter: &mut usize, prefix: &str) -> String {
         *counter += 1;
         format!("{prefix}{}", *counter)
     }
-
     /// Collect composite types that need a structural comparison helper. The
     /// root is emitted first, followed by its dependencies, so the textual IR
     /// always contains a declaration before a helper is called.
@@ -102,7 +95,6 @@ impl<'a> Emitter<'a> {
             _ => {}
         }
     }
-
     pub(crate) fn ensure_cmp_helpers(&mut self, ty: &Ty, ord: bool) -> Result<(), String> {
         let mut types = Vec::new();
         self.collect_cmp_types(ty, ord, &mut types);
@@ -125,7 +117,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     /// Append instructions comparing two SSA values of `ty`. Composite values
     /// call generated helpers mirroring the C11 contract: equality is
     /// field-wise, ordering returns -1/0/1.
@@ -150,7 +141,6 @@ impl<'a> Emitter<'a> {
         ));
         Ok(result)
     }
-
     pub(crate) fn native_cmp_value(
         &self,
         out: &mut Vec<String>,
@@ -186,7 +176,6 @@ impl<'a> Emitter<'a> {
         out.push(format!("{result} = sub i32 {greater_i}, {less_i}"));
         Ok(result)
     }
-
     pub(crate) fn cmp_definition(&self, ty: &Ty, ord: bool, name: &str) -> Result<String, String> {
         let llvm = self.llvm_type(ty)?;
         let result_ty = if ord { "i32" } else { "i1" };
@@ -275,7 +264,6 @@ impl<'a> Emitter<'a> {
         out.push("}".to_string());
         Ok(out.join("\n"))
     }
-
     pub(crate) fn cmp_array_definition(
         &self,
         out: &mut Vec<String>,
@@ -324,7 +312,6 @@ impl<'a> Emitter<'a> {
             Ok(accumulated.unwrap_or_else(|| "true".to_string()))
         }
     }
-
     pub(crate) fn cmp_slice_definition(
         &self,
         out: &mut Vec<String>,
@@ -428,7 +415,6 @@ impl<'a> Emitter<'a> {
             Ok("true".to_string())
         }
     }
-
     pub(crate) fn cmp_choice_definition(
         &self,
         out: &mut Vec<String>,
@@ -606,7 +592,6 @@ impl<'a> Emitter<'a> {
         let llvm = self.llvm_type(ty)?;
         let result = self.fresh("%bin");
         let signed = is_signed(ty);
-
         // Signed +, - and * trap on overflow, exactly like the C11 helpers,
         // unless unchecked arithmetic is enabled for this build.
         if self.checked_arithmetic
@@ -632,7 +617,6 @@ impl<'a> Emitter<'a> {
             self.checked_fail(&overflowed, "integer overflow", span);
             return Ok(value);
         }
-
         // Divisions and remainders trap on a zero divisor. Signed division also
         // traps on MIN / -1; signed MIN % -1 is defined to be zero in Loi.
         if int_bits(ty).is_some() && matches!(op, BinaryOp::Div | BinaryOp::Mod) {
@@ -645,7 +629,6 @@ impl<'a> Emitter<'a> {
                 "remainder by zero"
             };
             self.checked_fail(&divisor_is_zero, message, span);
-
             if signed {
                 let minimum = signed_min(ty)
                     .ok_or_else(|| format!("LLVM backend cannot check division for '{ty}'"))?;
@@ -677,7 +660,6 @@ impl<'a> Emitter<'a> {
                 }
             }
         }
-
         // Shift counts must be in [0, width), as in the C11 backend.
         if matches!(op, BinaryOp::Shl | BinaryOp::Shr)
             && let Some(bits) = int_bits(ty)
@@ -687,7 +669,6 @@ impl<'a> Emitter<'a> {
                 .line(format!("{out_of_range} = icmp uge {llvm} {right}, {bits}"));
             self.checked_fail(&out_of_range, "shift count out of range", span);
         }
-
         let code = match op {
             BinaryOp::Add if ty.is_float() => format!("{result} = fadd {llvm} {left}, {right}"),
             BinaryOp::Add => format!("{result} = add {llvm} {left}, {right}"),
@@ -726,7 +707,6 @@ impl<'a> Emitter<'a> {
             BinaryOp::And | BinaryOp::Or | BinaryOp::Is => {
                 return Err(format!("LLVM backend cannot lower operator '{op:?}' here"));
             }
-
         };
         self.current.line(code);
         Ok(result)

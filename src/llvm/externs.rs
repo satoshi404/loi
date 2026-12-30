@@ -1,11 +1,9 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     pub(crate) fn gen_extern_call(&mut self, decl: &FunctionDecl, args: &[CallArg]) -> Result<String, String> {
         let abi = self.extern_abi(decl)?;
         let name = self.function_name(decl);
         let mut operands: Vec<String> = Vec::new();
-
         let sret_slot = match &abi.ret {
             ExternValueAbi::Aggregate { llvm, abi }
                 if matches!(abi.ret, crate::abi::Ret::Indirect) =>
@@ -17,7 +15,6 @@ impl<'a> Emitter<'a> {
             }
             _ => None,
         };
-
         let variadic_index = decl.params.iter().position(|param| param.variadic);
         let fixed = variadic_index.unwrap_or(decl.params.len());
         for (index, (arg, param)) in args.iter().zip(decl.params.iter().take(fixed)).enumerate() {
@@ -70,7 +67,6 @@ impl<'a> Emitter<'a> {
             let slice = self.gen_variadic_slice(&args[index.min(args.len())..], &element)?;
             operands.push(format!("%LoiSlice {slice}"));
         }
-
         let rendered = operands.join(", ");
         match &abi.ret {
             ExternValueAbi::Plain(ty) => {
@@ -140,5 +136,4 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-
 }

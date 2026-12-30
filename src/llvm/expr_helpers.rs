@@ -1,7 +1,5 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
-
     pub(crate) fn coerce(&mut self, value: &str, from: &Ty, to: &Ty) -> Result<String, String> {
         let from = from.concretize();
         let to = to.concretize();
@@ -178,7 +176,6 @@ impl<'a> Emitter<'a> {
         self.current.line(instruction);
         Ok(result)
     }
-
     /// Pack trailing call arguments into the `%LoiSlice` a variadic parameter
     /// receives. The values live in a stack array for the duration of the call,
     /// matching the C11 compound literal and its `LoiSlice` ABI.
@@ -220,7 +217,6 @@ impl<'a> Emitter<'a> {
         ));
         Ok(slice)
     }
-
     pub(crate) fn gen_slice_concat(
         &mut self,
         left: &Expr,
@@ -239,7 +235,6 @@ impl<'a> Emitter<'a> {
         ));
         Ok(result)
     }
-
     pub(crate) fn gen_slice_repeat(
         &mut self,
         slice: &Expr,
@@ -260,7 +255,6 @@ impl<'a> Emitter<'a> {
         ));
         Ok(result)
     }
-
     /// Tamanho em bytes de um elemento de slice, para passar ao helper de concatenação.
     pub(crate) fn element_size_of(&self, ty: &Ty) -> Result<u32, String> {
         Ok(match ty.concretize() {
@@ -278,14 +272,12 @@ impl<'a> Emitter<'a> {
             }
         })
     }
-
     pub(crate) fn is_numeric_literal(expr: &Expr) -> bool {
         matches!(
             expr.kind,
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Char(_)
         )
     }
-
     /// Keep unsuffixed literals unsuffixed until the other operand supplies a
     /// width. This mirrors `types::common_numeric`, which lets `0xc0 | u64`
     /// lower to `i64` instead of defaulting the literal to `i32` first.
@@ -303,7 +295,6 @@ impl<'a> Emitter<'a> {
             _ => self.infer(expr, expected).map(|ty| ty.concretize()),
         }
     }
-
     pub(crate) fn infer(&self, expr: &Expr, expected: Option<&Ty>) -> Result<Ty, String> {
         match &expr.kind {
             ExprKind::GenericType { .. } => {
@@ -550,5 +541,4 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-
 }

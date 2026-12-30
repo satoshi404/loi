@@ -1,10 +1,8 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     // --------------------------------------------------------------
     // Statements
     // --------------------------------------------------------------
-
     pub(crate) fn emit_block(&mut self, block: &ast::Block) -> Result<(), String> {
         self.scopes.push(HashMap::new());
         for statement in &block.statements {
@@ -16,7 +14,6 @@ impl<'a> Emitter<'a> {
         self.scopes.pop();
         Ok(())
     }
-
     pub(crate) fn emit_stmt(&mut self, statement: &Stmt) -> Result<(), String> {
         match &statement.kind {
             StmtKind::Let {
@@ -120,7 +117,6 @@ impl<'a> Emitter<'a> {
                 if self.current.terminator.is_none() {
                     self.current.terminate(format!("br label %{end_label}"));
                 }
-
                 self.push_block(else_label.clone());
                 match else_branch {
                     Some(ElseBranch::Block(block)) => self.emit_block(block)?,
@@ -344,7 +340,6 @@ impl<'a> Emitter<'a> {
                     .line(format!("{bound} = extractvalue %LoiSlice {slice_value}, 1"));
                 self.current
                     .line(format!("store {index_llvm} {bound}, ptr {length}"));
-
                 let cond_label = self.fresh_label("foreach.cond");
                 let body_label = self.fresh_label("foreach.body");
                 let end_label = self.fresh_label("foreach.end");
@@ -358,7 +353,6 @@ impl<'a> Emitter<'a> {
                 self.current.terminate(format!(
                     "br i1 {more}, label %{body_label}, label %{end_label}"
                 ));
-
                 self.loops.push((cond_label.clone(), end_label.clone()));
                 self.loop_guard_bases.push(self.guards.len());
                 self.push_block(body_label);
@@ -417,7 +411,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     /// Emit the statements of an already-scoped block.
     pub(crate) fn emit_block_contents(&mut self, block: &ast::Block) -> Result<(), String> {
         for statement in &block.statements {
@@ -428,5 +421,4 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
 }

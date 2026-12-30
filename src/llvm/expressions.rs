@@ -1,5 +1,4 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     // --------------------------------------------------------------
     // Expressions
@@ -84,7 +83,6 @@ impl<'a> Emitter<'a> {
             )),
         }
     }
-
     /// `value is Choice.Variant` compares the tag, matching the C11 backend's
     /// `loi_f_tag` test without narrowing or constructing a payload.
     pub(crate) fn gen_is_expr(&mut self, left: &Expr, right: &Expr) -> Result<String, String> {
@@ -112,7 +110,6 @@ impl<'a> Emitter<'a> {
             .line(format!("{result} = icmp eq i32 {tag}, {index}"));
         Ok(result)
     }
-
     /// Construct `Choice.Variant(value)` by storing the payload into the
     /// integer backing array, mirroring the C11 compound literal union store.
     pub(crate) fn gen_choice_constructor(
@@ -170,7 +167,6 @@ impl<'a> Emitter<'a> {
         ));
         Ok(result)
     }
-
     /// Checked payload read. A wrong variant aborts with the same diagnostic
     /// text and source position as the C11 getter.
     pub(crate) fn gen_choice_payload(
@@ -238,7 +234,6 @@ impl<'a> Emitter<'a> {
         ));
         Ok(result)
     }
-
     pub(crate) fn gen_logical(&mut self, op: BinaryOp, left: &Expr, right: &Expr) -> Result<String, String> {
         let left = self.gen_expr(left, Some(&Ty::Bool))?;
         let rhs_label = self.fresh_label("logic.rhs");
@@ -265,7 +260,6 @@ impl<'a> Emitter<'a> {
             .line(format!("{loaded} = load i1, ptr {result}"));
         Ok(loaded)
     }
-
     pub(crate) fn const_expr_value(&self, expr: &Expr) -> Result<crate::const_eval::ConstValue, String> {
         let mut evaluator = crate::const_eval::ConstEvaluator::new(self.program);
         for item in &self.program.items {

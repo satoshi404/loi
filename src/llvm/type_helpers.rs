@@ -1,5 +1,4 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     pub(crate) fn ast_type(&self, ty: &Type) -> Result<Ty, String> {
         match ty {
@@ -60,7 +59,6 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-
     /// Payload backing layout for a choice. The C11 backend uses a union whose
     /// alignment is the largest payload alignment; an integer array with that
     /// element width gives LLVM the same size and alignment.
@@ -89,7 +87,6 @@ impl<'a> Emitter<'a> {
             words,
         })
     }
-
     pub(crate) fn llvm_type(&self, ty: &Ty) -> Result<String, String> {
         match ty {
             Ty::I8 | Ty::U8 => Ok("i8".to_string()),
@@ -119,7 +116,6 @@ impl<'a> Emitter<'a> {
             other => Err(format!("LLVM backend does not support type '{other}'")),
         }
     }
-
     pub(crate) fn global_type(&self, name: &str) -> Result<Ty, String> {
         let decl = self
             .globals
@@ -147,14 +143,12 @@ impl<'a> Emitter<'a> {
             _ => Ty::I32,
         })
     }
-
     pub(crate) fn shape_decl(&self, name: &str) -> Option<&InterfaceDecl> {
         self.program.items.iter().find_map(|item| match item {
             Item::Interface(decl) if decl.name == name => Some(decl),
             _ => None,
         })
     }
-
     /// Natural `(size, alignment)` of a shape without its own `align`
     /// attribute. Nested shapes and choices keep their declared attributes.
     pub(crate) fn natural_shape_layout(&self, name: &str, packed: bool) -> Result<(i64, i64), String> {
@@ -181,7 +175,6 @@ impl<'a> Emitter<'a> {
         }
         Ok((Self::align_up(size, alignment), alignment))
     }
-
     /// LLVM type with size zero and alignment `align`, used to raise a struct's
     /// alignment without adding bytes.
     pub(crate) fn zero_aligned_type(align: i64) -> String {
@@ -191,7 +184,6 @@ impl<'a> Emitter<'a> {
             format!("[0 x <{} x i64>]", align / 8)
         }
     }
-
     /// Minimum alignment declared by `with { align: N }` on a shape or choice.
     pub(crate) fn declared_type_alignment(&self, name: &str) -> Option<i64> {
         self.program.items.iter().find_map(|item| match item {
@@ -206,7 +198,6 @@ impl<'a> Emitter<'a> {
             _ => None,
         })
     }
-
     pub(crate) fn type_alignment(&self, ty: &Ty) -> Option<i64> {
         match ty {
             Ty::Named(name) => self.declared_type_alignment(name),
@@ -214,7 +205,6 @@ impl<'a> Emitter<'a> {
             _ => None,
         }
     }
-
     /// Append `, align N` to every `alloca` of a type that declares a minimum
     /// alignment. LLVM has no type-level alignment attribute, so the alignment
     /// has to be attached to each allocation and global instead.
@@ -238,7 +228,6 @@ impl<'a> Emitter<'a> {
         if aligned.is_empty() {
             return text;
         }
-
         let mentions_type = |line: &str, ty: &str| {
             let mut rest = line;
             while let Some(index) = rest.find(ty) {
@@ -251,7 +240,6 @@ impl<'a> Emitter<'a> {
             }
             false
         };
-
         let mut out = String::with_capacity(text.len());
         for line in text.split_inclusive('\n') {
             let body = line.trim_end_matches('\n');
@@ -271,7 +259,6 @@ impl<'a> Emitter<'a> {
         }
         out
     }
-
     /// File-scope bindings are emitted as internal globals with the same symbol
     /// shape as the C11 backend. Constant initializers are folded by the shared
     /// const evaluator, so `comptime` values agree across backends.
@@ -286,7 +273,6 @@ impl<'a> Emitter<'a> {
             .ok_or_else(|| format!("LLVM backend: shape '{name}' has no field '{field}'"))?;
         Ok((index, self.ast_type(&fields[index].1)?))
     }
-
     pub(crate) fn zero_value(&self, ty: &Ty) -> Result<String, String> {
         match ty {
             Ty::Bool => Ok("false".to_string()),
@@ -303,13 +289,11 @@ impl<'a> Emitter<'a> {
             )),
         }
     }
-
     /// Byte size of a slice element. Scalars and scalar-only shapes have a
     /// static layout that matches the C11 backend.
     pub(crate) fn element_size(&self, ty: &Ty) -> Result<i64, String> {
         Ok(self.value_layout(ty, &mut Vec::new())?.0)
     }
-
     /// `(size, alignment)` of a value stored in an LLVM slice. The rules mirror
     /// the C11 struct layout for the scalar subset accepted by
     /// `validate_slice_element`.
@@ -412,9 +396,7 @@ impl<'a> Emitter<'a> {
         };
         Ok(layout)
     }
-
     pub(crate) fn align_up(value: i64, alignment: i64) -> i64 {
         (value + alignment - 1) / alignment * alignment
     }
-
 }

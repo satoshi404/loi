@@ -1,9 +1,9 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
-    pub(crate) fn emit_globals(&self) -> Result<String, String> {
+    pub(crate) fn emit_globals(&mut self) -> Result<String, String> {
         let mut out = String::new();
-        for name in &self.global_order {
+        let order: Vec<String> = self.global_order.clone();
+        for name in &order {
             // `Code` values are compile-time only: they are expanded by
             // `splice` before either backend runs and have no runtime
             // representation, so no global slot is emitted for them.
@@ -31,7 +31,8 @@ impl<'a> Emitter<'a> {
             let align = align
                 .map(|value| format!(", align {value}"))
                 .unwrap_or_default();
-            let Some(value) = self.global_values.get(name) else {
+            let value = self.global_values.get(name).cloned();
+            let Some(value) = value.as_ref() else {
                 out.push_str(&format!(
                     "{symbol} = internal global {llvm} {}{align}\n",
                     self.zero_value(&ty)?
@@ -52,9 +53,8 @@ impl<'a> Emitter<'a> {
         }
         Ok(out)
     }
-
     pub(crate) fn global_const(
-        &self,
+        &mut self,
         value: &crate::const_eval::ConstValue,
         ty: &Ty,
         name: &str,
@@ -107,30 +107,7 @@ impl<'a> Emitter<'a> {
                 Ok((format!("ptr {array}"), vec![definition]))
             }
             ConstValue::Array { .. } => Ok((self.const_scalar(value, ty)?, Vec::new())),
-            ConstValue::Slice {
-                element,
-                values: items,
-            } => {
-                let element_llvm = self.llvm_type(element)?;
-                let values = items
-                    .iter()
-                    .map(|item| self.typed_const(item, element))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let array = format!("@loi_g_{name}.data");
-                let definition = if values.is_empty() {
-                    format!("{array} = internal constant [0 x {element_llvm}] zeroinitializer")
-                } else {
-                    format!(
-                        "{array} = internal constant [{} x {element_llvm}] [{}]",
-                        values.len(),
-                        values.join(", ")
-                    )
-                };
-                Ok((
-                    format!("{{ ptr {array}, {} {} }}", self.size_llvm(), values.len()),
-                    vec![definition],
-                ))
-            }
+            ConstValue::Slice { element, values: items } => self.global_const_slice(element, items, name, ty),
             ConstValue::Shape {
                 name: shape,
                 fields,
@@ -159,7 +136,6 @@ impl<'a> Emitter<'a> {
             )),
         }
     }
-
     pub(crate) fn typed_const(
         &self,
         value: &crate::const_eval::ConstValue,
@@ -168,7 +144,6 @@ impl<'a> Emitter<'a> {
         let llvm = self.llvm_type(ty)?;
         Ok(format!("{} {}", llvm, self.const_scalar(value, ty)?))
     }
-
     /// Constant choice aggregate. Payloads restricted by the checker are
     /// scalar-like, so their bit pattern can be placed in the integer backing
     /// array. Shape payload constants would need a compile-time bitcast and
@@ -246,7 +221,6 @@ impl<'a> Emitter<'a> {
             words.join(", ")
         ))
     }
-
     pub(crate) fn const_scalar(
         &self,
         value: &crate::const_eval::ConstValue,
@@ -288,7 +262,6 @@ impl<'a> Emitter<'a> {
             _ => Err("LLVM backend does not support this global initializer".to_string()),
         }
     }
-
     /// LLVM literal floats need a decimal point or exponent; Rust's `Display`
     /// prints integral values as bare integers (for example `55`), which clang
     /// rejects in a `double` constant. `float` constants must also be exactly
@@ -321,7 +294,6 @@ impl<'a> Emitter<'a> {
         }
         normalize_float_text(number.to_string())
     }
-
     pub(crate) fn const_integer(
         &self,
         value: &crate::const_eval::ConstValue,
@@ -346,7 +318,6 @@ impl<'a> Emitter<'a> {
         };
         Ok(masked.to_string())
     }
-
     /// Evaluate a constant integer expression. Returns None if not a constant.
     pub(crate) fn const_int(expr: &crate::ast::Expr) -> Option<i128> {
         match &expr.kind {
@@ -424,5 +395,31 @@ impl<'a> Emitter<'a> {
             _ => None,
         }
     }
-
+    pub(crate) fn global_const_slice(
+        &mut self,
+        element: &Ty,
+        items: &[crate::const_eval::ConstValue],
+        name: &str,
+        ty: &Ty,
+    ) -> Result<(String, Vec<String>), String> {
+    let element_llvm = self.llvm_type(element)?;
+    let values = items
+        .iter()
+        .map(|item| self.typed_const(item, element))
+        .collect::<Result<Vec<_>, _>>()?;
+    let array = format!("@loi_g_{name}.data");
+    let definition = if values.is_empty() {
+        format!("{array} = internal constant [0 x {element_llvm}] zeroinitializer")
+    } else {
+        format!(
+            "{array} = internal constant [{} x {element_llvm}] [{}]",
+            values.len(),
+            values.join(", ")
+        )
+    };
+    Ok((
+        format!("{{ ptr {array}, {} {} }}", self.size_llvm(), values.len()),
+        vec![definition],
+    ))
+}
 }

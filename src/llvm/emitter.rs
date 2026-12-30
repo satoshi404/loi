@@ -1,5 +1,4 @@
 use super::*;
-
 pub struct Emitter<'a> {
     pub(crate) program: &'a Program,
     pub(crate) target: LlvmTarget,
@@ -48,8 +47,6 @@ pub struct Emitter<'a> {
     /// (even if `defined` is empty).
     pub(crate) is_multi_file: bool,
 }
-
-
 impl<'a> Emitter<'a> {
     pub(crate) fn new(
         program: &'a Program,
@@ -110,7 +107,6 @@ impl<'a> Emitter<'a> {
         emitter.validate()?;
         Ok(emitter)
     }
-
     pub(crate) fn size_llvm(&self) -> &'static str {
         self.target.size_llvm_ty()
     }
@@ -120,6 +116,4 @@ impl<'a> Emitter<'a> {
     // --------------------------------------------------------------
     // Type and value helpers
     // --------------------------------------------------------------
-
 }
-

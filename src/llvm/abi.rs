@@ -1,5 +1,4 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     pub(crate) fn declared_return(&self, decl: &FunctionDecl) -> Ty {
         match &decl.return_type {
@@ -7,7 +6,6 @@ impl<'a> Emitter<'a> {
             None => Ty::Void,
         }
     }
-
     /// `main` always has a C-compatible `i32` result, even when the Loi flow
     /// omits its return type; the driver then returns zero.
     pub(crate) fn signature_return(&self, decl: &FunctionDecl) -> Ty {
@@ -18,7 +16,6 @@ impl<'a> Emitter<'a> {
             declared
         }
     }
-
     /// A variadic parameter is declared with its element type, but its flow
     /// body receives the collected arguments as a `%LoiSlice`, matching C11.
     pub(crate) fn param_ty(&self, param: &Param) -> Result<Ty, String> {
@@ -29,7 +26,6 @@ impl<'a> Emitter<'a> {
             Ok(ty)
         }
     }
-
     pub(crate) fn function_name(&self, decl: &FunctionDecl) -> String {
         if decl.name == "main" {
             return "main".to_string();
@@ -45,7 +41,6 @@ impl<'a> Emitter<'a> {
         }
         format!("loi_fn_{}", sanitize(&decl.name))
     }
-
     /// Calling convention family used for by-value records. Untargeted IR is
     /// compiled by the host clang, so the host architecture picks the rules.
     /// wasm32 has no by-value record ABI without multivalue, so generated
@@ -59,7 +54,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(self.target.arch())
     }
-
     /// Classify a shape for a by-value extern parameter or return.
     pub(crate) fn record_abi(&self, name: &str) -> Result<crate::abi::AggregateAbi, String> {
         let ty = Ty::Named(name.to_string());
@@ -68,7 +62,6 @@ impl<'a> Emitter<'a> {
         self.flatten_record_fields(name, 0, &mut fields)?;
         crate::abi::classify(self.native_abi_arch()?, size as u32, align as u32, &fields)
     }
-
     /// Flatten a scalar-only record into ABI leaf fields at absolute byte
     /// offsets. Packed or over-aligned shapes are rejected: their layout (and
     /// sometimes their ABI class) differs enough that the shim remains safer.
@@ -101,7 +94,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     pub(crate) fn flatten_record_field(
         &self,
         ty: &Ty,
@@ -140,7 +132,6 @@ impl<'a> Emitter<'a> {
         });
         Ok(())
     }
-
     pub(crate) fn extern_value_abi(&self, ty: &Ty) -> Result<ExternValueAbi, String> {
         match ty {
             Ty::Array(..) => {
@@ -158,7 +149,6 @@ impl<'a> Emitter<'a> {
             _ => Ok(ExternValueAbi::Plain(self.llvm_type(ty)?)),
         }
     }
-
     pub(crate) fn extern_abi(&self, decl: &FunctionDecl) -> Result<ExternAbi, String> {
         let ret = self.extern_value_abi(&self.signature_return(decl))?;
         let mut params = Vec::with_capacity(decl.params.len());
@@ -178,7 +168,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(ExternAbi { ret, params })
     }
-
     /// Render an extern declaration with the coerced C ABI types.
     pub(crate) fn extern_declaration_text(&self, decl: &FunctionDecl) -> Result<String, String> {
         let abi = self.extern_abi(decl)?;
@@ -233,7 +222,6 @@ impl<'a> Emitter<'a> {
             operands.join(", ")
         ))
     }
-
     pub(crate) fn spill_record(&mut self, llvm: &str, value: &str) -> String {
         let slot = self.fresh("%abi.arg");
         self.current.line(format!("{slot} = alloca {llvm}"));
@@ -241,7 +229,6 @@ impl<'a> Emitter<'a> {
             .line(format!("store {llvm} {value}, ptr {slot}"));
         slot
     }
-
     pub(crate) fn byte_pointer(&mut self, address: &str, offset: u32) -> String {
         if offset == 0 {
             return address.to_string();
@@ -252,7 +239,6 @@ impl<'a> Emitter<'a> {
         ));
         pointer
     }
-
     pub(crate) fn lower_aggregate_param(
         &mut self,
         llvm: &str,
@@ -325,7 +311,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(operands)
     }
-
     pub(crate) fn store_aggregate_return(
         &mut self,
         llvm: &str,
@@ -380,5 +365,4 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
 }

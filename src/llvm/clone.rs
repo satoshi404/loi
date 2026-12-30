@@ -1,5 +1,4 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     pub(crate) fn clone_suffix(&self, ty: &Ty) -> String {
         let raw = match ty {
@@ -16,15 +15,12 @@ impl<'a> Emitter<'a> {
             })
             .collect()
     }
-
     pub(crate) fn clone_helper_name(&self, ty: &Ty) -> String {
         format!("loi_clone_{}", self.clone_suffix(ty))
     }
-
     pub(crate) fn ty_contains_slice(&self, ty: &Ty) -> bool {
         self.ty_contains_slice_seen(ty, &mut Vec::new())
     }
-
     pub(crate) fn ty_contains_slice_seen(&self, ty: &Ty, seen: &mut Vec<String>) -> bool {
         match ty {
             Ty::Slice(_) => true,
@@ -45,7 +41,6 @@ impl<'a> Emitter<'a> {
             _ => false,
         }
     }
-
     pub(crate) fn collect_clone_types(&self, ty: &Ty, out: &mut Vec<Ty>) {
         if !self.ty_contains_slice(ty)
             || out
@@ -68,7 +63,6 @@ impl<'a> Emitter<'a> {
             _ => {}
         }
     }
-
     pub(crate) fn clone_signature(&self, ty: &Ty) -> Result<(String, String), String> {
         match ty {
             Ty::Slice(_) => Ok((
@@ -88,7 +82,6 @@ impl<'a> Emitter<'a> {
             )),
         }
     }
-
     /// Emit deep-clone helpers for every owned slice reachable from `ty`. The
     /// declarations are emitted before function bodies and the definitions
     /// after the shared slice runtime, matching the C11 helper contract.
@@ -112,7 +105,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     pub(crate) fn clone_definition(&self, ty: &Ty, name: &str) -> Result<String, String> {
         let (result, params) = self.clone_signature(ty)?;
         let mut lines = vec![
@@ -261,6 +253,4 @@ impl<'a> Emitter<'a> {
         lines.push("}".to_string());
         Ok(lines.join("\n"))
     }
-
-
 }

@@ -1,10 +1,8 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     // --------------------------------------------------------------
     // Collection and validation
     // --------------------------------------------------------------
-
     pub(crate) fn collect_names(&mut self) {
         for item in &self.program.items {
             match item {
@@ -67,7 +65,6 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-
     pub(crate) fn validate(&self) -> Result<(), String> {
         for item in &self.program.items {
             match item {
@@ -102,7 +99,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     pub(crate) fn validate_type(&self, ty: &Type) -> Result<(), String> {
         match ty {
             Type::Never(_) => Ok(()),
@@ -146,7 +142,6 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-
     /// A choice payload must have a fixed byte layout, matching the checker's
     /// restriction to scalars, marks and slice-free shapes. The value is stored
     /// in an integer backing array, so every payload also needs an LLVM type.
@@ -165,7 +160,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     /// Callback values use the opaque-pointer ABI, but their signature must be
     /// expressible with LLVM scalar types. Composites, slices, `cstr` and nested
     /// callbacks still need an agreed C/LLVM ABI and stay on the C11 path.
@@ -188,7 +182,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     /// Whether a type can be carried in a callback signature. This is broader
     /// than the scalar subset: slices, `cstr`, opaque handles, marks, choices,
     /// shapes and nested callbacks all have an LLVM representation and follow
@@ -196,7 +189,6 @@ impl<'a> Emitter<'a> {
     pub(crate) fn is_llvm_callback_type(&self, ty: &Ty) -> bool {
         !matches!(ty, Ty::Void | Ty::Never | Ty::Error) && self.llvm_type(ty).is_ok()
     }
-
     pub(crate) fn is_scalar_llvm_type(ty: &Ty) -> bool {
         matches!(
             ty,
@@ -218,7 +210,6 @@ impl<'a> Emitter<'a> {
                 | Ty::Ptr(_)
         )
     }
-
     /// Convert a syntactic callback signature into its semantic type.
     pub(crate) fn callback_sig(&self, params: &[Type], result: Option<&Type>) -> Result<CallbackSig, String> {
         let params = params
@@ -234,7 +225,6 @@ impl<'a> Emitter<'a> {
             result: Box::new(result),
         })
     }
-
     /// Resolve `callback(flow)` to the flow's C-compatible signature. The flow
     /// itself must be a local flow with input-only parameters; the C11 backend
     /// passes its symbol directly, and the LLVM backend does the same.
@@ -270,7 +260,6 @@ impl<'a> Emitter<'a> {
         self.validate_callback_signature(&sig)?;
         Ok((decl, sig))
     }
-
     /// Slice elements need a fixed byte size and must be copied bit-for-bit.
     /// Scalars and shapes made only of scalars satisfy both: their LLVM struct
     /// layout matches C11 and `clone` is just a value copy. Nested slices and
@@ -303,7 +292,6 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-
     /// Shapes with fixed-layout scalar, choice, nested-shape or slice fields can
     /// be stored in an LLVM slice. Slices are deep-copied by the generated clone
     /// helper; callbacks, opaque handles and recursive shapes stay on the C11
@@ -345,14 +333,12 @@ impl<'a> Emitter<'a> {
         seen.pop();
         Ok(())
     }
-
     pub(crate) fn validate_block(&self, block: &ast::Block) -> Result<(), String> {
         for statement in &block.statements {
             self.validate_stmt(statement)?;
         }
         Ok(())
     }
-
     pub(crate) fn validate_stmt(&self, statement: &Stmt) -> Result<(), String> {
         match &statement.kind {
             StmtKind::Let { ty, value, .. } => {
@@ -439,7 +425,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     /// Recognize `Choice.Variant(value)` before the ordinary call rules: its
     /// callee is a member expression, not an identifier naming a flow.
     pub(crate) fn choice_constructor<'expr>(
@@ -465,7 +450,6 @@ impl<'a> Emitter<'a> {
             None
         }
     }
-
     pub(crate) fn choice_variant_reference<'expr>(
         &self,
         expr: &'expr Expr,
@@ -482,7 +466,6 @@ impl<'a> Emitter<'a> {
             .find(|variant| variant.name == *field)
             .map(|variant| (name.as_str(), field.as_str(), variant.index))
     }
-
     pub(crate) fn validate_expr(&self, expr: &Expr) -> Result<(), String> {
         match &expr.kind {
             ExprKind::GenericType { .. } => {}
@@ -615,5 +598,4 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
 }

@@ -13,7 +13,6 @@
 //! Slices use the C ABI layout `{ ptr, size_t }` (`void* data`, `size_t len`) and
 //! the same runtime contract as the C11 backend: a bump arena whose offset is
 //! saved and restored by `protect`, checked indexing and byte-wise printing.
-
 mod target;
 mod helpers;
 mod stdio_helpers;
@@ -32,6 +31,7 @@ mod statements;
 mod expressions;
 mod gen_expr;
 mod gen_intrinsic;
+mod gen_intrinsic_helpers;
 mod utils;
 mod expr_helpers;
 mod cmp;
@@ -40,7 +40,6 @@ mod clone;
 mod type_helpers;
 mod globals;
 mod externs;
-
 use std::collections::{HashMap, HashSet};
 use helpers::*;
 use stdio_helpers::*;
@@ -51,11 +50,8 @@ use read_line_helper::*;
 use file_io_helpers::*;
 use slice_runtime::*;
 use std::path::Path;
-
 use crate::ast::{self, *};
 use crate::types::{self, CallbackSig, Ty};
-
-
 /// Generate textual LLVM IR for a checked program.
 ///
 /// Returns a human-readable error when the program uses a feature outside the
@@ -64,7 +60,6 @@ use crate::types::{self, CallbackSig, Ty};
 pub fn generate_llvm_ir(program: &Program) -> Result<String, String> {
     generate_llvm_ir_with(program, &HashSet::new(), None, true)
 }
-
 /// Generate LLVM IR and name the compiled source file in runtime traps.
 ///
 /// The emitted helpers print `error: ...` followed by `--> file:line:column`
@@ -85,7 +80,6 @@ pub fn generate_llvm_ir_with_source(
         LlvmTarget::Native,
     )
 }
-
 pub fn generate_llvm_ir_with_source_target(
     program: &Program,
     provided_symbols: &HashSet<String>,
@@ -102,7 +96,6 @@ pub fn generate_llvm_ir_with_source_target(
         target,
     )
 }
-
 /// Generate LLVM IR while treating helper symbols implemented by linked C
 /// sources as externally provided. This prevents duplicate definitions when a
 /// program passes explicit `--c-source` shims that overlap the LLVM helpers.
@@ -121,7 +114,6 @@ pub fn generate_llvm_ir_with(
         LlvmTarget::Native,
     )
 }
-
 /// Generate LLVM IR for a subset of functions (multi-file builds).
 ///
 /// `defined` contains the names of functions that should be defined in this
@@ -169,7 +161,6 @@ pub fn generate_llvm_ir_with_subset(
     emitter.checked_arithmetic = checked_arithmetic;
     emitter.emit_module()
 }
-
 /// Detect which built-in helper symbols are defined by user-supplied C shims.
 /// Grouped helpers are emitted as one object, so one detected symbol suppresses
 /// the whole group and the extern declarations are left in the IR for the shim.
@@ -188,7 +179,6 @@ pub fn helper_symbols_in_c_sources(sources: &[impl AsRef<Path>]) -> HashSet<Stri
         .map(|symbol| (*symbol).to_string())
         .collect()
 }
-
 /// Escape a Rust string for use inside an LLVM string constant.
 fn ir_string_escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -202,14 +192,12 @@ fn ir_string_escape(text: &str) -> String {
     }
     out
 }
-
 /// A basic block under construction.
 struct BasicBlock {
     label: String,
     lines: Vec<String>,
     terminator: Option<String>,
 }
-
 impl BasicBlock {
     fn new(label: String) -> Self {
         Self {
@@ -218,19 +206,16 @@ impl BasicBlock {
             terminator: None,
         }
     }
-
     fn line(&mut self, text: impl Into<String>) {
         if self.terminator.is_none() {
             self.lines.push(text.into());
         }
     }
-
     fn terminate(&mut self, text: impl Into<String>) {
         if self.terminator.is_none() {
             self.terminator = Some(text.into());
         }
     }
-
     fn finish(self, out: &mut String) {
         out.push_str(&format!("{}:\n", self.label));
         for line in self.lines {
@@ -242,20 +227,17 @@ impl BasicBlock {
         out.push('\n');
     }
 }
-
 #[derive(Clone)]
 struct Binding {
     value: String,
     ty: Ty,
 }
-
 #[derive(Clone)]
 struct GuardCleanup {
     name: String,
     release: String,
     span: Span,
 }
-
 #[derive(Clone)]
 struct ChoiceVariantInfo {
     name: String,
@@ -263,12 +245,10 @@ struct ChoiceVariantInfo {
     ty: Option<Type>,
     index: usize,
 }
-
 #[derive(Clone)]
 struct ChoiceInfo {
     variants: Vec<ChoiceVariantInfo>,
 }
-
 /// The integer array backing a choice payload. LLVM has no union type, so a
 /// choice is `{ i32 tag, [N x iW] payload }`; `N` and `W` come from the largest
 /// payload and keep the struct size/alignment equal to the C11 union layout.
@@ -277,7 +257,6 @@ struct ChoiceLayout {
     element: String,
     words: i64,
 }
-
 /// How an extern parameter or return value crosses the C ABI.
 #[derive(Clone)]
 enum ExternValueAbi {
@@ -290,10 +269,7 @@ enum ExternValueAbi {
         abi: crate::abi::AggregateAbi,
     },
 }
-
 struct ExternAbi {
     ret: ExternValueAbi,
     params: Vec<ExternValueAbi>,
 }
-
-

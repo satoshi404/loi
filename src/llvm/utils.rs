@@ -1,5 +1,4 @@
 use super::*;
-
 impl<'a> Emitter<'a> {
     pub(crate) fn string_constant(&mut self, text: &str) -> String {
         if let Some(name) = self.string_index.get(text) {
@@ -11,7 +10,6 @@ impl<'a> Emitter<'a> {
         self.string_index.insert(text.to_string(), name.clone());
         name
     }
-
     pub(crate) fn gep_string(&mut self, text: &str) -> String {
         self.string_constant(text);
         let length = text.len() + 1;
@@ -26,20 +24,17 @@ impl<'a> Emitter<'a> {
         ));
         ptr
     }
-
     pub(crate) fn bind(&mut self, name: &str, value: String, ty: Ty) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name.to_string(), Binding { value, ty });
         }
     }
-
     pub(crate) fn lookup(&self, name: &str) -> Option<Binding> {
         self.scopes
             .iter()
             .rev()
             .find_map(|scope| scope.get(name).cloned())
     }
-
     /// Address of an assignable place. Slices are passed as `{ ptr, i64 }`
     /// values, so an index assignment needs a checked element pointer first.
     pub(crate) fn gen_place(&mut self, expr: &Expr) -> Result<(String, Ty), String> {
@@ -133,12 +128,10 @@ impl<'a> Emitter<'a> {
             ),
         }
     }
-
     pub(crate) fn load_binding(&mut self, binding: &Binding) -> String {
         let pointer = binding.value.clone();
         self.load_raw(&pointer, &binding.ty)
     }
-
     /// Call the conventional `<shape>_release` flow through the same inout ABI
     /// used by explicit calls, so a guard observes writes to its resource.
     pub(crate) fn emit_guard_release(&mut self, cleanup: &GuardCleanup) -> Result<(), String> {
@@ -165,7 +158,6 @@ impl<'a> Emitter<'a> {
         self.gen_expr(&call, None)?;
         Ok(())
     }
-
     /// Unwind active guards in LIFO order. Returns release every guard; loops
     /// pass the guard depth at loop entry so `break`/`continue` only unwind
     /// guards opened inside that loop.
@@ -176,7 +168,6 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-
     /// Resolve a standard `FILE*` stream through `@loi_stream` (globals on
     /// POSIX, `__acrt_iob_func` on Windows).
     pub(crate) fn load_stream(&mut self, global: &str) -> String {
@@ -191,7 +182,6 @@ impl<'a> Emitter<'a> {
             .line(format!("{stream} = call ptr @loi_stream(i32 {index})"));
         stream
     }
-
     pub(crate) fn load_raw(&mut self, pointer: &str, ty: &Ty) -> String {
         let result = self.fresh("%load");
         let value = self.llvm_type(ty).unwrap_or_else(|_| "i32".to_string());
@@ -199,7 +189,6 @@ impl<'a> Emitter<'a> {
             .line(format!("{result} = load {value}, ptr {pointer}"));
         result
     }
-
     /// Slice lengths are pointer-sized in the IR, while the Loi surface type of
     /// `len(x)` / `x.len` is `u64`. Widen on 32-bit targets.
     pub(crate) fn widen_size_to_u64(&mut self, value: &str) -> String {
@@ -212,12 +201,10 @@ impl<'a> Emitter<'a> {
             value.to_string()
         }
     }
-
     pub(crate) fn push_block(&mut self, label: String) {
         let finished = std::mem::replace(&mut self.current, BasicBlock::new(label));
         self.finished.push(finished);
     }
-
     /// Branch to a trap block when `condition` holds, then continue in a fresh
     /// block. The trap uses the same diagnostic text and source position as the
     /// C11 runtime so both backends report arithmetic failures identically.
@@ -236,20 +223,16 @@ impl<'a> Emitter<'a> {
         self.current.terminate("unreachable".to_string());
         self.push_block(cont_label);
     }
-
     pub(crate) fn fresh(&mut self, prefix: &str) -> String {
         self.counter += 1;
         format!("{}{}", prefix, self.counter)
     }
-
     pub(crate) fn fresh_local(&mut self, name: &str) -> String {
         self.counter += 1;
         format!("%{}.{}", sanitize(name), self.counter)
     }
-
     pub(crate) fn fresh_label(&mut self, name: &str) -> String {
         self.counter += 1;
         format!("{}.{}", name, self.counter)
     }
-
 }

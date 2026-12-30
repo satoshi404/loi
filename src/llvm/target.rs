@@ -1,12 +1,10 @@
 use crate::types::Ty;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LlvmTarget {
     Native,
     /// A resolved non-host target (wasm32 or a cross-compilation triple).
     Target(crate::attributes::Target),
 }
-
 impl LlvmTarget {
     pub fn from_target(target: &crate::attributes::Target) -> Self {
         let host = crate::attributes::Target::host();
@@ -30,18 +28,15 @@ impl LlvmTarget {
         // represented explicitly.
         Self::Target(target.clone())
     }
-
     pub fn is_wasm32(&self) -> bool {
         matches!(self, Self::Target(t) if t.is_wasm32())
     }
-
     pub fn is_windows(&self) -> bool {
         match self {
             Self::Native => cfg!(target_os = "windows"),
             Self::Target(t) => t.os == "windows",
         }
     }
-
     fn pointer_width(&self) -> u32 {
         match self {
             Self::Native => {
@@ -54,7 +49,6 @@ impl LlvmTarget {
             Self::Target(t) => t.pointer_width,
         }
     }
-
     pub fn size_llvm_ty(&self) -> &'static str {
         if self.pointer_width() == 32 {
             "i32"
@@ -112,5 +106,4 @@ impl LlvmTarget {
     pub fn is_native(&self) -> bool {
         matches!(self, Self::Native)
     }
-
 }
