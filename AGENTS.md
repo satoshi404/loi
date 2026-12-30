@@ -45,9 +45,10 @@ compilador, o backend C11 de referência e a biblioteca padrão.
 - CLI principal: `loi check`, `loi build`, `loi gen`, `loi fmt`, `loi lsp`,
   `loi complete`, `loi semantic-info`, `loi init`, `loi make`, `loi bind`.
 - Palavras canônicas: `shape`, `mark`, `choice`, `flow`, `open`, `sealed`,
-  `<-`, `->`, `<->`, `=>`, `mut`, `give`, `clone`, `is`. Não reintroduza
-  `interface`, `enum`, `union`, `fun`, `let`, `var`, `visible`, `hidden`,
-  `out`, `inout`, `move`, `copy`, `return` nem `[]T`.
+  `<-`, `->`, `<->`, `=>`, `mut`, `give`, `clone`, `is`.
+- Formas antigas de sintaxe (`[]T`, `interface`, `enum`, `union`, `fun`, `let`,
+  `var`, `visible`, `hidden`, `out`, `inout`, `move`, `copy`, `return`):
+  `python3 tools/verificar_sintaxe_canonica.py` (passo `sintaxe-canonica` de `tools/ci.sh`).
 - `--emit-asm` continua desabilitado: backend x86-64 é rascunho.
 
 ## Modularização

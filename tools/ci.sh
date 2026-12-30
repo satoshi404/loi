@@ -113,6 +113,11 @@ do_bindings() {
     git diff --exit-code
 }
 
+do_sintaxe_canonica() {
+    require python3
+    python3 tools/verificar_sintaxe_canonica.py
+}
+
 do_diff_check() {
     require git
     git diff --check
@@ -154,7 +159,7 @@ do_differential() {
 }
 
 case "$TARGET" in
-    all | tool-inventory | fmt | clippy | raiz | ratchet | tests | goldens | msrv | examples | sync | bindings | diff-check | c11-strict | sanitizers | runtime | contracts | fuzz-smoke | differential) ;;
+    all | tool-inventory | fmt | clippy | raiz | ratchet | tests | goldens | msrv | examples | sync | bindings | sintaxe-canonica | diff-check | c11-strict | sanitizers | runtime | contracts | fuzz-smoke | differential) ;;
     *)
         printf 'unknown step: %s\n' "$TARGET" >&2
         exit 2
@@ -172,6 +177,7 @@ run_step msrv do_msrv
 run_step examples do_examples
 run_step sync do_sync
 run_step bindings do_bindings
+run_step sintaxe-canonica do_sintaxe_canonica
 run_step diff-check do_diff_check
 run_step c11-strict do_c11_strict
 run_step sanitizers do_sanitizers
