@@ -9,6 +9,8 @@
 //!
 //! This root re-exports the package's public surface with `open import`.
 //! Internal files are grouped by theme; there is no single `std` monolith.
+//! `std/bytes.loi` is namespaced so its `eq`, `starts_with` and `index_of`
+//! do not collide with `std/str.loi`; import `std::bytes` to use them.
 //! `std` depends on `core` by convention and never imports `os` or `net`.
 
 open import "std/num.loi"
@@ -26,4 +28,4 @@ open import "std/color.loi"
 open import "std/debug.loi"
 open import "std/iter.loi"
 open import "std/meta.loi"
-open import "std/bytes.loi"
+import "std/bytes.loi" as bytes
