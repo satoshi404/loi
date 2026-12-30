@@ -62,11 +62,14 @@ Rust 1.88 or newer, as declared by `rust-version` in `Cargo.toml`.
 | `cstr` | NUL-terminated C string handle (FFI only) |
 | `callback` | C function pointer with fixed ABI (FFI only) |
 | `callback(T, ...) => R` | C function pointer with an explicit signature (FFI only); `R` may be `void` |
+| `ptr<T>` | raw nullable pointer (explicit, used with `extern flow` and inside `unsafe`/`protect`) |
 | `Code` | comptime-only block of Loi statements produced by `quote` (§5.5a) |
 
-There is no general `void`, no pointer type, no array type and no `nil`. A
-function with no `=> T` returns nothing; `void` is written only as a callback
-result.
+There is no general `void`, no array type and no `nil`. Raw pointers are the
+explicit type `ptr<T>`: nullable, written explicitly, used at `extern flow`
+boundaries and in `unsafe`/`protect` blocks, with no runtime null, bounds or
+lifetime checks. A function with no `=> T` returns nothing; `void` is written
+only as a callback result.
 
 - Slices are written **`[T]`**, never `[]T`.
 - Generic instantiations are written **`Vec<T>`**. There is no type inference:
@@ -2407,7 +2410,8 @@ examples, docs or generated bindings:
 | `alloc(out xs, ...)` | `alloc(-> xs, ...)` |
 | `&&`, `\|\|`, `!` | `and`, `or`, `not` |
 | `(T)x` | `x as T` |
-| `&x` (address-of), `*p` (dereference), `nil` | no pointers in Loi; `&` is bitwise AND only |
+| `&x` (address-of), `*p` (dereference) | `addr_of(x)`, `deref(p)` — raw `ptr<T>` operations, inside `unsafe`/`protect` |
+| `nil` | `ptr_null<T>()` or `zeroed<ptr<T>>()` (nullable raw `ptr<T>`); `&` is bitwise AND only |
 | `.lum` files | `.loi` files |
 
 ---
