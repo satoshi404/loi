@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [reconstrucao, main]
+  pull_request:
+    branches: [reconstrucao, main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y clang python3
+      - name: Run CI gate
+        run: chmod +x ./tools/ci.sh && ./tools/ci.sh
