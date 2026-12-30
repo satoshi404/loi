@@ -314,10 +314,8 @@ fn the_vendored_examples_discover_their_metadata_and_static_capable_links() {
             .unwrap_or_else(|error| panic!("{name}: {error}"));
         assert_eq!(set.packages.len(), 1, "{name}");
         assert!(
-            set.shims
-                .iter()
-                .any(|path| path.ends_with(format!("{name}_shim.c"))),
-            "{name}: {:?}",
+            set.shims.is_empty(),
+            "{name}: schema 2 vendored bindings no longer ship a C shim: {:?}",
             set.shims
         );
         assert!(

@@ -65,17 +65,9 @@ fn build_and_run_example(dir: &Path, name: &str) -> Option<Output> {
         .args(["build", "examples/main.loi", "-o"])
         .arg(&executable)
         .current_dir(dir);
-    for shim in [
-        "lsp_shim.c",
-        "net_shim.c",
-        "os_shim.c",
-        "process_shim.c",
-        "stdio_shim.c",
-    ] {
-        build
-            .arg("--c-source")
-            .arg(repo_root().join("stdlib").join(shim));
-    }
+    build
+        .arg("--c-source")
+        .arg(repo_root().join("stdlib").join("ffi_wrap.c"));
     let built = build.output().expect("loi build should run");
     assert!(
         built.status.success(),

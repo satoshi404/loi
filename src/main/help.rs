@@ -648,7 +648,7 @@ About:
     too; duplicate runtime helpers are detected and suppressed.
 
 Example:
-    loi build main.loi --c-source stdlib/process_shim.c -o main
+    loi build main.loi --c-source stdlib/ffi_wrap.c -o main
 "#;
 
 const AUTO_C_SOURCE: &str = r#"loi --auto-c-source — Discover C shims from imports

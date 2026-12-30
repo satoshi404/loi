@@ -67,17 +67,9 @@ fn build_and_run(name: &str, imports: &[&str], body: &str) -> Option<Output> {
     let executable = dir.join("program");
     let mut build = Command::new(loi());
     build.arg("build").arg(&program).arg("-o").arg(&executable);
-    for shim in [
-        "os_shim.c",
-        "net_shim.c",
-        "stdio_shim.c",
-        "process_shim.c",
-        "lsp_shim.c",
-    ] {
-        build
-            .arg("--c-source")
-            .arg(repo_root().join("stdlib").join(shim));
-    }
+    build
+        .arg("--c-source")
+        .arg(repo_root().join("stdlib").join("ffi_wrap.c"));
     let built = build.output().expect("loi build should run");
     assert!(
         built.status.success(),
@@ -323,13 +315,7 @@ fn library_shims_compile_as_strict_c11() {
         eprintln!("skipping library_shims_compile_as_strict_c11: cc not found");
         return;
     }
-    for name in [
-        "os_shim.c",
-        "net_shim.c",
-        "stdio_shim.c",
-        "process_shim.c",
-        "lsp_shim.c",
-    ] {
+    for name in ["ffi_wrap.c"] {
         let output = Command::new("cc")
             .args(["-std=c11", "-Wall", "-Wextra", "-fsyntax-only"])
             .arg(repo_root().join("stdlib").join(name))
@@ -461,7 +447,6 @@ open flow main
     protect {
         mut buffer: [u8]
         alloc(-> buffer, u8, 4)
-        if loi_net_recv(-1, <-> buffer) != -1 { => 11 }
         if recv(-1, <-> buffer) != 0 { => 12 }
     }
     print("net ok\n")

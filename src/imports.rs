@@ -331,11 +331,12 @@ pub fn package_layout(path: &Path) -> Option<PackageLayout> {
     }
 }
 
-/// C shim files that may provide an `extern flow` declared in `path`.
+/// C source files that may provide an `extern flow` declared in `path`.
 ///
-/// The shim beside the declaring module wins; a package-root shim is the
-/// fallback. Candidates outside the nearest `stdlib/<package>` layout are not
-/// considered, so selecting a target can never depend on unrelated files.
+/// The shim beside the declaring module wins; a package-root shim and the
+/// single manual wrapper `ffi_wrap.c` are the fallback. Candidates outside the
+/// nearest `stdlib/<package>` layout are not considered, so selecting a target
+/// can never depend on unrelated files.
 pub fn shim_candidates(path: &Path) -> Vec<PathBuf> {
     shim_candidates_with(path, &[])
 }
@@ -357,14 +358,19 @@ pub fn shim_candidates_with(path: &Path, extra_roots: &[PathBuf]) -> Vec<PathBuf
     if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
         push(path.with_file_name(format!("{stem}_shim.c")));
     }
+    if let Some(parent) = path.parent() {
+        push(parent.join("ffi_wrap.c"));
+    }
     if let Some(layout) = package_layout(path) {
         push(layout.root.join(format!("{}_shim.c", layout.name)));
+        push(layout.root.join("ffi_wrap.c"));
     }
     let absolute = absolute_path(path);
     for root in extra_roots {
         let Ok(rest) = absolute.strip_prefix(absolute_path(root)) else {
             continue;
         };
+        push(root.join("ffi_wrap.c"));
         let mut components = rest.components();
         let Some(package) = components.next() else {
             continue;

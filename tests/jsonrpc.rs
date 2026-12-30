@@ -58,13 +58,7 @@ fn build_with_shim(dir: &Path, program: &Path) -> PathBuf {
         .arg("-o")
         .arg(&executable)
         .arg("--c-source")
-        .arg(repo_root().join("stdlib").join("stdio_shim.c"))
-        .arg("--c-source")
-        .arg(repo_root().join("stdlib").join("process_shim.c"))
-        .arg("--c-source")
-        .arg(repo_root().join("stdlib").join("os_shim.c"))
-        .arg("--c-source")
-        .arg(repo_root().join("stdlib").join("lsp_shim.c"))
+        .arg(repo_root().join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi build should run");
     assert!(

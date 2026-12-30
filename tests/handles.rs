@@ -60,7 +60,7 @@ fn build_and_run(path: &Path, dir: &Path) -> Output {
     let executable = dir.join("program");
     let mut build = Command::new(loi());
     build.arg("build").arg(path).arg("-o").arg(&executable);
-    for shim in ["os_shim.c", "net_shim.c"] {
+    for shim in ["ffi_wrap.c"] {
         build
             .arg("--c-source")
             .arg(repo_root().join("stdlib").join(shim));

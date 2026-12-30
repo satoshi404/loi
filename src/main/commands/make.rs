@@ -15,12 +15,9 @@ pub(crate) fn make_project() {
         );
         process::exit(2);
     };
-    // TODO(bug): `process_shim.c` foi removido na migração zero-shim; `loi make`
-    // ainda procura esse arquivo e falha. Apontar para `ffi_wrap.c` quando a
-    // refatoração permitir mudar lógica.
-    let process_shim = lib_dir.join("process_shim.c");
-    if !process_shim.is_file() {
-        eprintln!("loi: missing toolchain shim '{}'", process_shim.display());
+    let ffi_wrap = lib_dir.join("ffi_wrap.c");
+    if !ffi_wrap.is_file() {
+        eprintln!("loi: missing toolchain wrapper '{}'", ffi_wrap.display());
         process::exit(2);
     }
     let Ok(self_path) = env::current_exe() else {
@@ -41,7 +38,7 @@ pub(crate) fn make_project() {
     let runner = cache_dir.join("make-runner");
     let key_file = cache_dir.join("make-runner.key");
 
-    let key = make_runner_key(script, &self_path, &process_shim, &lib_dir);
+    let key = make_runner_key(script, &self_path, &ffi_wrap, &lib_dir);
     let needs_compile = match fs::read_to_string(&key_file) {
         Ok(old) if old.trim() == key && runner.is_file() => false,
         _ => true,
@@ -109,16 +106,16 @@ pub(crate) fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
 pub(crate) fn make_runner_key(
     script: &Path,
     self_path: &Path,
-    process_shim: &Path,
+    ffi_wrap: &Path,
     lib_dir: &Path,
 ) -> String {
-    // Include the entry script, the compiler, the shim, every .loi file in the
-    // project (so imported build helpers invalidate the cache) and every file
-    // in the stdlib directory.
+    // Include the entry script, the compiler, the C wrapper, every .loi file in
+    // the project (so imported build helpers invalidate the cache) and every
+    // file in the stdlib directory.
     let mut files = vec![
         script.to_path_buf(),
         self_path.to_path_buf(),
-        process_shim.to_path_buf(),
+        ffi_wrap.to_path_buf(),
     ];
     let mut project_loi = Vec::new();
     collect_files(Path::new("."), &mut project_loi);

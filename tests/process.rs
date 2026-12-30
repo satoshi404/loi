@@ -106,7 +106,7 @@ open flow main
     => 0
 }
 "#;
-    let output = run_program(&dir, "capture", source, &["process_shim.c"]);
+    let output = run_program(&dir, "capture", source, &["ffi_wrap.c"]);
     assert!(output.status.success());
     assert!(
         output.stderr.is_empty(),
@@ -185,7 +185,7 @@ open flow main
         String::from_utf8_lossy(&checked.stderr)
     );
     let executable = dir.join("program");
-    let built = build(&program, &executable, &["process_shim.c"]);
+    let built = build(&program, &executable, &["ffi_wrap.c"]);
     assert!(
         built.status.success(),
         "build failed: {}",
@@ -219,7 +219,7 @@ open flow main
     => 0
 }
 "#;
-    let output = run_program(&dir, "large", source, &["process_shim.c"]);
+    let output = run_program(&dir, "large", source, &["ffi_wrap.c"]);
     assert!(output.status.success());
     assert_eq!(String::from_utf8_lossy(&output.stdout), "200000\n");
 }
@@ -249,7 +249,7 @@ open flow main
     => 0
 }
 "#;
-    let output = run_program(&dir, "failed", source, &["process_shim.c"]);
+    let output = run_program(&dir, "failed", source, &["ffi_wrap.c"]);
     assert!(output.status.success());
     // `/bin/sh -c` starts successfully but cannot find the program, so the
     // failure is reported through the conventional shell exit status 127.
@@ -299,7 +299,7 @@ open flow main
         String::from_utf8_lossy(&checked.stderr)
     );
     let executable = dir.join("program");
-    let built = build(&program, &executable, &["os_shim.c"]);
+    let built = build(&program, &executable, &["ffi_wrap.c"]);
     assert!(
         built.status.success(),
         "build failed: {}",

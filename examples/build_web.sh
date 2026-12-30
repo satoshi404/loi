@@ -9,16 +9,14 @@
 #
 # Uso (da raiz do repositorio):
 #   RAYLIB_WEB=/caminho/raylib-5.5/src sh examples/build_web.sh examples/raylib_web.loi
-#   RAYLIB_WEB=/caminho/raylib-5.5/src WEB_C_SOURCES=examples/sound_shim.c \
-#       sh examples/build_web.sh examples/sound_synth.loi
-#   RAYLIB_WEB=/caminho/raylib-5.5/src WEB_C_SOURCES=examples/sound_shim.c \
-#       sh examples/build_web.sh examples/audio_visualizer.loi
+#   RAYLIB_WEB=/caminho/raylib-5.5/src sh examples/build_web.sh examples/sound_synth.loi
+#   RAYLIB_WEB=/caminho/raylib-5.5/src sh examples/build_web.sh examples/audio_visualizer.loi
 #   python3 -m http.server -d web 8000   # abra http://localhost:8000
 #
 # Variaveis opcionais:
 #   LOI_BIN         caminho do compilador (padrao: loi)
 #   OUT_DIR         pasta de saida (padrao: web)
-#   WEB_C_SOURCES   fontes C adicionais separados por espaco (ex.: sound_shim.c)
+#   WEB_C_SOURCES   fontes C adicionais separados por espaco
 set -eu
 
 SOURCE=${1:-examples/raylib_web.loi}
@@ -35,8 +33,7 @@ for src in ${WEB_C_SOURCES:-}; do
 done
 
 # CC=emcc faz o loi chamar o Emscripten no lugar do cc.
-# -std=gnu11      o loi usa -std=c11 por padrao, onde EM_ASM e desabilitado;
-#                 o sound_shim.c usa EM_ASM para tocar audio via WebAudio.
+# -std=gnu11      o loi usa -std=c11 por padrao; fontes extras podem usar EM_ASM.
 # -sASYNCIFY      deixa o 'while not WindowShouldClose()' bloqueante funcionar no navegador
 # -sUSE_GLFW=3    janela/entrada pelo GLFW do Emscripten
 # -sALLOW_MEMORY_GROWTH  evita estourar a memoria inicial
@@ -44,7 +41,7 @@ done
 # Emscripten usa scripts inline, bloqueados pela CSP do site.
 # shellcheck disable=SC2086
 CC=emcc "$LOI_BIN" build "$SOURCE" -o "$OUT_DIR/$NAME.js" --release \
-    --c-source vendor/raylib/raylib_shim.c $EXTRA_SOURCES \
+    $EXTRA_SOURCES \
     --cc-flag -std=gnu11 \
     --cc-flag -Ivendor/raylib/include \
     --cc-flag "-L$RAYLIB_WEB" \

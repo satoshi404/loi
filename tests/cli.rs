@@ -1805,7 +1805,7 @@ fn build_links_a_c_callback_example() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let dir = test_dir("build-callback");
     let source = root.join("examples/callbacks.loi");
-    let shim = root.join("examples/callbacks_shim.c");
+    let shim = root.join("examples/callbacks.c");
     let executable = dir.join("callbacks");
 
     let build = Command::new(loi())
@@ -1843,7 +1843,7 @@ fn build_links_a_typed_callback_example() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let dir = test_dir("build-callback-signatures");
     let source = root.join("examples/callback_signatures.loi");
-    let shim = root.join("examples/callback_signatures_shim.c");
+    let shim = root.join("examples/callback_signatures.c");
     let executable = dir.join("callback_signatures");
 
     let build = Command::new(loi())
@@ -2311,7 +2311,7 @@ fn check_rejects_an_unknown_error_format() {
 }
 
 /// A program importing `stdlib/os.loi` and calling its path helper. With no
-/// `--c-source`, linking fails on `loi_os_path_exists`. Clock flows are now
+/// `--c-source`, linking fails on `loi_ffi_stat`. Clock flows are now
 /// compiler intrinsics, so they cannot produce a missing-shim link error.
 fn linker_error_dir(name: &str, include_shim: bool) -> PathBuf {
     let dir = test_dir(name);
@@ -2330,8 +2330,8 @@ fn linker_error_dir(name: &str, include_shim: bool) -> PathBuf {
         }
     }
     if include_shim {
-        fs::copy(manifest.join("stdlib/os_shim.c"), lib.join("os_shim.c"))
-            .expect("stdlib/os_shim.c should be copied");
+        fs::copy(manifest.join("stdlib/ffi_wrap.c"), lib.join("ffi_wrap.c"))
+            .expect("stdlib/ffi_wrap.c should be copied");
     }
     fs::write(
         dir.join("main.loi"),
@@ -2364,8 +2364,8 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
         return;
     }
     let dir = linker_error_dir("link-error-shim", true);
-    let message = "extern flow 'os_path_exists' (C symbol 'loi_os_path_exists') is not defined by any linked C source";
-    let help = "this library ships a C shim: build with --c-source stdlib/os_shim.c";
+    let message = "extern flow 'ffi_os_stat' (C symbol 'loi_ffi_stat') is not defined by any linked C source";
+    let help = "this library ships a C shim: build with --c-source stdlib/ffi_wrap.c";
 
     let human = build_with_link_error(&dir, Some("human"));
     assert_eq!(
@@ -2376,7 +2376,7 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
     let human_stderr = String::from_utf8_lossy(&human.stderr);
     assert!(
         human_stderr.contains(&format!("error: {message}"))
-            && human_stderr.contains("--> stdlib/os/file.loi:29:1")
+            && human_stderr.contains("--> stdlib/os/file.loi:48:1")
             && human_stderr.contains(&format!("= help: {help}")),
         "unexpected human output: {human_stderr}"
     );
@@ -2393,7 +2393,7 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
     assert_eq!(short.status.code(), Some(1));
     let short_stderr = String::from_utf8_lossy(&short.stderr);
     assert!(
-        short_stderr.contains(&format!("stdlib/os/file.loi:29:1: {message}\n"))
+        short_stderr.contains(&format!("stdlib/os/file.loi:48:1: {message}\n"))
             && short_stderr.contains(&format!("  = help: {help}\n")),
         "short output should carry the help line: {short_stderr}"
     );
@@ -2405,7 +2405,7 @@ fn link_error_points_at_the_extern_flow_and_suggests_its_shim() {
         json_stderr.starts_with('[')
             && json_stderr.contains(&format!("\"message\":\"{message}\""))
             && json_stderr.contains("\"file\":\"stdlib/os/file.loi\"")
-            && json_stderr.contains("\"line\":29")
+            && json_stderr.contains("\"line\":48")
             && json_stderr.contains("\"column\":1")
             && json_stderr.contains(&format!("\"help\":\"{help}\"")),
         "unexpected JSON: {json_stderr}"

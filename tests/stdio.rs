@@ -52,7 +52,7 @@ fn build(dir: &Path, program: &Path) -> PathBuf {
         .arg("-o")
         .arg(&executable)
         .arg("--c-source")
-        .arg(repo_root().join("stdlib").join("stdio_shim.c"))
+        .arg(repo_root().join("stdlib").join("ffi_wrap.c"))
         .output()
         .expect("loi build should run");
     assert!(

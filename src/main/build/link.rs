@@ -115,8 +115,9 @@ pub(crate) fn collect_extern_flows_from(
 ///
 /// A flat library keeps `<stem>_shim.c` beside its Loi source. A package keeps
 /// its shim at the package root, which may be an ancestor of the file that
-/// declares the extern. Both are explicit filesystem conventions: there is no
-/// global search path, and a candidate must actually define the C symbol.
+/// declares the extern; the single manual wrapper `ffi_wrap.c` also lives at
+/// that root. These are explicit filesystem conventions: there is no global
+/// search path, and a candidate must actually define the C symbol.
 pub(crate) fn shim_help(path: &Path, c_symbol: &str) -> Option<String> {
     let mut adjacent = path.file_stem()?.to_os_string();
     adjacent.push("_shim.c");
@@ -138,7 +139,7 @@ pub(crate) fn shim_help(path: &Path, c_symbol: &str) -> Option<String> {
                 candidate
                     .file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.ends_with("_shim.c"))
+                    .is_some_and(|name| name.ends_with("_shim.c") || name == "ffi_wrap.c")
             })
             .collect::<Vec<_>>();
         candidates.sort();
@@ -534,8 +535,8 @@ pub(crate) fn with_auto_c_sources(
         discovered.sort();
         for candidate in discovered {
             let canon_key = canonical_key(&candidate);
-            // Deduplicate by content hash to catch byte-identical shims at different paths
-            // (e.g., stdlib/process_shim.c and stdlib/os/process_shim.c).
+            // Deduplicate by content hash to catch byte-identical C sources at
+            // different paths.
             let content_key = fs::read(&candidate)
                 .ok()
                 .map(|bytes| sha2::Sha256::digest(&bytes).to_vec())

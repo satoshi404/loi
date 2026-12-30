@@ -1,9 +1,9 @@
-// Regression test for duplicate `process_shim.c` at link time.
+// Regression test for duplicate `ffi_wrap.c` at link time.
 // The stdlib contains two byte-identical copies:
-//   stdlib/process_shim.c
-//   stdlib/os/process_shim.c
+//   stdlib/ffi_wrap.c
+//   stdlib/os/ffi_wrap.c
 // When `--auto-c-source` discovers the shim beside `stdlib/os/process.loi`
-// and the test harness also passes `--c-source stdlib/process_shim.c`
+// and the test harness also passes `--c-source stdlib/ffi_wrap.c`
 // explicitly, the linker receives the same file twice and fails with
 // "multiple definition of loi_process_spawn".
 
@@ -58,11 +58,11 @@ fn assert_build(dir: &Path, source: &str, args: &[&str]) {
 }
 
 #[test]
-fn duplicate_process_shim_not_linked_twice_with_auto_c_source() {
+fn duplicate_ffi_wrap_not_linked_twice_with_auto_c_source() {
     // This test reproduces the exact scenario from the build_phase6/7/8/task
-    // test harnesses: they pass `--c-source stdlib/process_shim.c` explicitly
+    // test harnesses: they pass `--c-source stdlib/ffi_wrap.c` explicitly
     // while also using `--auto-c-source`, which discovers the duplicate at
-    // `stdlib/os/process_shim.c` beside the declaring module.
+    // `stdlib/os/ffi_wrap.c` beside the declaring module.
     let dir = test_dir("auto-plus-explicit");
     write(
         &dir,
@@ -86,7 +86,7 @@ open flow main
             "app",
             "--auto-c-source",
             "--c-source",
-            repo_lib().join("process_shim.c").to_str().unwrap(),
+            repo_lib().join("ffi_wrap.c").to_str().unwrap(),
         ],
     );
 
@@ -99,9 +99,9 @@ open flow main
 }
 
 #[test]
-fn auto_c_source_picks_one_process_shim_not_both() {
+fn auto_c_source_picks_one_ffi_wrap_not_both() {
     // Pure auto-discovery: importing `process` should resolve to exactly one
-    // `process_shim.c` (the one beside `stdlib/os/process.loi`), not both
+    // `ffi_wrap.c` (the one beside `stdlib/os/process.loi`), not both
     // the root and the subdirectory copy.
     let dir = test_dir("auto-only");
     write(
@@ -145,7 +145,7 @@ open flow main
     );
 
     let shim = repo_lib()
-        .join("process_shim.c")
+        .join("ffi_wrap.c")
         .to_str()
         .unwrap()
         .to_string();
