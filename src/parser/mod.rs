@@ -51,6 +51,18 @@ pub struct Parser {
     splits: Vec<(usize, Token)>,
 }
 
+/// Effect modifiers collected from a `flow` declaration header.
+#[derive(Default)]
+struct EffectModifiers {
+    comptime: bool,
+    comptime_protect: bool,
+    pure: bool,
+    io: bool,
+    allocates: bool,
+    protect: bool,
+    unsafe_: bool,
+}
+
 impl Parser {
     pub fn new(mut tokens: Vec<Token>) -> Self {
         if tokens.last().map(|token| token.kind) != Some(TokenKind::Eof) {
@@ -181,21 +193,7 @@ impl Parser {
         let span = self.span_here();
 
         if self.at(TokenKind::Import) {
-            if with_attrs.is_some() {
-                return Err(self.error_current("imports cannot carry with attributes"));
-            }
-            if !attributes.is_empty() {
-                for attr in &attributes {
-                    if attr.name != "cfg" {
-                        return Err(ParseError::new(
-                            format!("'@{}' cannot be applied to import", attr.name),
-                            attr.span.line,
-                            attr.span.column,
-                        ));
-                    }
-                }
-            }
-            return self.parse_import(span, false, attributes);
+            return self.parse_item_import(span, attributes, with_attrs);
         }
 
         let visibility = self.parse_visibility();
@@ -217,146 +215,166 @@ impl Parser {
             return self.parse_import(span, true, attributes);
         }
 
-        if self.at(TokenKind::Comptime)
+        if self.has_effect_modifier() {
+            let modifiers = self.parse_effect_modifiers(span)?;
+            let mut decl = self.parse_function(visibility, span, attributes, with_attrs)?;
+            self.apply_effect_modifiers(&mut decl, modifiers);
+            return Ok(Item::Function(decl));
+        }
+
+        self.parse_declaration_item(visibility, span, attributes, with_attrs)
+    }
+
+    fn parse_item_import(
+        &mut self,
+        span: Span,
+        attributes: Vec<Attribute>,
+        with_attrs: Option<WithBlock>,
+    ) -> ParseResult<Item> {
+        if with_attrs.is_some() {
+            return Err(self.error_current("imports cannot carry with attributes"));
+        }
+        if !attributes.is_empty() {
+            for attr in &attributes {
+                if attr.name != "cfg" {
+                    return Err(ParseError::new(
+                        format!("'@{}' cannot be applied to import", attr.name),
+                        attr.span.line,
+                        attr.span.column,
+                    ));
+                }
+            }
+        }
+        self.parse_import(span, false, attributes)
+    }
+
+    fn has_effect_modifier(&self) -> bool {
+        self.at(TokenKind::Comptime)
             || self.at(TokenKind::Pure)
             || self.at(TokenKind::Io)
             || self.at(TokenKind::Alloc)
             || self.at(TokenKind::Protect)
             || self.at(TokenKind::Unsafe)
-        {
-            // Read the effect modifiers. Every iteration consumes exactly the
-            // tokens belonging to one modifier and then re-examines the stream,
-            // so an unknown or repeated modifier can never leave the parser on
-            // the same token. Order is free: `protect unsafe flow` and
-            // `unsafe protect flow` mean the same thing, while duplicate
-            // modifiers and `pure` combined with an effect are diagnostics.
-            let mut comptime = false;
-            let mut comptime_protect = false;
-            let mut pure = false;
-            let mut io = false;
-            let mut allocates = false;
-            let mut protect = false;
-            let mut unsafe_ = false;
-            loop {
-                let token = self.current().clone();
-                match token.kind {
-                    TokenKind::Comptime => {
-                        self.advance();
-                        if self.at(TokenKind::Protect) {
-                            if protect || comptime_protect {
-                                return Err(ParseError::new(
-                                    "duplicate 'protect' modifier",
-                                    token.line,
-                                    token.column,
-                                ));
-                            }
-                            self.advance();
-                            comptime_protect = true;
-                        } else if comptime || comptime_protect {
-                            return Err(ParseError::new(
-                                "duplicate 'comptime' modifier",
-                                token.line,
-                                token.column,
-                            ));
-                        } else {
-                            comptime = true;
-                        }
-                    }
-                    TokenKind::Pure => {
-                        if pure {
-                            return Err(ParseError::new(
-                                "duplicate 'pure' modifier",
-                                token.line,
-                                token.column,
-                            ));
-                        }
-                        self.advance();
-                        pure = true;
-                    }
-                    TokenKind::Io => {
-                        if io {
-                            return Err(ParseError::new(
-                                "duplicate 'io' modifier",
-                                token.line,
-                                token.column,
-                            ));
-                        }
-                        self.advance();
-                        io = true;
-                    }
-                    TokenKind::Alloc => {
-                        if allocates {
-                            return Err(ParseError::new(
-                                "duplicate 'alloc' modifier",
-                                token.line,
-                                token.column,
-                            ));
-                        }
-                        self.advance();
-                        allocates = true;
-                    }
-                    TokenKind::Protect => {
-                        if protect || comptime_protect {
-                            return Err(ParseError::new(
-                                "duplicate 'protect' modifier",
-                                token.line,
-                                token.column,
-                            ));
-                        }
-                        self.advance();
-                        protect = true;
-                    }
-                    TokenKind::Unsafe => {
-                        if unsafe_ {
-                            return Err(ParseError::new(
-                                "duplicate 'unsafe' modifier",
-                                token.line,
-                                token.column,
-                            ));
-                        }
-                        self.advance();
-                        unsafe_ = true;
-                    }
-                    _ => break,
-                }
+    }
+
+    fn parse_effect_modifiers(&mut self, span: Span) -> ParseResult<EffectModifiers> {
+        // Read the effect modifiers. Every iteration consumes exactly the
+        // tokens belonging to one modifier and then re-examines the stream,
+        // so an unknown or repeated modifier can never leave the parser on
+        // the same token. Order is free: `protect unsafe flow` and
+        // `unsafe protect flow` mean the same thing, while duplicate
+        // modifiers and `pure` combined with an effect are diagnostics.
+        let mut modifiers = EffectModifiers::default();
+        loop {
+            let token = self.current().clone();
+            match token.kind {
+                TokenKind::Comptime => self.mark_comptime(&token, &mut modifiers)?,
+                TokenKind::Pure => self.mark_effect(&token, &mut modifiers.pure, "pure")?,
+                TokenKind::Io => self.mark_effect(&token, &mut modifiers.io, "io")?,
+                TokenKind::Alloc => self.mark_effect(&token, &mut modifiers.allocates, "alloc")?,
+                TokenKind::Protect => self.mark_protect(&token, &mut modifiers)?,
+                TokenKind::Unsafe => self.mark_effect(&token, &mut modifiers.unsafe_, "unsafe")?,
+                _ => break,
             }
-            // `pure` promises no observable effects, so it cannot be combined
-            // with an effect that performs or requires one.
-            if pure {
-                let conflict = if io {
-                    Some("io")
-                } else if allocates {
-                    Some("alloc")
-                } else if protect || comptime_protect {
-                    Some("protect")
-                } else if unsafe_ {
-                    Some("unsafe")
-                } else {
-                    None
-                };
-                if let Some(effect) = conflict {
-                    return Err(ParseError::new(
-                        format!("'pure' cannot be combined with '{effect}' on the same flow"),
-                        span.line,
-                        span.column,
-                    ));
-                }
+        }
+        // `pure` promises no observable effects, so it cannot be combined
+        // with an effect that performs or requires one.
+        if modifiers.pure {
+            let conflict = if modifiers.io {
+                Some("io")
+            } else if modifiers.allocates {
+                Some("alloc")
+            } else if modifiers.protect || modifiers.comptime_protect {
+                Some("protect")
+            } else if modifiers.unsafe_ {
+                Some("unsafe")
+            } else {
+                None
+            };
+            if let Some(effect) = conflict {
+                return Err(ParseError::new(
+                    format!("'pure' cannot be combined with '{effect}' on the same flow"),
+                    span.line,
+                    span.column,
+                ));
             }
-            if !self.at(TokenKind::Flow) {
-                return Err(self.error_current("expected 'flow' after effect modifier"));
+        }
+        if !self.at(TokenKind::Flow) {
+            return Err(self.error_current("expected 'flow' after effect modifier"));
+        }
+        Ok(modifiers)
+    }
+
+    fn mark_effect(&mut self, token: &Token, flag: &mut bool, name: &str) -> ParseResult<()> {
+        if *flag {
+            return Err(ParseError::new(
+                format!("duplicate '{name}' modifier"),
+                token.line,
+                token.column,
+            ));
+        }
+        self.advance();
+        *flag = true;
+        Ok(())
+    }
+
+    fn mark_protect(&mut self, token: &Token, modifiers: &mut EffectModifiers) -> ParseResult<()> {
+        if modifiers.protect || modifiers.comptime_protect {
+            return Err(ParseError::new(
+                "duplicate 'protect' modifier",
+                token.line,
+                token.column,
+            ));
+        }
+        self.advance();
+        modifiers.protect = true;
+        Ok(())
+    }
+
+    fn mark_comptime(&mut self, token: &Token, modifiers: &mut EffectModifiers) -> ParseResult<()> {
+        self.advance();
+        if self.at(TokenKind::Protect) {
+            if modifiers.protect || modifiers.comptime_protect {
+                return Err(ParseError::new(
+                    "duplicate 'protect' modifier",
+                    token.line,
+                    token.column,
+                ));
             }
-            let mut decl = self.parse_function(visibility, span, attributes, with_attrs)?;
-            // `comptime protect` is a comptime-evaluable flow whose allocations
-            // use a temporary arena, so it implies `comptime`.
-            decl.comptime = comptime || comptime_protect;
-            decl.comptime_protect = comptime_protect;
-            decl.pure = pure;
-            decl.io = io;
-            decl.allocates = allocates;
-            decl.protect = protect;
-            decl.unsafe_ = unsafe_;
-            Ok(Item::Function(decl))
-        } else if self.at(TokenKind::Shape) {
+            self.advance();
+            modifiers.comptime_protect = true;
+        } else if modifiers.comptime || modifiers.comptime_protect {
+            return Err(ParseError::new(
+                "duplicate 'comptime' modifier",
+                token.line,
+                token.column,
+            ));
+        } else {
+            modifiers.comptime = true;
+        }
+        Ok(())
+    }
+
+    fn apply_effect_modifiers(&self, decl: &mut FunctionDecl, modifiers: EffectModifiers) {
+        // `comptime protect` is a comptime-evaluable flow whose allocations
+        // use a temporary arena, so it implies `comptime`.
+        decl.comptime = modifiers.comptime || modifiers.comptime_protect;
+        decl.comptime_protect = modifiers.comptime_protect;
+        decl.pure = modifiers.pure;
+        decl.io = modifiers.io;
+        decl.allocates = modifiers.allocates;
+        decl.protect = modifiers.protect;
+        decl.unsafe_ = modifiers.unsafe_;
+    }
+
+    fn parse_declaration_item(
+        &mut self,
+        visibility: Visibility,
+        span: Span,
+        attributes: Vec<Attribute>,
+        with_attrs: Option<WithBlock>,
+    ) -> ParseResult<Item> {
+        if self.at(TokenKind::Shape) {
             Ok(Item::Interface(self.parse_interface(
                 visibility, span, attributes, with_attrs,
             )?))
@@ -920,8 +938,10 @@ impl Parser {
                 }
                 _ if external => break,
                 _ => {
+                    let open = "{";
+                    let _close = "}";
                     return Err(self.error_current(format!(
-                        "expected a parameter clause, '=> Type' or '{{', found {}",
+                        "expected a parameter clause, '=> Type' or '{open}', found {}",
                         self.describe_current()
                     )));
                 }
@@ -2055,50 +2075,7 @@ impl Parser {
                 self.advance();
                 Ok(Expr::new(ExprKind::Bool(false), span))
             }
-            TokenKind::Identifier => {
-                self.advance();
-                // `Name<T, ...>.Variant` is a choice variant reference. The
-                // `GenericType` node keeps the type arguments for the
-                // monomorphizer; `parse_postfix` attaches the `.Variant`.
-                let mut generic_type = false;
-                let type_args = if self.at(TokenKind::Lt) {
-                    if let Some(args) = self.try_parse_type_args(TokenKind::LBrace) {
-                        args
-                    } else if let Some(args) = self.try_parse_type_args(TokenKind::LBracket) {
-                        args
-                    } else if let Some(args) = self.try_parse_type_args(TokenKind::Dot) {
-                        generic_type = true;
-                        args
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    Vec::new()
-                };
-                if generic_type {
-                    return Ok(Expr::new(
-                        ExprKind::GenericType {
-                            name: token.lexeme,
-                            type_args,
-                        },
-                        self.through_last(span),
-                    ));
-                }
-                let brace_literal = self.at(TokenKind::LBrace)
-                    && self.brace_looks_like_shape_literal(&token.lexeme);
-                let bracket_literal = !brace_literal
-                    && self.at(TokenKind::LBracket)
-                    && self.bracket_looks_like_shape_literal();
-                if brace_literal || bracket_literal {
-                    self.parse_interface_literal(token.lexeme, type_args, span)
-                } else if type_args.is_empty() {
-                    Ok(Expr::new(ExprKind::Ident(token.lexeme), span))
-                } else {
-                    Err(self.error_current(
-                        "type arguments are only valid on a function call, shape literal or choice variant",
-                    ))
-                }
-            }
+            TokenKind::Identifier => self.parse_identifier_expr(token, span),
             TokenKind::LParen => {
                 self.advance();
                 let mut expr = self.parse_expression()?;
@@ -2140,6 +2117,51 @@ impl Parser {
                 "expected expression, found {}",
                 self.describe_current()
             ))),
+        }
+    }
+
+    fn parse_identifier_expr(&mut self, token: Token, span: Span) -> ParseResult<Expr> {
+        self.advance();
+        // `Name<T, ...>.Variant` is a choice variant reference. The
+        // `GenericType` node keeps the type arguments for the
+        // monomorphizer; `parse_postfix` attaches the `.Variant`.
+        let mut generic_type = false;
+        let type_args = if self.at(TokenKind::Lt) {
+            if let Some(args) = self.try_parse_type_args(TokenKind::LBrace) {
+                args
+            } else if let Some(args) = self.try_parse_type_args(TokenKind::LBracket) {
+                args
+            } else if let Some(args) = self.try_parse_type_args(TokenKind::Dot) {
+                generic_type = true;
+                args
+            } else {
+                Vec::new()
+            }
+        } else {
+            Vec::new()
+        };
+        if generic_type {
+            return Ok(Expr::new(
+                ExprKind::GenericType {
+                    name: token.lexeme,
+                    type_args,
+                },
+                self.through_last(span),
+            ));
+        }
+        let brace_literal = self.at(TokenKind::LBrace)
+            && self.brace_looks_like_shape_literal(&token.lexeme);
+        let bracket_literal = !brace_literal
+            && self.at(TokenKind::LBracket)
+            && self.bracket_looks_like_shape_literal();
+        if brace_literal || bracket_literal {
+            self.parse_interface_literal(token.lexeme, type_args, span)
+        } else if type_args.is_empty() {
+            Ok(Expr::new(ExprKind::Ident(token.lexeme), span))
+        } else {
+            Err(self.error_current(
+                "type arguments are only valid on a function call, shape literal or choice variant",
+            ))
         }
     }
 
@@ -2235,79 +2257,12 @@ impl Parser {
     fn parse_slice_literal(&mut self, span: Span) -> ParseResult<Expr> {
         self.expect(TokenKind::LBracket, "'['")?;
 
-        // `[value; N]` (repeated) is tried speculatively. A failed attempt
-        // must restore the token stream and fall through to the other literal
-        // forms: `[u8; 5: 1, 2, 3, 4, 5]` starts like a repeated literal but
-        // continues with `:` instead of `]`, and must not become a hard error.
-        let after_bracket = self.position;
-        let after_bracket_splits = self.splits.len();
-        if let Ok(value) = self.parse_expression() {
-            if self.matches(TokenKind::Semi) {
-                let size_attempt = self.parse_expression().and_then(|size| {
-                    self.expect(TokenKind::RBracket, "']'")?;
-                    Ok(size)
-                });
-                if let Ok(size) = size_attempt {
-                    return Ok(Expr::new(
-                        ExprKind::ArrayLiteral {
-                            element_type: None,
-                            kind: ArrayLiteralKind::Repeated(Box::new(value), Box::new(size)),
-                        },
-                        self.through_last(span),
-                    ));
-                }
-            }
-            self.restore_speculation(after_bracket, after_bracket_splits);
-        } else {
-            self.restore_speculation(after_bracket, after_bracket_splits);
+        if let Some(expr) = self.try_parse_repeated_literal(span) {
+            return Ok(expr);
         }
-
-        // Explicit fixed array `[T; N: a, b, c]`: the element type and the
-        // constant length are part of the literal, and the number of elements
-        // must match the length exactly.
-        let saved = self.position;
-        let saved_splits = self.splits.len();
-        let explicit_array = match self.parse_type() {
-            Ok(element_type) if self.matches(TokenKind::Semi) => match self.parse_expression() {
-                Ok(size) if self.matches(TokenKind::Colon) => Some((element_type, size)),
-                _ => None,
-            },
-            _ => None,
-        };
-        if let Some((element, size)) = explicit_array {
-            let size_span = size.span;
-            let elements = self.parse_element_list(TokenKind::RBracket, "array literal")?;
-            if let Some(expected_size) = const_int(&size) {
-                if expected_size < 0 {
-                    return Err(ParseError::new(
-                        "array length cannot be negative",
-                        size_span.line,
-                        size_span.column,
-                    ));
-                }
-                let expected = expected_size as usize;
-                if elements.len() != expected {
-                    return Err(self.error_current(format!(
-                        "array literal has {} elements, but array type requires {}",
-                        elements.len(),
-                        expected
-                    )));
-                }
-            }
-            let array_type = Type::Array(ArrayType {
-                element: Box::new(element),
-                size: Box::new(size),
-                span: size_span,
-            });
-            return Ok(Expr::new(
-                ExprKind::ArrayLiteral {
-                    element_type: Some(array_type),
-                    kind: ArrayLiteralKind::Explicit(elements),
-                },
-                self.through_last(span),
-            ));
+        if let Some(expr) = self.try_parse_explicit_array_literal(span)? {
+            return Ok(expr);
         }
-        self.restore_speculation(saved, saved_splits);
 
         // Explicit form `[T: a, b]` or `[T:]`.
         let saved = self.position;
@@ -2336,6 +2291,84 @@ impl Parser {
             },
             self.through_last(span),
         ))
+    }
+
+    /// `[value; N]` (repeated) is tried speculatively. A failed attempt must
+    /// restore the token stream and fall through to the other literal forms:
+    /// `[u8; 5: 1, 2, 3, 4, 5]` starts like a repeated literal but continues
+    /// with `:` instead of `]`, and must not become a hard error.
+    fn try_parse_repeated_literal(&mut self, span: Span) -> Option<Expr> {
+        let after_bracket = self.position;
+        let after_bracket_splits = self.splits.len();
+        if let Ok(value) = self.parse_expression() {
+            if self.matches(TokenKind::Semi) {
+                let size_attempt = self.parse_expression().and_then(|size| {
+                    self.expect(TokenKind::RBracket, "']'")?;
+                    Ok(size)
+                });
+                if let Ok(size) = size_attempt {
+                    return Some(Expr::new(
+                        ExprKind::ArrayLiteral {
+                            element_type: None,
+                            kind: ArrayLiteralKind::Repeated(Box::new(value), Box::new(size)),
+                        },
+                        self.through_last(span),
+                    ));
+                }
+            }
+        }
+        self.restore_speculation(after_bracket, after_bracket_splits);
+        None
+    }
+
+    /// Explicit fixed array `[T; N: a, b, c]`: the element type and the
+    /// constant length are part of the literal, and the number of elements
+    /// must match the length exactly.
+    fn try_parse_explicit_array_literal(&mut self, span: Span) -> ParseResult<Option<Expr>> {
+        let saved = self.position;
+        let saved_splits = self.splits.len();
+        let explicit_array = match self.parse_type() {
+            Ok(element_type) if self.matches(TokenKind::Semi) => match self.parse_expression() {
+                Ok(size) if self.matches(TokenKind::Colon) => Some((element_type, size)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some((element, size)) = explicit_array else {
+            self.restore_speculation(saved, saved_splits);
+            return Ok(None);
+        };
+        let size_span = size.span;
+        let elements = self.parse_element_list(TokenKind::RBracket, "array literal")?;
+        if let Some(expected_size) = const_int(&size) {
+            if expected_size < 0 {
+                return Err(ParseError::new(
+                    "array length cannot be negative",
+                    size_span.line,
+                    size_span.column,
+                ));
+            }
+            let expected = expected_size as usize;
+            if elements.len() != expected {
+                return Err(self.error_current(format!(
+                    "array literal has {} elements, but array type requires {}",
+                    elements.len(),
+                    expected
+                )));
+            }
+        }
+        let array_type = Type::Array(ArrayType {
+            element: Box::new(element),
+            size: Box::new(size),
+            span: size_span,
+        });
+        Ok(Some(Expr::new(
+            ExprKind::ArrayLiteral {
+                element_type: Some(array_type),
+                kind: ArrayLiteralKind::Explicit(elements),
+            },
+            self.through_last(span),
+        )))
     }
 
     /// Parse a comma/newline-separated element list up to `close`.
