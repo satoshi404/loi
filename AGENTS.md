@@ -86,7 +86,8 @@ assunto mudar de dono, atualize esta tabela no mesmo commit.
 - Pendência: `// TODO(área): o que falta e por quê` no local exato.
 - O que não tem local no código fica em uma seção curta do `README.md`.
 - Decisão de arquitetura ou comportamento vai para `development/DECISIONS.md`
-  (linha curta com link para `development/decisions/AAAA-MM.md`).
+  (linha curta na tabela, com status e link `[details](#ancora)` para a âncora
+  `<a id="ancora"></a>` no mesmo arquivo; verificado por `tests/docs.rs`).
 - Mantenha: `README.md`, `SINTAXE.md`, `AGENTS.md`, as licenças e
   `development/DECISIONS.md`. Não crie outro `.md` na raiz.
 
