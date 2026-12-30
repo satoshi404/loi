@@ -58,6 +58,26 @@ compilador, o backend C11 de referência e a biblioteca padrão.
 - Testes unitários em arquivo próprio ao lado do código.
 - Um conceito tem um único dono. Estenda o módulo dono; não copie a lógica.
 
+## Donos de assunto
+
+Antes de criar uma função, consulte esta tabela e estenda o módulo dono. Se o
+assunto mudar de dono, atualize esta tabela no mesmo commit.
+
+| assunto | módulo responsável | funções de entrada |
+|---|---|---|
+| Lexer | `src/lexer.rs` | `tokenize`, `tokenize_with_comments`, `Lexer::{new, tokenize, tokenize_with_comments}` |
+| Parser | `src/parser/mod.rs` | `parse`, `Parser::{new, parse_program}` |
+| Checker (nomes, tipos e efeitos) | `src/checker/` (`api.rs` e submodules) | `check`, `check_expanded`, `check_with_warnings`, `check_with_warnings_from`, `check_expanded_with_warnings_from` |
+| Ownership (move, `protect`, regiões e escapes) | `src/checker/{bodies,statements,expressions,call_checks,lvalues,regions,paths,flow_summary}.rs`, `src/flow.rs` | `check_expanded` → `Checker::check_functions` → `check_statement` / `check_expr`; `check_move`, `check_region_escape`, `analyze_flow_summaries` |
+| Constantes e `comptime` | `src/const_eval/mod.rs` | `ConstEvaluator::{eval_expr, eval_global}`, `validate_comptime_functions`, `check_comptime_expressions` |
+| Backend C11 | `src/codegen/` (`mod.rs`, `expr.rs`, `stmt.rs`, `intrinsic.rs`) | `generate_c`, `generate_c_with_source`, `generate_c_prepared`, `generate_c_subset`, `generate_header`, `prepare_codegen_program` |
+| Backend LLVM | `src/llvm/` | `generate_llvm_ir`, `generate_llvm_ir_with`, `generate_llvm_ir_with_source`, `generate_llvm_ir_with_source_target`, `generate_llvm_ir_with_subset` |
+| Backend x86-64 (rascunho) | `src/asm.rs` | `generate_asm`, `generate_asm_from_program` |
+| IR textual (rascunho) | `src/ir.rs` | `program_to_ir_module` |
+| Diagnósticos | `src/diagnostic.rs`, `src/main/diagnostics.rs` | `Diagnostic::{from_error, new, with_label, with_secondary, with_help, with_note}`, `render_all`, `render_sourced`, `render_one`, `report_diagnostics`, `report_one_diagnostic` |
+| Pacotes | `src/package/`, CLI em `src/main/commands/package.rs` | `PackageManager::{new, fetch, update, tree}`, `resolve`, `Manifest::{read, write}`, `Lockfile::{read, write}`, `run_add`, `run_update`, `run_remove`, `run_tree` |
+| LSP | `examples/lsp_server.loi`, `src/lsp_launcher.rs`, `src/lsp_info/mod.rs`, `src/complete/mod.rs`, `stdlib/lsp/{protocol,shim}.loi` | `flow main` no servidor, `run_from`, `info_json`, `completions`, `to_json`, `publish_diagnostics`, `send_completion` |
+
 ## Documentação no código
 
 - Explicação de implementação fica no código: `//!` no topo do módulo e `///`
