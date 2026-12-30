@@ -6,7 +6,7 @@ root="$(cd "$(dirname "$0")/../../.." && pwd)"
 cd "$root" || exit 1
 
 allowed_files="AGENTS.md Cargo.toml Cargo.lock LICENSE-APACHE LICENSE-MIT README.md SINTAXE.md build.rs icon.svg .gitignore"
-allowed_dirs=".git .opencode benchmark development editors examples src stdlib target tests tools vendor web website"
+allowed_dirs=".git .github .opencode benchmark development editors examples src stdlib target tests tools vendor web website"
 
 status=0
 for entry in * .[!.]* ..?*; do

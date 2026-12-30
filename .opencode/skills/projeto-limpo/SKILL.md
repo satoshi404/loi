@@ -27,6 +27,7 @@ Arquivos na raiz:
 Diretórios na raiz:
 
 - `.git`
+- `.github`
 - `.opencode`
 - `benchmark`
 - `development`
