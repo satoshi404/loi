@@ -1,0 +1,3 @@
+flow main {
+    x: i32 <- true
+}

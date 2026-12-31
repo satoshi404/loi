@@ -1,0 +1,7 @@
+//! Minimal sokol_app binding fixture.
+//!
+//! The example wires its own `sokol_window_run` extern flow, so the module
+//! only needs to resolve.
+//!
+//! TODO(limite): replace this check-only stub with generated bindings when
+//! clang is available in the environment.

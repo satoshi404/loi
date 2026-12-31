@@ -1,0 +1,9 @@
+// a runtime flow call cannot initialize a constant
+
+Bad: bool <- impure_mark()
+
+flow impure_mark
+    => bool
+{
+    => true
+}

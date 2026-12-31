@@ -7,6 +7,8 @@ __pycache__/
 !/tests/abi/*.loi
 !/stdlib/*.loi
 !/stdlib/**/*.loi
+!/tests/errors/*.loi
+!/vendor/**/*.loi
 *.o
 *.loi-stamp
 *.log

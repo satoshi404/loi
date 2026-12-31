@@ -1,0 +1,16 @@
+shape Result { value: i32 }
+
+Bad: Result <-           runtime_value()
+flow runtime_value
+    => Result
+{
+    => Result { value: 1 }
+}
+
+
+flow main
+    => i32
+{
+    x <- Bad
+    => 0
+}

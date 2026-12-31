@@ -1,0 +1,11 @@
+shape World {
+    particles: [i32]
+}
+
+flow main
+{
+    protect {
+        w <- World { particles: [i32: 1] }
+   x <- w
+    }
+}

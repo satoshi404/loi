@@ -1,0 +1,17 @@
+shape ContractLog { id: i32 }
+flow contract_log_release
+    <-> log: ContractLog
+{
+}
+flow open_log
+    => ContractLog
+{
+    => ContractLog { id: 1 }
+}
+flow main {
+    guard log <- open_log() {
+
+
+        contract_log_release(<-> log)
+    }
+}

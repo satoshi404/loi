@@ -1,0 +1,11 @@
+flow make
+    => i32
+{
+    mut escape: [i32]
+    protect {
+        mut xs: [i32]
+        alloc(-> xs, i32, 2)
+        escape = give(xs)
+    }
+    => escape[0]
+}

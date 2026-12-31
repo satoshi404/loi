@@ -1,0 +1,10 @@
+comptime flow rec <- n: i32 => i32 {
+
+
+    => 0 + 10 + rec(n)
+}
+
+LIMIT: i32 <- rec(1)
+flow main => i32 {
+    => comptime rec(1)
+}

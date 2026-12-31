@@ -1,6 +1,6 @@
 // Teste de funcionalidades LSP: completion, definition, hover
 
-import "stdlib/std.loi" as std
+import "../stdlib/std.loi" as std
 
 /// Soma dois números inteiros.
 open flow add

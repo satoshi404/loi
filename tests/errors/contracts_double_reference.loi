@@ -1,0 +1,12 @@
+shape ContractRecord {
+    id: i32
+}
+
+flow main
+    => i32
+{
+    first <- ContractRecord { id: 1 }
+
+    mut copy_ <- first
+    => copy_.id
+}

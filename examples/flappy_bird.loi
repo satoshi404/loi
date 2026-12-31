@@ -26,16 +26,20 @@ flow main => i32
         window = sdl::SDL_CreateWindow("Flappy Bird", -1, -1, 400, 600,
             sdl::SDL_WINDOW_SHOWN as u32)
     }
-    if ptr_is_null(window as ptr<i8>) {
-        => 2
+    unsafe {
+        if ptr_is_null(window as ptr<i8>) {
+            => 2
+        }
     }
     mut renderer: sdl::SDL_Renderer
     unsafe {
         renderer = sdl::SDL_CreateRenderer(window, -1,
             sdl::SDL_RENDERER_ACCELERATED as u32)
     }
-    if ptr_is_null(renderer as ptr<i8>) {
-        => 3
+    unsafe {
+        if ptr_is_null(renderer as ptr<i8>) {
+            => 3
+        }
     }
 
     // Estado do pássaro.

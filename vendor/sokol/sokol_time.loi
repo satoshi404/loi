@@ -1,0 +1,7 @@
+//! Minimal sokol_time binding fixture.
+//!
+//! TODO(limite): replace this check-only stub with generated bindings when
+//! clang is available in the environment.
+
+open extern flow stm_now
+    => u64

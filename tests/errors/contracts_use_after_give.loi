@@ -1,0 +1,13 @@
+shape ContractRecord {
+    id: i32
+}
+
+flow main
+    => i32
+{
+    first <- ContractRecord { id: 1 }
+
+    moved <- give(first)
+    mut keptid <- first.id
+    => keptid + moved.id
+}

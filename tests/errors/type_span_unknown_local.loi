@@ -1,0 +1,6 @@
+flow main
+    => i32
+{
+    value: Contador <- 0
+    => 0
+}

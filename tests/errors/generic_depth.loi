@@ -1,0 +1,17 @@
+shape Vec<T> [
+    data: [T]
+    len: u64
+]
+
+flow f<T>
+    <- x: T
+    => i32
+{
+    => 0 + f<Vec<T>>(Vec<T>[ data: [T:], len: 0 ])
+}
+
+flow main
+    => i32
+{
+    => f<i32>(1)
+}

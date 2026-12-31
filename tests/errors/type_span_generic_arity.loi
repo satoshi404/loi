@@ -1,0 +1,10 @@
+shape Box<T> {
+    value: T
+}
+
+flow main
+    => i32
+{
+    val <- Box<i32, bool>[ value: 1 ]
+    => 0
+}

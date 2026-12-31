@@ -1,0 +1,59 @@
+//! Minimal SDL2 binding surface for the vendored examples.
+//!
+//! The build metadata in `bindings.json` supplies include paths and linker
+//! flags. This file keeps the public declarations used by the examples so
+//! they type-check without regenerating the full bindings (which needs clang).
+//!
+//! TODO(limite): replace this check-only stub with generated SDL2 bindings
+//! when clang is available in the environment.
+
+open opaque SDL_Window
+open opaque SDL_Renderer
+
+open shape SDL_Rect {
+    x: i32
+    y: i32
+    w: i32
+    h: i32
+}
+
+open SDL_INIT_VIDEO: u32 <- 32
+open SDL_WINDOW_SHOWN: u32 <- 2
+open SDL_RENDERER_ACCELERATED: u32 <- 2
+
+open extern flow SDL_Init
+    <- flags: u32
+    => i32
+open extern flow SDL_Quit
+open extern flow SDL_Delay
+    <- ms: u32
+open extern flow SDL_CreateWindow
+    <- title: cstr
+    <- x: i32
+    <- y: i32
+    <- width: i32
+    <- height: i32
+    <- flags: u32
+    => SDL_Window
+open extern flow SDL_CreateRenderer
+    <- window: SDL_Window
+    <- index: i32
+    <- flags: u32
+    => SDL_Renderer
+open extern flow SDL_GetMouseState
+    <-> x: i32
+    <-> y: i32
+    => u32
+open extern flow SDL_SetRenderDrawColor
+    <- renderer: SDL_Renderer
+    <- red: u8
+    <- green: u8
+    <- blue: u8
+    <- alpha: u8
+open extern flow SDL_RenderClear
+    <- renderer: SDL_Renderer
+open extern flow SDL_RenderFillRect
+    <- renderer: SDL_Renderer
+    <- rect: SDL_Rect
+open extern flow SDL_RenderPresent
+    <- renderer: SDL_Renderer

@@ -1,0 +1,160 @@
+//! Minimal raylib binding surface for the vendored examples.
+//!
+//! The build metadata in `bindings.json` supplies include paths and linker
+//! flags. This file keeps the public declarations used by the examples so
+//! they type-check without regenerating the full bindings (which needs clang).
+//!
+//! TODO(limite): regenerate the full raylib bindings with clang and
+//! `loi bind generate` when clang is available in the environment.
+
+open shape Color {
+    r: u8
+    g: u8
+    b: u8
+    a: u8
+}
+
+open shape Vector2 {
+    x: f32
+    y: f32
+}
+
+open shape Vector3 {
+    x: f32
+    y: f32
+    z: f32
+}
+
+open shape Camera3D {
+    position: Vector3
+    target: Vector3
+    up: Vector3
+    fovy: f32
+    projection: i32
+}
+
+open KEY_ESCAPE: i32 <- 256
+open KEY_SPACE: i32 <- 32
+open KEY_R: i32 <- 82
+open KEY_F2: i32 <- 290
+open KEY_BACKSPACE: i32 <- 259
+open KEY_DELETE: i32 <- 261
+open KEY_LEFT: i32 <- 263
+open KEY_RIGHT: i32 <- 262
+open KEY_ENTER: i32 <- 257
+open KEY_UP: i32 <- 265
+open KEY_DOWN: i32 <- 264
+open KEY_ONE: i32 <- 49
+open KEY_TWO: i32 <- 50
+open KEY_THREE: i32 <- 51
+open KEY_FOUR: i32 <- 52
+open KEY_W: i32 <- 87
+open KEY_A: i32 <- 65
+open KEY_S: i32 <- 83
+open KEY_D: i32 <- 68
+open MOUSE_BUTTON_LEFT: i32 <- 0
+
+open extern flow InitWindow
+    <- width: i32
+    <- height: i32
+    <- title: cstr
+
+open extern flow CloseWindow
+open extern flow WindowShouldClose
+    => bool
+open extern flow SetTargetFPS
+    <- fps: i32
+open extern flow BeginDrawing
+open extern flow EndDrawing
+open extern flow ClearBackground
+    <- color: Color
+open extern flow DrawFPS
+    <- x: i32
+    <- y: i32
+open extern flow DrawRectangle
+    <- x: i32
+    <- y: i32
+    <- width: i32
+    <- height: i32
+    <- color: Color
+open extern flow DrawRectangleLines
+    <- x: i32
+    <- y: i32
+    <- width: i32
+    <- height: i32
+    <- color: Color
+open extern flow DrawText
+    <- text: cstr
+    <- x: i32
+    <- y: i32
+    <- size: i32
+    <- color: Color
+open extern flow DrawLine
+    <- x1: i32
+    <- y1: i32
+    <- x2: i32
+    <- y2: i32
+    <- color: Color
+open extern flow DrawCircle
+    <- x: i32
+    <- y: i32
+    <- radius: f32
+    <- color: Color
+open extern flow DrawCircleLines
+    <- x: i32
+    <- y: i32
+    <- radius: f32
+    <- color: Color
+open extern flow BeginMode3D
+    <- camera: Camera3D
+open extern flow EndMode3D
+open extern flow DrawGrid
+    <- slices: i32
+    <- spacing: f32
+open extern flow DrawCube
+    <- position: Vector3
+    <- width: f32
+    <- height: f32
+    <- length: f32
+    <- color: Color
+open extern flow DrawCubeWires
+    <- position: Vector3
+    <- width: f32
+    <- height: f32
+    <- length: f32
+    <- color: Color
+open extern flow DisableCursor
+open extern flow ShowCursor
+open extern flow IsCursorHidden
+    => bool
+open extern flow GetFrameTime
+    => f32
+open extern flow GetKeyPressed
+    => i32
+open extern flow IsKeyDown
+    <- key: i32
+    => bool
+open extern flow IsKeyPressed
+    <- key: i32
+    => bool
+open extern flow IsMouseButtonPressed
+    <- button: i32
+    => bool
+open extern flow GetMouseDelta
+    => Vector2
+open extern flow GetTouchX
+    => i32
+open extern flow GetTouchY
+    => i32
+open extern flow GetRenderWidth
+    => i32
+open extern flow GetRenderHeight
+    => i32
+open extern flow GetRandomValue
+    <- min: i32
+    <- max: i32
+    => i32
+open extern flow GetMouseX
+    => i32
+open extern flow GetMouseY
+    => i32
