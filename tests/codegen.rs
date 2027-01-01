@@ -1135,6 +1135,139 @@ fn choice_payloads_with_arrays_clone_and_index() {
 }
 
 #[test]
+fn generic_choice_payloads_with_slices_clone_and_compare() {
+    let source = r#"choice Maybe<T> {
+    Empty
+    Text: [T]
+}
+
+flow main
+    => i32
+{
+    protect {
+        m <- Maybe<u8>.Text([u8: 1, 2, 3])
+        if not (m is Maybe<u8>.Text) {
+            => 1
+        }
+        n <- clone(m)
+        if n != m {
+            => 2
+        }
+        if len(n.Text) != 3 {
+            => 3
+        }
+        if n.Text[1] != 2 {
+            => 4
+        }
+        => 0
+    }
+}
+"#;
+    let c = generated(source);
+    assert!(
+        c.contains("loi_clone_maybe__u8"),
+        "a generic choice with slice payloads should emit a concrete clone helper:\n{c}"
+    );
+    compile_and_run("generic-choice-slice-payload", &c, "");
+}
+
+#[test]
+fn generic_choice_payloads_with_callbacks_run() {
+    let source = r#"extern flow apply_cb
+    <- a: i32
+    <- b: i32
+    <- cb: callback
+    => i32
+
+flow add
+    <- a: i32
+    <- b: i32
+    => i32
+{
+    => a + b
+}
+
+choice Handler<T> {
+    Empty
+    Cb: callback
+    Extra: T
+}
+
+flow main
+    => i32
+{
+    protect {
+        r <- Handler<i32>.Cb(callback(add))
+        if not (r is Handler<i32>.Cb) {
+            => 1
+        }
+        if apply_cb(2, 3, r.Cb) != 5 {
+            => 2
+        }
+        c <- clone(r)
+        if apply_cb(4, 5, c.Cb) != 9 {
+            => 3
+        }
+        => 0
+    }
+}
+"#;
+    let c = generated(source);
+    assert!(
+        c.contains("LoiCallback loi_p_Cb;"),
+        "a generic choice callback payload should keep its callback type:\n{c}"
+    );
+    let harness = "int32_t apply_cb(int32_t a, int32_t b, LoiCallback cb) {\n    return cb(a, b);\n}\n";
+    compile_and_run("generic-choice-callback-payload", &c, harness);
+}
+
+#[test]
+fn generic_choice_payloads_with_arrays_clone_and_index() {
+    let source = r#"choice Data<T> {
+    None
+    Bytes: [T; 3]
+    Rows: [[T]; 2]
+}
+
+flow main
+    => i32
+{
+    protect {
+        r <- Data<u8>.Bytes([u8; 3: 1, 2, 3])
+        if not (r is Data<u8>.Bytes) {
+            => 1
+        }
+        c <- clone(r)
+        if c != r {
+            => 2
+        }
+        if c.Bytes[1] != 2 {
+            => 3
+        }
+        if len(c.Bytes) != 3 {
+            => 4
+        }
+        rows <- Data<u8>.Rows([[u8]; 2: [u8: 4, 5], [u8: 6]])
+        d <- clone(rows)
+        if d != rows {
+            => 5
+        }
+        if len(d.Rows[0]) != 2 or d.Rows[1][0] != 6 {
+            => 6
+        }
+        => 0
+    }
+}
+"#;
+    let c = generated(source);
+    assert!(
+        c.contains("loi_clone_data__u8"),
+        "a generic choice with array payloads should emit a concrete clone helper:\n{c}"
+    );
+    compile_and_run("generic-choice-array-payload", &c, "");
+}
+
+#[test]
 fn compiled_zeroed_lowers_to_zero_values() {
     let source = "shape Pair [\n    left: i32\n    right: i32\n]\n\nflow zero_pair\n    => Pair\n{\n    => zeroed<Pair>()\n}\n\nflow zero_len\n    => u64\n{\n    bytes <- zeroed<[u8]>()\n    => len(bytes)\n}\n";
     let c = generated(source);
