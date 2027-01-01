@@ -128,21 +128,44 @@ impl CallbackSig {
 }
 
 fn callback_key_part(ty: &Ty) -> String {
-    let name = match ty {
-        Ty::Callback(sig) => sig.display(),
-        other => other.to_string(),
-    };
+    match ty {
+        Ty::I8 => "i8".to_string(),
+        Ty::I16 => "i16".to_string(),
+        Ty::I32 => "i32".to_string(),
+        Ty::I64 => "i64".to_string(),
+        Ty::U8 => "u8".to_string(),
+        Ty::U16 => "u16".to_string(),
+        Ty::U32 => "u32".to_string(),
+        Ty::U64 => "u64".to_string(),
+        Ty::F32 => "f32".to_string(),
+        Ty::F64 => "f64".to_string(),
+        Ty::Bool => "bool".to_string(),
+        Ty::Named(name) => format!("shape_{}", callback_key_name(name)),
+        Ty::Mark(name) => format!("mark_{}", callback_key_name(name)),
+        Ty::Choice(name) => format!("choice_{}", callback_key_name(name)),
+        Ty::Opaque(name) => format!("opaque_{}", callback_key_name(name)),
+        Ty::Callback(sig) => format!("callback_{}", sig.key()),
+        Ty::CStr => "cstr".to_string(),
+        Ty::Ptr(inner) => format!("ptr_{}", callback_key_part(inner)),
+        Ty::Task(inner) => format!("task_{}", callback_key_part(inner)),
+        Ty::Slice(element) => format!("slice_{}", callback_key_part(element)),
+        Ty::Array(element, size) => format!("array_{size}_{}", callback_key_part(element)),
+        Ty::Code => "Code".to_string(),
+        Ty::IntLiteral => "int_literal".to_string(),
+        Ty::FloatLiteral => "float_literal".to_string(),
+        Ty::Void => "void".to_string(),
+        Ty::Never => "never".to_string(),
+        Ty::Error => "error".to_string(),
+    }
+}
+
+fn callback_key_name(name: &str) -> String {
     let mut key = String::new();
-    let mut pending_underscore = false;
     for ch in name.chars() {
-        if ch.is_ascii_alphanumeric() {
-            if pending_underscore && !key.is_empty() {
-                key.push('_');
-            }
-            pending_underscore = false;
+        if ch.is_ascii_alphanumeric() || ch == '_' {
             key.push(ch);
         } else {
-            pending_underscore = true;
+            key.push('_');
         }
     }
     key

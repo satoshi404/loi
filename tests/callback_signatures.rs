@@ -311,6 +311,52 @@ fn typed_callbacks_header_exposes_every_typedef() {
 }
 
 #[test]
+fn slice_callback_typedefs_do_not_collide_with_scalar_typedefs() {
+    let source = r#"open extern flow apply_slice
+    <- xs: [i32]
+    <- f: callback([i32]) => i32
+    => i32
+
+open extern flow make_with
+    <- xs: [i32]
+    <- f: callback([i32]) => [i32]
+    => i32
+
+flow sum_slice
+    <- xs: [i32]
+    => i32
+{
+    => len(xs) as i32
+}
+
+flow echo
+    <- xs: [i32]
+    => [i32]
+{
+    => xs
+}
+
+flow main
+    => i32
+{
+    => 0
+}
+"#;
+    let tokens = tokenize(source, "<test>").expect("source should lex");
+    let program = parse(tokens).expect("source should parse");
+    assert!(check(&program).is_empty(), "source should type-check");
+    let c = generate_c(&program, None).expect("source should generate C");
+    assert!(
+        c.contains("typedef int32_t (*LoiCallback_1_slice_i32_i32)(LoiSlice);"),
+        "missing slice-to-scalar callback typedef:\n{c}"
+    );
+    assert!(
+        c.contains("typedef LoiSlice (*LoiCallback_1_slice_i32_slice_i32)(LoiSlice);"),
+        "missing slice-to-slice callback typedef:\n{c}"
+    );
+}
+
+#[test]
 fn callback_values_can_be_called_from_loi() {
     let source = r#"
 flow inc
