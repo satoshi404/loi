@@ -1,0 +1,8 @@
+Declarations skipped by tools/bindgen/bindgen.py
+Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\windows\bindings.json
+Functions bound: 25
+Constants bound: 0
+Shapes bound: 4
+Opaque handles bound: 1
+
+(none)

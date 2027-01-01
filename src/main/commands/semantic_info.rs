@@ -1,6 +1,8 @@
 //! `loi semantic-info`: semantic details for an editor position.
 
 use super::*;
+use loi::imports::module_file;
+use std::path::PathBuf;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn semantic_info_source(
@@ -42,6 +44,21 @@ pub(crate) fn semantic_info_source(
         .rfind('(')
         .map(|index| prefix_line[..index].to_string());
     let full_line = source_line(&source, line);
+    
+    // First, check if we're on an import statement for go-to-definition
+    if info_kind == loi::InfoKind::Definition {
+        if let Some(location) = resolve_import_definition(
+            &semantic,
+            &source,
+            line,
+            column,
+            &semantic.roots,
+        ) {
+            println!("{}", location);
+            return;
+        }
+    }
+    
     let qualified = qualified_at(full_line, column)
         .or_else(|| qualified_at(&prefix_line, column))
         .or_else(|| qualified_before(&prefix_line))
@@ -192,4 +209,91 @@ pub(crate) fn print_item_info(
         }
         _ => unreachable!(),
     }
+}
+
+/// Try to resolve an import statement at the given position to its target module file.
+/// Returns an LSP location JSON if the cursor is on an import statement that can be resolved.
+fn resolve_import_definition(
+    semantic: &SemanticModule,
+    source: &str,
+    line: usize,
+    column: usize,
+    roots: &[PathBuf],
+) -> Option<String> {
+    let line_text = source_line(source, line);
+    let trimmed = line_text.trim_start();
+    
+    // Check if this line is an import statement
+    let is_import = trimmed.starts_with("import ") || trimmed.starts_with("open import ");
+    if !is_import {
+        return None;
+    }
+    
+    // Extract the import path/alias after "import" or "open import"
+    let after_import = if let Some(rest) = trimmed.strip_prefix("open import ") {
+        rest
+    } else if let Some(rest) = trimmed.strip_prefix("import ") {
+        rest
+    } else {
+        return None;
+    };
+    
+    // Check if the cursor is within the import path
+    let import_start_col = line_text.len() - trimmed.len() + 
+        (if trimmed.starts_with("open import ") { "open import ".len() } else { "import ".len() });
+    
+    if column < import_start_col {
+        return None;
+    }
+    
+    // Parse the import to get the alias or path
+    // For path imports: import "path/to/file.loi" [as alias]
+    // For logical imports: import std::foo [as alias]
+    // For grouped: import std::{foo, bar}
+    
+    // First, try to find an alias (after "as")
+    let parts: Vec<&str> = after_import.split_whitespace().collect();
+    let alias = parts.iter().position(|p| *p == "as").and_then(|idx| parts.get(idx + 1).copied());
+    
+    let primary_view = semantic.views.get(semantic.primary)?;
+    
+    // If there's an alias, look it up in the module's aliases
+    if let Some(alias) = alias {
+        if let Some(&target_module) = primary_view.aliases.get(alias) {
+            if let Some(target) = semantic.registry.modules.get(target_module) {
+                return Some(location_json(&target.path, loi::Span { line: 1, column: 1, end_line: None, end_column: None }));
+            }
+        }
+    }
+    
+    // If no alias or alias not found, try to resolve the import path directly
+    // Check for path-based import: import "path"
+    if let Some(path_start) = after_import.find('"') {
+        let path_end = after_import[path_start + 1..].find('"')?;
+        let import_path = &after_import[path_start + 1..path_start + 1 + path_end];
+        
+        // Resolve relative to the primary module's directory
+        let primary_module = &semantic.registry.modules[semantic.primary];
+        let current_dir = primary_module.path.parent().unwrap_or_else(|| std::path::Path::new("."));
+        
+        let resolved_path = current_dir.join(import_path);
+        if resolved_path.is_file() {
+            return Some(location_json(&resolved_path, loi::Span { line: 1, column: 1, end_line: None, end_column: None }));
+        }
+    }
+    
+    // Check for logical import: import std::foo
+    // Extract the first segment (package name)
+    let first_segment = after_import.split("::").next()?.split_whitespace().next()?;
+    if !first_segment.is_empty() && !first_segment.starts_with('{') && !first_segment.starts_with('"') {
+        // Try to find the module file
+        if let Some(current_file) = roots.first() {
+            let current_dir = current_file.parent().unwrap_or_else(|| std::path::Path::new("."));
+            if let Some(module_path) = module_file(current_dir, first_segment, roots) {
+                return Some(location_json(&module_path, loi::Span { line: 1, column: 1, end_line: None, end_column: None }));
+            }
+        }
+    }
+    
+    None
 }

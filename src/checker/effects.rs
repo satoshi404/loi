@@ -126,6 +126,9 @@ pub fn intrinsic_names() -> &'static [&'static str] {
         "ptr_offset",
         "ptr_is_null",
         "ptr_null",
+        "ptr_cast",
+        "sizeof",
+        "alignof",
         "zeroed",
     ]
 }

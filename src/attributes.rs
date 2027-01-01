@@ -504,16 +504,19 @@ pub fn validate(attrs: &[Attribute], target: AttrTarget) -> Vec<AttrIssue> {
                             "valid conventions: \"C\", \"system\", \"stdcall\"",
                         )),
                         Some(Cc::Stdcall) => {
-                            // stdcall is a 32-bit x86 Windows convention. None of the
-                            // currently supported targets (x86_64, aarch64, wasm32)
-                            // use it, so reject it explicitly to avoid silent ABI mismatch.
+                            // stdcall is a Win32 x86 API convention. On x86_64
+                            // Windows the ABI is identical to the default C
+                            // convention, so we accept it as a no-op to make Win32
+                            // bindings portable. On real 32-bit x86 Windows targets
+                            // it is meaningful. Other targets reject it.
                             let t = active_cfg().target.clone();
-                            let supported = matches!(t.arch.as_str(), "x86" | "i686" | "i386");
+                            let supported = matches!(t.arch.as_str(), "x86" | "i686" | "i386")
+                                || (t.os == "windows" && t.arch == "x86_64");
                             if !supported {
                                 issues.push(AttrIssue::with_help(
                                     attr.span,
                                     format!("'@calling_convention(\"stdcall\")' is not supported on target '{}'", if t.triple.is_empty() { t.arch.clone() } else { t.triple.clone() }),
-                                    "use \"C\" or \"system\"; stdcall is only valid on 32-bit x86 targets",
+                                    "use \"C\" or \"system\"; stdcall is only valid on Windows x86/x86_64 targets",
                                 ));
                             }
                         }

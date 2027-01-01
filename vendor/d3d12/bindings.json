@@ -1,0 +1,60 @@
+{
+  "schema": 2,
+  "package": "d3d12",
+  "module": "d3d12",
+  "headers": [
+    "include/d3d12_core.h"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "defines": [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "_WIN32_WINNT=0x0A00"
+  ],
+  "prefixes": [
+    "loi_d3d12_",
+    "loi_dxgi_"
+  ],
+  "clang_flags": [
+    "-D_WIN32_WINNT=0x0A00"
+  ],
+  "cc_flags": [],
+  "source": {
+    "kind": "vendored"
+  },
+  "link": {
+    "kind": "system",
+    "libs": [
+      "d3d12",
+      "dxgi",
+      "dxguid",
+      "user32",
+      "gdi32"
+    ],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": [],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "d3d12.loi",
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
+  },
+  "provenance": {},
+  "targets": {
+    "windows-x86_64": {
+      "link": {
+        "libs": [
+          "d3d12",
+          "dxgi",
+          "dxguid"
+        ]
+      }
+    }
+  },
+  "tests": []
+}

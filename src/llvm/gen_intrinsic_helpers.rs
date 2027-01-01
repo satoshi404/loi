@@ -134,6 +134,63 @@ let inner = type_args
 let _ = inner;
 Ok("null".to_string())
     }
+
+    pub(crate) fn gen_intrinsic_ptr_cast(
+        &mut self,
+        name: &str,
+        args: &[CallArg],
+        type_args: &[Type],
+        span: &Span,
+    ) -> Result<String, String> {
+        let arg = args
+            .first()
+            .ok_or_else(|| "LLVM backend: 'ptr_cast' requires one argument".to_string())?;
+        let value = self.gen_expr(&arg.value, None)?;
+        // Opaque pointers: a cast is a no-op at the LLVM level.
+        Ok(value)
+    }
+
+    pub(crate) fn gen_intrinsic_sizeof(
+        &mut self,
+        name: &str,
+        _args: &[CallArg],
+        type_args: &[Type],
+        _span: &Span,
+    ) -> Result<String, String> {
+        let ty = type_args
+            .first()
+            .ok_or_else(|| "LLVM backend: 'sizeof' requires one type argument".to_string())
+            .and_then(|ty| self.ast_type(ty))?;
+        let llvm = self.llvm_type(&ty)?;
+        let sz = self.size_llvm();
+        let tmp = self.fresh("%sz");
+        // GEP null trick to compute sizeof without dereferencing.
+        self.current.line(format!("{tmp} = getelementptr {llvm}, ptr null, i32 1"));
+        let out = self.fresh("%szv");
+        self.current.line(format!("{out} = ptrtoint ptr {tmp} to {sz}"));
+        Ok(out)
+    }
+
+    pub(crate) fn gen_intrinsic_alignof(
+        &mut self,
+        name: &str,
+        _args: &[CallArg],
+        type_args: &[Type],
+        _span: &Span,
+    ) -> Result<String, String> {
+        let ty = type_args
+            .first()
+            .ok_or_else(|| "LLVM backend: 'alignof' requires one type argument".to_string())
+            .and_then(|ty| self.ast_type(ty))?;
+        let llvm = self.llvm_type(&ty)?;
+        let sz = self.size_llvm();
+        let tmp = self.fresh("%al");
+        // GEP to field 1 of a null struct pointer yields alignment-sized offset.
+        self.current.line(format!("{tmp} = getelementptr {{ i8, {llvm} }}, ptr null, i32 0, i32 1"));
+        let out = self.fresh("%alv");
+        self.current.line(format!("{out} = ptrtoint ptr {tmp} to {sz}"));
+        Ok(out)
+    }
     pub(crate) fn gen_intrinsic_zeroed(
         &mut self,
         name: &str,

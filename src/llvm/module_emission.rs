@@ -302,7 +302,10 @@ impl<'a> Emitter<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 let signature = params.join(", ");
                 let cc_prefix = match crate::attributes::calling_convention(&decl.attributes) {
-                    Some(crate::attributes::Cc::Stdcall) => "x86_stdcallcc ",
+                    Some(crate::attributes::Cc::Stdcall) => {
+                        let t = crate::attributes::active_cfg().target.clone();
+                        if matches!(t.arch.as_str(), "x86" | "i686" | "i386") { "x86_stdcallcc " } else { "" }
+                    }
                     _ => "",
                 };
                 declarations.push_str(&format!(
@@ -560,7 +563,10 @@ impl<'a> Emitter<'a> {
             fn_attrs.push_str(" inlinehint");
         }
         let cc_prefix = match crate::attributes::calling_convention(&decl.attributes) {
-            Some(crate::attributes::Cc::Stdcall) => "x86_stdcallcc ",
+            Some(crate::attributes::Cc::Stdcall) => {
+                let t = crate::attributes::active_cfg().target.clone();
+                if matches!(t.arch.as_str(), "x86" | "i686" | "i386") { "x86_stdcallcc " } else { "" }
+            }
             _ => "",
         };
         out.push_str(&format!(

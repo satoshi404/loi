@@ -76,6 +76,13 @@ impl<'a> Generator<'a> {
                 let pointer = self.c_type(&inner);
                 Some(format!("(({pointer}*)0)"))
             }
+            "ptr_cast" => {
+                let arg = args.first()?;
+                let p = self.gen_expr(&arg.value);
+                let inner = type_args.first().map(|ty| self.resolve_type(ty))?;
+                let pointer = self.c_type(&inner);
+                Some(format!("(({pointer}*)({p}))"))
+            }
             "callback" => {
                 let arg = args.first()?;
                 let ExprKind::Ident(flow) = &arg.value.kind else {
@@ -97,6 +104,17 @@ impl<'a> Generator<'a> {
         _span: Span,
     ) -> Option<String> {
         match name {
+            "sizeof" => {
+                let ty = type_args.first().map(|ty| self.resolve_type(ty))?;
+                let c_ty = self.c_type(&ty);
+                Some(format!("((uint64_t)sizeof({c_ty}))"))
+            }
+            "alignof" => {
+                let ty = type_args.first().map(|ty| self.resolve_type(ty))?;
+                let c_ty = self.c_type(&ty);
+                // C11 _Alignof gives the required alignment.
+                Some(format!("((uint64_t)_Alignof({c_ty}))"))
+            }
             "zeroed" => {
                 let ty = type_args.first().map(|ty| self.resolve_type(ty))?;
                 let c_ty = self.c_type(&ty);

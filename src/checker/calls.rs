@@ -329,6 +329,7 @@ if name == "len" {
                 | "ptr_offset"
                 | "ptr_is_null"
                 | "ptr_null"
+                | "ptr_cast"
                 | "ptr_of"
                 | "slice_ptr"
         ) {
@@ -339,6 +340,11 @@ if name == "len" {
         // uninitialized typed binding starts with in the LLVM backend.
         if name == "zeroed" {
             return self.check_zeroed_call(type_args, args, span);
+        }
+
+        // FFI/layout intrinsics.
+        if matches!(name.as_str(), "sizeof" | "alignof") {
+            return self.check_size_align_call(name, type_args, args, span);
         }
 
         // `len(xs)` is a compiler intrinsic: slices carry their length, so no
@@ -501,8 +507,61 @@ match name {
                 self.check_pointer_target(&inner, type_args[0].span());
                 Ty::Ptr(Box::new(inner))
             }
+            "ptr_cast" => {
+                // ptr_cast<T>(p): reinterpret a raw pointer as ptr<T>. This is an
+                // unsafe memory operation (the resulting pointer can be misused).
+                if type_args.len() != 1 {
+                    self.error(
+                        span,
+                        format!(
+                            "ptr_cast expects 1 type argument, found {}",
+                            type_args.len()
+                        ),
+                    );
+                    return Ty::Error;
+                }
+                let source = self.check_expr(&args[0].value);
+                if !matches!(source, Ty::Ptr(_) | Ty::Error) {
+                    self.error(
+                        args[0].value.span,
+                        format!("ptr_cast expects a pointer, found {source}"),
+                    );
+                }
+                let inner = self.resolve_type(&type_args[0]);
+                self.check_pointer_target(&inner, type_args[0].span());
+                Ty::Ptr(Box::new(inner))
+            }
             _ => unreachable!("checked by the caller"),
         }
+    }
+
+    /// `sizeof<T>()` / `alignof<T>()` return the C layout size/alignment as u64.
+    /// They take exactly one type argument and no value arguments.
+    pub(crate) fn check_size_align_call(
+        &mut self,
+        name: &str,
+        type_args: &[Type],
+        args: &[CallArg],
+        span: Span,
+    ) -> Ty {
+        if !args.is_empty() {
+            self.error(
+                span,
+                format!("{name} expects no value arguments, found {}", args.len()),
+            );
+            for arg in args {
+                self.check_unmatched_arg(arg);
+            }
+        }
+        if type_args.len() != 1 {
+            self.error(
+                span,
+                format!("{name} expects 1 type argument, found {}", type_args.len()),
+            );
+            return Ty::U64;
+        }
+        let _ty = self.resolve_type(&type_args[0]);
+        Ty::U64
     }
 
     pub(crate) fn check_pointer_call(
@@ -513,7 +572,7 @@ match name {
         span: Span,
     ) -> Ty {
         let arity = match name {
-            "addr_of" | "deref" | "ptr_is_null" | "ptr_of" | "slice_ptr" => 1,
+            "addr_of" | "deref" | "ptr_is_null" | "ptr_of" | "slice_ptr" | "ptr_cast" => 1,
             "ptr_offset" => 2,
             "ptr_null" => 0,
             _ => unreachable!("checked by the caller"),

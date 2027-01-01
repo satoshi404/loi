@@ -318,6 +318,7 @@ class BoundFunction:
     link_name: Optional[str]
     params: list[BoundParam]
     result: Mapped
+    calling_convention: Optional[str] = None
 
 
 class Bindgen:
@@ -485,11 +486,15 @@ class Bindgen:
             enum.c_name = f"enum {tag}" if tag else ""
 
     def _collect_function(self, node: dict) -> None:
-        if not self._is_bound(node):
-            return
         name = node.get("name") or ""
         if not name:
             return
+        # Bind declarations that live in the bound header tree, OR (when prefixes
+        # are configured) any declaration whose name matches a prefix. This lets
+        # us bind system/SDK APIs (e.g. Win32) without vendoring their headers.
+        if not self._is_bound(node):
+            if not (self.prefixes and any(name.startswith(prefix) for prefix in self.prefixes)):
+                return
         params = [child for child in node.get("inner", [])
                   if child.get("kind") == "ParmVarDecl"]
         function = Function(
@@ -814,12 +819,14 @@ class Bindgen:
         if loi_name != function.name:
             link_name = function.name
 
+        calling_convention = self._detect_calling_convention(function.qual_type)
         return BoundFunction(
             name=function.name,
             loi_name=loi_name,
             link_name=link_name,
             params=params,
             result=result,
+            calling_convention=calling_convention,
         )
 
     def _unique_function_name(self, c_name: str) -> str:
@@ -827,6 +834,20 @@ class Bindgen:
             self.used_names.add(c_name)
             return c_name
         return sanitize(c_name, self.used_names, "_fn")
+
+    def _detect_calling_convention(self, qual_type: str) -> Optional[str]:
+        # Clang's qualType may include __attribute__((stdcall)) or __stdcall.
+        qt = qual_type or ""
+        low = qt.lower()
+        if "stdcall" in low or "__stdcall" in low:
+            return "stdcall"
+        if "cdecl" in low or "__cdecl" in low:
+            # cdecl is the default C convention; omit to keep output clean.
+            return None
+        if "fastcall" in low:
+            # Not supported by Loi yet; keep unannotated and let linker/user handle.
+            return None
+        return None
 
     def c_type_to_loi(self, c_type: str) -> Optional[str]:
         c_type = strip_attributes(c_type).strip()
@@ -933,6 +954,12 @@ class Bindgen:
                     Mapped("inout_slice", "[u8]", "char *", "char"),
                     False,
                 )
+            if base in ("wchar_t", "WCHAR", "unsigned short", "char16_t"):
+                # Wide string / UTF-16 buffer. Bind as raw pointer; callers can
+                # pass ptr_null<u16>() or a buffer pointer.
+                loi_ptr = "ptr<u16>"
+                cty = f"const {base} *" if is_const else f"{base} *"
+                return ("<-", Mapped("ptr", loi_ptr, cty, base), is_const)
             if base == "void":
                 return ("<-", self.void_ptr(), False)
 
@@ -1185,6 +1212,8 @@ class Bindgen:
             lines.append("")
 
         for function in self.bound_functions:
+            if function.calling_convention:
+                lines.append(f'@calling_convention("{function.calling_convention}")')
             header = f"open extern flow {function.loi_name}"
             if function.link_name and function.link_name != function.loi_name:
                 header += f" as {function.link_name}"

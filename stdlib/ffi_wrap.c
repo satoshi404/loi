@@ -30,6 +30,7 @@
 #define write _write
 #define stat _stat
 #define fstat _fstat
+#define lstat _stat
 #define unlink _unlink
 #define mkdir(path, mode) _mkdir(path)
 #define chmod(path, mode) 0

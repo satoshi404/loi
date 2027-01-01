@@ -266,27 +266,30 @@ fn resolve_path(from: &Path, requested: &str) -> PathBuf {
 /// requiring the file to exist (unlike `canonicalize`). This is needed on
 /// Windows where `os error 3` occurs when opening paths that contain `..`.
 fn normalize_path(path: &Path) -> PathBuf {
-    let mut components: Vec<&std::ffi::OsStr> = Vec::new();
+    use std::path::Component;
+
+    let mut components: Vec<Component<'_>> = Vec::new();
     for component in path.components() {
         match component {
-            std::path::Component::ParentDir => {
-                if !components.is_empty() {
+            Component::CurDir => {}
+            Component::ParentDir => match components.last() {
+                Some(Component::Normal(_)) => {
                     components.pop();
                 }
-            }
-            std::path::Component::CurDir => {}
-            std::path::Component::Normal(c) => components.push(c),
-            _ => components.push(component.as_os_str()),
+                // Can't go above a root/prefix; keep leading `..` for relative paths.
+                Some(Component::RootDir | Component::Prefix(_)) | Some(Component::CurDir) => {}
+                Some(Component::ParentDir) | None => components.push(component),
+            },
+            other => components.push(other),
         }
     }
-    let mut result = std::path::PathBuf::new();
-    if path.is_absolute() {
-        if let Some(c) = path.components().next() {
-            result.push(c);
-        }
+
+    let mut result = PathBuf::new();
+    for component in components {
+        result.push(component.as_os_str());
     }
-    for c in components {
-        result.push(c);
+    if result.as_os_str().is_empty() {
+        result.push(".");
     }
     result
 }

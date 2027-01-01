@@ -1,0 +1,14 @@
+loi-build-manifest-v1
+target minecraft.exe
+config 90b66d15001d2d6a
+target-fingerprint 10354d4180c77e17
+link-fingerprint 10354d4180c77e17
+module minecraft \\?\C:\Users\SnyX\Documents\Workspace\loi\projects\minecraft\minecraft.loi 02b182a4f47a7263 0674466d30ae91bc 7e334477a4af9afd
+dep \\?\C:\Users\SnyX\Documents\Workspace\loi\projects\minecraft\minecraft.loi \\?\C:\Users\SnyX\Documents\Workspace\loi\vendor\d3d12\d3d12.loi
+dep \\?\C:\Users\SnyX\Documents\Workspace\loi\projects\minecraft\minecraft.loi \\?\C:\Users\SnyX\Documents\Workspace\loi\projects\minecraft\win_shim.loi
+module win_shim \\?\C:\Users\SnyX\Documents\Workspace\loi\projects\minecraft\win_shim.loi 2a07ad538d71df02 ed59c815014afe98 a806bf23f5ff9b9d
+module d3d12 \\?\C:\Users\SnyX\Documents\Workspace\loi\vendor\d3d12\d3d12.loi 278c9b2dc4b03d1e 77be02d54fe9fe65 bd0ca795f32302cd
+csource ..\..\vendor\d3d12\d3d12_shim.c 7515e35b5f0e838a
+csource win_shim.c 30450e855cbf52fe
+binding \\?\C:\Users\SnyX\Documents\Workspace\loi\vendor\d3d12\bindings.json 2c768f3727540735
+end

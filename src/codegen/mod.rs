@@ -274,7 +274,14 @@ fn c_function_attributes(decl: &FunctionDecl) -> String {
     use crate::attributes::{Cc, InlineKind, calling_convention, inline_kind, is_cold};
     let mut parts = Vec::new();
     if matches!(calling_convention(&decl.attributes), Some(Cc::Stdcall)) {
-        parts.push("stdcall");
+        // stdcall is only a distinct ABI on 32-bit x86 Windows. On x86_64
+        // Windows it is accepted for Win32 binding portability but must not be
+        // emitted (x64 has one calling convention).
+        let t = crate::attributes::active_cfg().target.clone();
+        let emit_stdcall = matches!(t.arch.as_str(), "x86" | "i686" | "i386");
+        if emit_stdcall {
+            parts.push("stdcall");
+        }
     }
     match inline_kind(&decl.attributes) {
         InlineKind::Inline => parts.push("always_inline"),

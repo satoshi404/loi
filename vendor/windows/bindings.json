@@ -1,0 +1,96 @@
+{
+  "schema": 2,
+  "package": "windows",
+  "module": "windows",
+  "headers": [
+    "include/windows_core.h"
+  ],
+  "include_dirs": [
+    "include"
+  ],
+  "defines": [
+    "WIN32_LEAN_AND_MEAN",
+    "NOMINMAX",
+    "_WIN32_WINNT=0x0A00"
+  ],
+  "prefixes": [
+    "CreateWindowExA",
+    "DefWindowProcA",
+    "RegisterClassExA",
+    "ShowWindow",
+    "UpdateWindow",
+    "PeekMessageA",
+    "TranslateMessage",
+    "DispatchMessageA",
+    "PostQuitMessage",
+    "DestroyWindow",
+    "AdjustWindowRect",
+    "GetModuleHandleA",
+    "LoadCursorA",
+    "LoadIconA",
+    "GetTickCount",
+    "Sleep",
+    "QueryPerformance",
+    "GetSystemMetrics",
+    "GetClientRect",
+    "CreateEventA",
+    "CloseHandle",
+    "WaitForSingleObject",
+    "OutputDebugStringA",
+    "IsDebuggerPresent"
+  ],
+  "clang_flags": [
+    "-D_WIN32_WINNT=0x0A00",
+    "-DWIN32_LEAN_AND_MEAN",
+    "-DNOMINMAX"
+  ],
+  "cc_flags": [],
+  "source": {
+    "kind": "vendored"
+  },
+  "link": {
+    "kind": "system",
+    "libs": [
+      "user32",
+      "kernel32",
+      "gdi32",
+      "shell32",
+      "ole32",
+      "oleaut32",
+      "advapi32",
+      "comctl32",
+      "version",
+      "winmm"
+    ],
+    "lib_dirs": [],
+    "archives": [],
+    "link_flags": [],
+    "cc_flags": []
+  },
+  "generated": {
+    "loi": "windows.loi",
+    "skipped": "skipped.txt",
+    "layout_check": "layout_check.c",
+    "symbol_check": "symbol_check.c"
+  },
+  "provenance": {},
+  "targets": {
+    "windows-x86_64": {
+      "link": {
+        "libs": [
+          "user32",
+          "kernel32",
+          "gdi32",
+          "shell32",
+          "ole32",
+          "oleaut32",
+          "advapi32",
+          "comctl32",
+          "version",
+          "winmm"
+        ]
+      }
+    }
+  },
+  "tests": []
+}

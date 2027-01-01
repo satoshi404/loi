@@ -1,0 +1,8 @@
+Declarations skipped by tools/bindgen/bindgen.py
+Bindings: C:\Users\SnyX\Documents\Workspace\loi\vendor\d3d12\bindings.json
+Functions bound: 25
+Constants bound: 0
+Shapes bound: 0
+Opaque handles bound: 0
+
+(none)

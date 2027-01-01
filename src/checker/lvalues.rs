@@ -77,6 +77,11 @@ impl Checker {
                 .first()
                 .map(|ty| Ty::Ptr(Box::new(self.resolve_type_pure(ty))))
                 .unwrap_or(Ty::Error),
+            ExprKind::Ident(name) if name == "ptr_cast" => type_args
+                .first()
+                .map(|ty| Ty::Ptr(Box::new(self.resolve_type_pure(ty))))
+                .unwrap_or(Ty::Error),
+            ExprKind::Ident(name) if matches!(name.as_str(), "sizeof" | "alignof") => Ty::U64,
             ExprKind::Ident(name) if name == "zeroed" => type_args
                 .first()
                 .map(|ty| self.resolve_type_pure(ty))
