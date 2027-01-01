@@ -11,6 +11,7 @@ in [`AGENTS.md`](../AGENTS.md), and the canonical surface lives in
 | 2027-01-01 | Iniciar a paridade do LLVM pelo suporte a `async flow`/`await` (helpers pthread, task e await equivalents ao C11). | Active | [details](DECISIONS.md#llvm-parity) |
 | 2027-01-01 | LLVM parity: payload-free choice variants (construction, `is`, equality, globals and generic choices). | Active | [details](DECISIONS.md#llvm-unit-choices) |
 | 2027-01-01 | LLVM parity: generic choices with payload and callbacks with slices (deep clone of choice payloads, slice callback ABI). | Active | [details](DECISIONS.md#llvm-choice-payload-callbacks) |
+| 2027-01-01 | LLVM parity: shape slice elements with fixed arrays, callbacks and `cstr` fields; user variadics and first-class arrays confirmed in both backends. | Active | [details](DECISIONS.md#llvm-shape-slice-fields) |
 | 2027-01-01 | Async/await: modelo thread + `Task<T>` + `await` (join bloqueante); C11 e LLVM implementados. | Active | [details](DECISIONS.md#async) |
 | 2027-01-01 | Generic choices: parser, monomorphizer, checker and C11 codegen accept `choice Name<T>` with payload and payload-free variants and `Name<T>.Variant` references. | Active | [details](DECISIONS.md#generic-choices) |
 | 2026-12-17 | Raw `ptr<T>` operations need `unsafe`/`protect`; no hidden runtime null, bounds or lifetime checks. | Active | [details](DECISIONS.md#raw-ptr) |
@@ -48,9 +49,10 @@ LLVM parity starts with `async flow` and `await`, matching the C11 thread +
 declares `pthread_create`/`pthread_join`, stores the result in a task block and
 frees the task and result on `await`. Windows and wasm32 targets reject async
 until a thread runtime exists for them. Follow-up parity phases added
-payload-free choice variants and then generic choices with payload and callbacks
-with slices; remaining C11 features (user variadics, first-class arrays and
-other recent additions) stay on the LLVM parity roadmap in later phases.
+payload-free choice variants, generic choices with payload, callbacks with
+slices, shape slice elements with fixed-array or callback fields, user variadics
+and first-class fixed arrays. Remaining C11 edges stay on the LLVM parity
+roadmap in later phases.
 
 <a id="generic-choices"></a>
 ## Generic choices
@@ -82,6 +84,17 @@ with slices lower to the opaque C function-pointer ABI: `%LoiSlice` parameters
 and results match the C `LoiSlice` struct on the platform ABI. Runtime parity
 tests cover slice callbacks passed directly, returned from callbacks, stored in
 shapes and stored in choice payloads, against the C11 backend with a C shim.
+
+<a id="llvm-shape-slice-fields"></a>
+## LLVM shape slice elements with array and callback fields
+
+Shapes stored in slices may contain fixed-array, callback and `cstr` fields in
+addition to scalars, slices, choices and nested shapes. LLVM lays out those
+fields with the C11 struct rules, copies pointer and array fields by value in
+clone helpers, and compares arrays field-wise. Runtime parity tests cover
+clone and equality for shape slices with array fields and callback calls for
+shape slices with callback fields. User variadics and first-class fixed arrays
+are verified in both backends and are no longer open parity items.
 
 <a id="raw-ptr"></a>
 ## Raw pointers

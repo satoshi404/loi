@@ -3166,8 +3166,8 @@ fn llvm_backend_matches_c11_for_slices_protect_and_alloc() {
 }
 
 #[test]
-fn llvm_backend_rejects_unsupported_slice_elements() {
-    let dir = test_dir("reject-slice-element");
+fn llvm_backend_accepts_shape_callback_fields_in_slices() {
+    let dir = test_dir("shape-callback-slice");
     let input = write_program(
         &dir,
         r#"shape Holder {
@@ -3189,24 +3189,23 @@ open flow main
 "#,
     );
 
+    let ir_path = dir.join("program.ll");
     let output = Command::new(loi())
         .arg("gen")
         .arg(&input)
         .arg("--emit-llvm-ir")
-        .arg(dir.join("program.ll"))
+        .arg(&ir_path)
         .output()
         .expect("loi should run");
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+    let ir = fs::read_to_string(&ir_path).unwrap_or_default();
     let _ = fs::remove_dir_all(&dir);
 
     assert!(
-        !output.status.success(),
-        "shapes owning slices must be rejected as slice elements"
+        output.status.success(),
+        "shapes with callback fields must be accepted as slice elements: {stderr}"
     );
-    assert!(
-        stderr.contains("does not support shape slice elements with field 'data'"),
-        "unexpected diagnostic: {stderr}"
-    );
+    assert!(ir.contains("%loi_t_Holder = type"), "missing shape type in IR: {ir}");
 }
 
 #[test]

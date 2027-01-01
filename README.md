@@ -347,8 +347,9 @@ active development. Current version: `2.1.0`.
 
 - **Backends.** C11 is the reference backend and the semantic oracle. LLVM
   parity advances in explicit phases; async/await, payload-free and payload
-  choice variants, generic choices and callbacks with slices are implemented in
-  both backends. The draft x86-64 assembly backend is disabled (`--emit-asm`).
+  choice variants, generic choices, callbacks with slices, user variadics and
+  first-class fixed arrays are implemented in both backends. The draft x86-64
+  assembly backend is disabled (`--emit-asm`).
 - **Generic choices.** Parser, monomorphizer, checker and both C11 and LLVM
   codegen accept `choice Name<T>`, payload-free and payload variants and
   explicit `Name<T>.Variant` references.
@@ -366,9 +367,9 @@ active development. Current version: `2.1.0`.
 - **Threads and concurrency.** `stdlib/concurrency.loi` provides threads and
   mutexes over `ffi_wrap.c`; language-level async/await is implemented in both
   C11 and LLVM.
-- **Fixed-size arrays and slices.** Values and slices work in both backends,
-  including callback signatures with slices; first-class arrays remain open in
-  parts of the toolchain.
+- **Fixed-size arrays and slices.** Fixed arrays and slices are first-class in
+  both backends, including callback signatures with slices and shape slice
+  elements with array or callback fields.
 - **Feedbacks and known defects.** The Fase 0 baseline records 23 failing test
   suites and `cargo fmt --check` failing in `src/imports.rs`. These are
   pre-existing and are tracked for the reconstruction work.

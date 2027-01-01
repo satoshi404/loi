@@ -1969,6 +1969,22 @@ impl<'a> Generator<'a> {
     /// Generate a C lvalue for a place, returning the sequencing steps that
     /// must run before the lvalue is read, written or addressed. The returned
     /// code is always a plain lvalue, never a top-level comma expression.
+    /// Address of an array place or temporary, fixed before the index runs.
+    /// A place base must stay an address: copying the array would write to a
+    /// temporary and drop the store.
+    fn array_place_address(&mut self, base: &Expr, base_ty: &Ty) -> (Vec<String>, String) {
+        if self.is_place(base) {
+            let (mut steps, place) = self.gen_place(base);
+            let address = self.declare_temp_typed("const void*", "array_place");
+            steps.push(format!("{address} = (const void*)&({place})"));
+            return (steps, address);
+        }
+        let (mut steps, value) = self.ordered_expr(base, None, false);
+        let temp = self.declare_temp(base_ty, "array");
+        steps.push(format!("{temp} = {value}"));
+        (steps, format!("&({temp})"))
+    }
+
     fn gen_place(&mut self, expr: &Expr) -> (Vec<String>, String) {
         match &expr.kind {
             ExprKind::Ident(name) => (Vec::new(), self.var_ref(name)),
@@ -1996,28 +2012,29 @@ impl<'a> Generator<'a> {
                     _ => (Ty::Error, None),
                 };
                 let element_c = self.c_type(&element_ty);
-                let (mut steps, values) = self.order_values(vec![(base, None), (index, None)]);
-                let base_value = values[0].clone();
-                let index_value = &values[1];
                 let pointer = self.declare_temp_typed(&format!("{element_c}*"), "place");
-                let access = match array_length {
+                let (mut steps, access) = match array_length {
                     Some(length) => {
-                        let base_address = if self.is_place(base) {
-                            format!("&({base_value})")
-                        } else {
-                            let temp = self.declare_temp(&base_ty, "array");
-                            steps.push(format!("{temp} = {base_value}"));
-                            format!("&({temp})")
-                        };
-                        format!(
+                        let (mut base_steps, base_address) =
+                            self.array_place_address(base, &base_ty);
+                        let (index_steps, index_value) =
+                            self.ordered_expr(index, None, false);
+                        base_steps.extend(index_steps);
+                        let access = format!(
                             "{pointer} = ({element_c}*)loi_array_index((const void*)({base_address}), (size_t)({index_value}), {length}, sizeof({element_c}), {}, {})",
                             expr.span.line, expr.span.column
-                        )
+                        );
+                        (base_steps, access)
                     }
-                    None => format!(
-                        "{pointer} = ({element_c}*)loi_index(({base_value}), (size_t)({index_value}), sizeof({element_c}), {}, {})",
-                        expr.span.line, expr.span.column
-                    ),
+                    None => {
+                        let (steps, values) =
+                            self.order_values(vec![(base, None), (index, None)]);
+                        let access = format!(
+                            "{pointer} = ({element_c}*)loi_index({}, (size_t)({}), sizeof({element_c}), {}, {})",
+                            values[0], values[1], expr.span.line, expr.span.column
+                        );
+                        (steps, access)
+                    }
                 };
                 steps.push(access);
                 (steps, format!("*{pointer}"))

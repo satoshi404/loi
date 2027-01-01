@@ -421,3 +421,121 @@ fn llvm_slice_callbacks_match_c11() {
     assert_eq!(llvm_run.stdout, c_run.stdout);
     let _ = fs::remove_dir_all(&dir);
 }
+
+const SHAPE_SLICE_FIELDS_SOURCE: &str = r#"open extern flow apply_holder as loi_apply_holder
+    <- h: Holder
+    <- value: i32
+    => i32
+
+shape Row {
+    vals: [i32; 2]
+    tag: i32
+}
+
+shape Holder {
+    f: callback(i32) => i32
+    seed: i32
+}
+
+flow inc
+    <- x: i32
+    => i32
+{
+    => x + 1
+}
+
+flow dbl
+    <- x: i32
+    => i32
+{
+    => x * 2
+}
+
+open flow main
+    => i32
+{
+    protect {
+        rows <- [Row: Row[ vals: [i32; 2: 1, 2], tag: 10 ], Row[ vals: [i32; 2: 3, 4], tag: 20 ]]
+        mut copy: [Row] <- clone(rows)
+        copy[0] = Row[ vals: [i32; 2: 1, 9], tag: 12 ]
+        copy[0].vals[0] = 5
+        if copy == rows { => 1 }
+        if rows[0].vals[1] != 2 or copy[0].vals[1] != 9 { => 2 }
+        if copy[0].vals[0] != 5 { => 5 }
+        if rows[1].vals[0] != 3 or copy[1].tag != 20 { => 3 }
+        holders <- [Holder: Holder[ f: callback(inc), seed: 5 ], Holder[ f: callback(dbl), seed: 7 ]]
+        hcopy <- clone(holders)
+        a <- apply_holder(holders[1], 21)
+        b <- apply_holder(hcopy[0], 4)
+        if a != 49 or b != 10 { => 4 }
+        print_int(a + b + rows[0].vals[1] + copy[0].vals[1])
+        print("\n")
+        => 0
+    }
+}
+"#;
+
+const SHAPE_SLICE_FIELDS_SHIM: &str = r#"#include <stdint.h>
+
+typedef int32_t (*Unary)(int32_t);
+typedef struct {
+    Unary f;
+    int32_t seed;
+} Holder;
+
+int32_t loi_apply_holder(Holder h, int32_t value) { return h.f(value) + h.seed; }
+"#;
+
+#[test]
+fn llvm_shape_slice_array_and_callback_fields_match_c11() {
+    if !has_tool("cc") || !has_tool("clang") {
+        eprintln!("skipping llvm_shape_slice_array_and_callback_fields_match_c11");
+        return;
+    }
+    let dir = test_dir("shape-slice-fields");
+    let input = write_program(&dir, SHAPE_SLICE_FIELDS_SOURCE);
+    let shim = dir.join("shim.c");
+    let object = dir.join("shim.o");
+    fs::write(&shim, SHAPE_SLICE_FIELDS_SHIM).expect("shim should be writable");
+    let compiled = Command::new("cc")
+        .arg("-std=c11")
+        .arg("-c")
+        .arg(&shim)
+        .arg("-o")
+        .arg(&object)
+        .output()
+        .expect("cc should run");
+    assert!(
+        compiled.status.success(),
+        "shim failed to compile: {}",
+        String::from_utf8_lossy(&compiled.stderr)
+    );
+    let c_exe = dir.join("fields_c");
+    let llvm_exe = dir.join("fields_llvm");
+    for (backend, exe) in [("c", &c_exe), ("llvm", &llvm_exe)] {
+        let mut command = Command::new(loi());
+        command.arg("build").arg(&input);
+        if backend == "llvm" {
+            command
+                .arg("--backend")
+                .arg("llvm")
+                .arg("--cc-flag")
+                .arg(&object);
+        } else {
+            command.arg("--c-source").arg(&shim);
+        }
+        let build = command.arg("-o").arg(exe).output().expect("loi should run");
+        assert!(
+            build.status.success(),
+            "{backend} build failed: {}",
+            String::from_utf8_lossy(&build.stderr)
+        );
+    }
+    let c_run = Command::new(&c_exe).output().expect("C11 binary should run");
+    let llvm_run = Command::new(&llvm_exe).output().expect("LLVM binary should run");
+    assert_eq!(c_run.status.code(), Some(0));
+    assert_eq!(llvm_run.status.code(), Some(0));
+    assert_eq!(c_run.stdout, b"70\n");
+    assert_eq!(llvm_run.stdout, c_run.stdout);
+    let _ = fs::remove_dir_all(&dir);
+}

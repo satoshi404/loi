@@ -296,10 +296,10 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-    /// Shapes with fixed-layout scalar, choice, nested-shape or slice fields can
-    /// be stored in an LLVM slice. Slices are deep-copied by the generated clone
-    /// helper; callbacks, opaque handles and recursive shapes stay on the C11
-    /// path because they have no agreed value-copy ABI.
+    /// Shapes with fixed-layout scalar, slice, array, callback, cstr, choice or
+    /// nested-shape fields can be stored in an LLVM slice. Slices are deep-copied
+    /// by the generated clone helper; arrays and pointers are copied by value
+    /// with the same layout as C11. Recursive shapes stay on the C11 path.
     pub(crate) fn validate_copy_shape(&self, name: &str, seen: &mut Vec<String>) -> Result<(), String> {
         if seen.iter().any(|entry| entry == name) {
             return Err(format!(
@@ -314,7 +314,9 @@ impl<'a> Emitter<'a> {
             .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
         for (field, field_type) in fields {
             let ty = self.ast_type(&field_type)?;
-            if Self::is_scalar_llvm_type(&ty) || matches!(ty, Ty::Slice(_)) {
+            if Self::is_scalar_llvm_type(&ty)
+                || matches!(ty, Ty::Slice(_) | Ty::Array(_, _) | Ty::Callback(_) | Ty::CStr)
+            {
                 continue;
             }
             if let Ty::Named(nested) = &ty

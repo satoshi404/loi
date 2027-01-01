@@ -842,9 +842,10 @@ values: [u8; 5] <- [u8; 5: 1, 2, 3, 4, 5]
   copied to each element.
 - `[T; N: a, b, c]` is the explicit initializer. The element count must equal
   `N`; a negative or non-constant length is a checker error.
-- The parser, types and checker understand fixed arrays. The C and LLVM
-  backends do **not** implement arrays as first-class values yet; see
-  `AUDIT.md` for the exact limitation.
+- The C11 and LLVM backends implement fixed arrays as first-class values:
+  assignment, parameters, returns, indexing with bounds checks, equality,
+  `clone`, globals, choice payloads and shape fields, including shapes stored
+  in slices.
 
 ### 5.5a Code as a value: `quote`, `unquote` and `splice`
 

@@ -6,9 +6,10 @@
 //! compiled directly by `clang -x ir`. C11 is the reference backend and
 //! semantic oracle; LLVM parity advances in explicit phases.
 //!
-//! TODO(backend): bring LLVM to full C11 parity (user variadics and first-class
-//! arrays remain open). Unsupported features are rejected with a diagnostic,
-//! never lowered incorrectly.
+//! User variadics and first-class fixed arrays are implemented in both
+//! backends, including shape slice elements with array and callback fields.
+//! TODO(backend): review the remaining C11 parity edges. Unsupported features
+//! are rejected with a diagnostic, never lowered incorrectly.
 //!
 //! Slices use the C ABI layout `{ ptr, size_t }` (`void* data`, `size_t len`) and
 //! the same runtime contract as the C11 backend: a bump arena whose offset is
