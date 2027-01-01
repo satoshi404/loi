@@ -132,12 +132,41 @@ impl<'a> Emitter<'a> {
         });
         Ok(())
     }
+    /// C ABI classification of the `%LoiSlice` record (`{ ptr, size }`).
+    /// On Microsoft x64 it crosses the boundary by reference; on System V it
+    /// splits into two integer registers.
+    pub(crate) fn slice_abi(&self) -> Result<crate::abi::AggregateAbi, String> {
+        use crate::abi::{Field, FieldClass};
+        let pointer = (self.target.size_bits() / 8) as u32;
+        let fields = vec![
+            Field {
+                offset: 0,
+                size: pointer,
+                class: FieldClass::Integer,
+            },
+            Field {
+                offset: pointer,
+                size: pointer,
+                class: FieldClass::Integer,
+            },
+        ];
+        crate::abi::classify(
+            self.native_abi_arch()?,
+            pointer * 2,
+            pointer,
+            &fields,
+        )
+    }
     pub(crate) fn extern_value_abi(&self, ty: &Ty) -> Result<ExternValueAbi, String> {
         match ty {
             Ty::Array(..) => {
                 // C array parameters decay to pointers in the extern ABI.
                 Ok(ExternValueAbi::Plain("ptr".to_string()))
             }
+            Ty::Slice(_) => Ok(ExternValueAbi::Aggregate {
+                llvm: "%LoiSlice".to_string(),
+                abi: self.slice_abi()?,
+            }),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok(ExternValueAbi::Aggregate {
                 llvm: self.llvm_type(ty)?,
                 abi: self.record_abi(name)?,
@@ -222,6 +251,112 @@ impl<'a> Emitter<'a> {
             operands.join(", ")
         ))
     }
+    pub(crate) fn callback_thunk_name(decl: &FunctionDecl) -> String {
+        format!("loi_cb_{}", sanitize(&decl.name))
+    }
+
+    /// Whether a flow needs a C-ABI wrapper when used as `callback(flow)` on
+    /// Windows. Microsoft x64 passes and returns the 16-byte `%LoiSlice` record
+    /// by reference, while internal Loi flows use the LLVM struct by value.
+    pub(crate) fn flow_needs_slice_callback_thunk(
+        &self,
+        decl: &FunctionDecl,
+    ) -> Result<bool, String> {
+        if !self.target.is_windows()
+            || decl.external
+            || decl.async_
+            || decl
+                .params
+                .iter()
+                .any(|param| param.direction != Direction::In || param.variadic)
+        {
+            return Ok(false);
+        }
+        for param in &decl.params {
+            if matches!(self.ast_type(&param.ty)?, Ty::Slice(_)) {
+                return Ok(true);
+            }
+        }
+        Ok(matches!(self.declared_return(decl), Ty::Slice(_)))
+    }
+
+    /// Emit C-ABI thunks for flows used as callbacks with slice parameters or
+    /// slice results on Windows.
+    pub(crate) fn emit_slice_callback_thunks(&self) -> Result<String, String> {
+        let mut out = String::new();
+        if !self.target.is_windows() {
+            return Ok(out);
+        }
+        let declarations = self
+            .program
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Function(decl) => Some(decl.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for decl in declarations {
+            if !self.flow_needs_slice_callback_thunk(&decl)? {
+                continue;
+            }
+            let name = Self::callback_thunk_name(&decl);
+            let ret = self.declared_return(&decl);
+            let sret = matches!(&ret, Ty::Slice(_));
+            let align = self.slice_abi()?.align;
+            let mut params = Vec::new();
+            let mut call_args = Vec::new();
+            let mut prelude = String::new();
+            if sret {
+                params.push(format!("ptr sret(%LoiSlice) align {align} %ret"));
+            }
+            for (index, param) in decl.params.iter().enumerate() {
+                let ty = self.ast_type(&param.ty)?;
+                let arg = format!("%arg{index}");
+                if matches!(ty, Ty::Slice(_)) {
+                    params.push(format!("ptr {arg}"));
+                    let value = format!("%arg{index}.value");
+                    prelude.push_str(&format!(
+                        "  {value} = load %LoiSlice, ptr {arg}, align {align}\n"
+                    ));
+                    call_args.push(format!("%LoiSlice {value}"));
+                } else {
+                    let llvm = self.llvm_type(&ty)?;
+                    params.push(format!("{llvm} {arg}"));
+                    call_args.push(format!("{llvm} {arg}"));
+                }
+            }
+            let callee = self.function_name(&decl);
+            let call = format!("@{callee}({})", call_args.join(", "));
+            let (llvm_ret, body) = if sret {
+                (
+                    "void".to_string(),
+                    format!(
+                        "  %thunk.call = call %LoiSlice {call}\n  store %LoiSlice %thunk.call, ptr %ret, align {align}\n  ret void\n"
+                    ),
+                )
+            } else if ret == Ty::Void || ret == Ty::Never {
+                (
+                    "void".to_string(),
+                    format!("  call void {call}\n  ret void\n"),
+                )
+            } else {
+                let llvm_ret = self.llvm_type(&ret)?;
+                (
+                    llvm_ret.clone(),
+                    format!(
+                        "  %thunk.call = call {llvm_ret} {call}\n  ret {llvm_ret} %thunk.call\n"
+                    ),
+                )
+            };
+            out.push_str(&format!(
+                "define internal {llvm_ret} @{name}({}) nounwind {{\nentry:\n{prelude}{body}}}\n\n",
+                params.join(", ")
+            ));
+        }
+        Ok(out)
+    }
+
     pub(crate) fn spill_record(&mut self, llvm: &str, value: &str) -> String {
         let slot = self.fresh("%abi.arg");
         self.current.line(format!("{slot} = alloca {llvm}"));

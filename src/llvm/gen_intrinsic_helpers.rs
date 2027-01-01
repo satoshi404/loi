@@ -213,8 +213,14 @@ self.zero_value(&ty)
     ) -> Result<String, String> {
 let (decl, _) = self.callback_target(args)?;
 // With opaque pointers, referencing the function symbol is the
-// function pointer value; no bitcast or thunk is needed.
-Ok(format!("@{}", self.function_name(decl)))
+// function pointer value. Windows needs a C-ABI thunk when slices are
+// passed or returned by the callback.
+let symbol = if self.flow_needs_slice_callback_thunk(decl)? {
+    Self::callback_thunk_name(decl)
+} else {
+    self.function_name(decl)
+};
+Ok(format!("@{symbol}"))
     }
     pub(crate) fn gen_intrinsic_print(
         &mut self,

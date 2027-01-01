@@ -7,8 +7,8 @@ impl<'a> Emitter<'a> {
         self.functions.values().any(|decl| decl.async_)
     }
 
-    /// pthread_t is pointer-sized on Linux and a pointer on Apple platforms.
-    /// Native Windows and wasm32 are rejected in validation.
+    /// pthread_t is pointer-sized on Linux and Windows (MinGW winpthreads), and
+    /// a pointer on Apple platforms. wasm32 is rejected in validation.
     pub(crate) fn pthread_t_llvm_ty(&self) -> &'static str {
         let apple = self
             .target

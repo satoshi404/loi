@@ -66,7 +66,7 @@ impl<'a> Emitter<'a> {
         }
     }
     pub(crate) fn validate(&self) -> Result<(), String> {
-        if self.uses_async() && (self.target.is_windows() || self.target.is_wasm32()) {
+        if self.uses_async() && self.target.is_wasm32() {
             return Err(
                 "LLVM backend: async/await requires pthread and is not supported on this target yet"
                     .to_string(),

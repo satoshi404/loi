@@ -339,6 +339,7 @@ impl<'a> Emitter<'a> {
             }
             self.emit_function(decl, &mut body)?;
         }
+        body.push_str(&self.emit_slice_callback_thunks()?);
         body.push_str(&self.emit_async_helpers()?);
         // Comparison helpers are discovered while emitting bodies, so their
         // declarations are appended after that pass but before the bodies in
