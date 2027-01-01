@@ -120,6 +120,16 @@ impl Checker {
     }
 
     pub(crate) fn collect_call_regions(&self, callee: &Expr, args: &[CallArg], regions: &mut Vec<usize>) {
+        // `Choice.Variant(value)` stores the argument in the payload, so the
+        // result carries whatever regions the argument carries.
+        if let ExprKind::Member { base, .. } = &callee.kind
+            && let ExprKind::Ident(choice) = &base.kind
+            && self.choices.contains_key(choice)
+        {
+            for arg in args {
+                self.collect_value_regions(&arg.value, regions);
+            }
+        }
         if let ExprKind::Ident(name) = &callee.kind
             && name == "view"
             && let Some(source) = args.first()
@@ -241,6 +251,7 @@ impl Checker {
             }
             ExprKind::Alloc { .. } => {}
             ExprKind::Move(value) => self.collect_value_regions(value, regions),
+            ExprKind::Await(value) => self.collect_value_regions(value, regions),
             ExprKind::Copy(value) => {
                 // A deep clone owns fresh storage and never aliases the source,
                 // so it does not inherit the source's region taints. The new
@@ -431,6 +442,7 @@ impl Checker {
                 }
             },
             ExprKind::Move(value) => self.collect_value_views(value, loans),
+            ExprKind::Await(value) => self.collect_value_views(value, loans),
             // A clone owns fresh storage and never aliases the source.
             ExprKind::Copy(_) => {}
             ExprKind::Int(_)
@@ -623,7 +635,9 @@ impl Checker {
                         let index = *info.field_index.get(field)?;
                         info.fields[index].ty.clone()
                     }
-                    Ty::Choice(name) => self.choices.get(name)?.variants.get(field)?.ty.clone(),
+                    Ty::Choice(name) => {
+                        self.choices.get(name)?.variants.get(field)?.ty.clone()?
+                    }
                     _ => return None,
                 },
                 PathSegment::Index(_) | PathSegment::UnknownTail => match current {
@@ -636,11 +650,19 @@ impl Checker {
     }
 
     pub(crate) fn reject_implicit_copy(&mut self, value: &Expr, value_ty: &Ty) {
-        if is_place(value) && is_composite(value_ty) {
-            self.error(
-                value.span,
-                format!("cannot copy {value_ty} implicitly; use give(...) or clone(...)"),
-            );
+        // `Choice.Variant` is a constructor, not a field read of a place.
+        let variant_reference = matches!(
+            &value.kind,
+            ExprKind::Member { base, .. }
+                if matches!(&base.kind, ExprKind::Ident(name) if self.choices.contains_key(name))
+        );
+        if is_place(value) && !variant_reference && is_composite(value_ty) {
+            let message = if matches!(value_ty, Ty::Task(_)) {
+                "cannot copy a Task; await it once instead".to_string()
+            } else {
+                format!("cannot copy {value_ty} implicitly; use give(...) or clone(...)")
+            };
+            self.error(value.span, message);
         }
     }
 

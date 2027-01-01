@@ -138,10 +138,25 @@ impl<'a> Emitter<'a> {
         }
         header.push('\n');
         header.push_str(&format!(
-            "%LoiSlice = type {{ ptr, {} }}\n\n",
+            "%LoiSlice = type {{ ptr, {} }}\n",
             self.size_llvm()
         ));
+        header.push_str(&self.emit_async_type_definitions()?);
         header.push_str(&self.emit_type_definitions()?);
+        if self.uses_async() {
+            header.push_str("declare i32 @pthread_create(ptr, ptr, ptr, ptr)\n");
+            header.push_str(&format!(
+                "declare i32 @pthread_join({}, ptr)\n",
+                self.pthread_t_llvm_ty()
+            ));
+            header.push_str(&format!(
+                "declare ptr @calloc({sz}, {sz})\n",
+                sz = self.size_llvm()
+            ));
+            if !self.emit_helpers {
+                header.push_str("declare void @loi_runtime_fail(ptr, i64, i64)\n");
+            }
+        }
         header.push_str("declare i32 @printf(ptr, ...)\n");
         header.push_str(&format!(
             "declare i32 @snprintf(ptr, {}, ptr, ...)\n",
@@ -173,35 +188,7 @@ impl<'a> Emitter<'a> {
         // obtained through `__acrt_iob_func`. On POSIX the C standard streams
         // are globals. `@loi_stream` hides the difference from every generated
         // helper and intrinsic.
-        if self.target.is_windows() {
-            header.push_str("declare ptr @__acrt_iob_func(i32)\n");
-            header.push_str("define internal ptr @loi_stream(i32 %idx) {\n");
-            header.push_str("  %p = call ptr @__acrt_iob_func(i32 %idx)\n");
-            header.push_str("  ret ptr %p\n");
-            header.push_str("}\n");
-        } else {
-            header.push_str("@stdin = external global ptr\n");
-            header.push_str("@stdout = external global ptr\n");
-            header.push_str("@stderr = external global ptr\n");
-            header.push_str("define internal ptr @loi_stream(i32 %idx) {\n");
-            header.push_str("  switch i32 %idx, label %null [");
-            header.push_str("i32 0, label %in i32 1, label %out i32 2, label %err ]\n");
-            header.push_str("in:\n  %s0 = load ptr, ptr @stdin\n  ret ptr %s0\n");
-            header.push_str("out:\n  %s1 = load ptr, ptr @stdout\n  ret ptr %s1\n");
-            header.push_str("err:\n  %s2 = load ptr, ptr @stderr\n  ret ptr %s2\n");
-            header.push_str("null:\n  ret ptr null\n}\n");
-        }
-        // Match the C11 backend's exact-byte stdout/stderr on Windows.
-        if self.target.is_windows() {
-            header.push_str("declare i32 @_setmode(i32, i32)\n");
-            header.push_str("define internal void @loi_init_streams() {\n");
-            header.push_str("  %out = call i32 @_setmode(i32 1, i32 32768)\n");
-            header.push_str("  %err = call i32 @_setmode(i32 2, i32 32768)\n");
-            header.push_str("  ret void\n");
-            header.push_str("}\n");
-        } else {
-            header.push_str("define internal void @loi_init_streams() {\n  ret void\n}\n");
-        }
+        header.push_str(&self.emit_stream_header());
         // Checked signed arithmetic needs the overflow intrinsics. Declaring
         // all widths up front keeps the emitted IR self-contained.
         for width in [8, 16, 32, 64] {
@@ -212,38 +199,43 @@ impl<'a> Emitter<'a> {
                 ));
             }
         }
-        // The LLVM backend supplies selected `extern flow`s directly so those
-        // packages build without a C shim. The C11 path keeps using the shim as
-        // its reference implementation; parity is checked in `tests/llvm.rs`.
-        let group_provided = |group: &[&str]| {
-            group
-                .iter()
-                .any(|symbol| self.provided_symbols.contains(*symbol))
-        };
-        let uses_stdio_helpers = !group_provided(LLVM_STDIO_HELPERS)
-            && self.program.items.iter().any(|item| {
-                matches!(item, Item::Function(decl) if decl.external
-                    && LLVM_STDIO_HELPERS.contains(&self.function_name(decl).as_str()))
-            });
-        let uses_env_helpers = !group_provided(LLVM_ENV_HELPERS)
-            && self.program.items.iter().any(|item| {
-                matches!(item, Item::Function(decl) if decl.external
-                    && LLVM_ENV_HELPERS.contains(&self.function_name(decl).as_str()))
-            });
-        let uses_file_helpers = !group_provided(LLVM_FILE_HELPERS)
-            && self.program.items.iter().any(|item| {
-                matches!(item, Item::Function(decl) if decl.external
-                    && LLVM_FILE_HELPERS.contains(&self.function_name(decl).as_str()))
-            });
-        let uses_net_helpers = !group_provided(LLVM_NET_HELPERS)
-            && self.program.items.iter().any(|item| {
-                matches!(item, Item::Function(decl) if decl.external
-                    && LLVM_NET_HELPERS.contains(&self.function_name(decl).as_str()))
-            });
         Ok(header)
     }
 
 
+    fn emit_stream_header(&self) -> String {
+        let mut out = String::new();
+        if self.target.is_windows() {
+            out.push_str("declare ptr @__acrt_iob_func(i32)\n");
+            out.push_str("define internal ptr @loi_stream(i32 %idx) {\n");
+            out.push_str("  %p = call ptr @__acrt_iob_func(i32 %idx)\n");
+            out.push_str("  ret ptr %p\n");
+            out.push_str("}\n");
+        } else {
+            out.push_str("@stdin = external global ptr\n");
+            out.push_str("@stdout = external global ptr\n");
+            out.push_str("@stderr = external global ptr\n");
+            out.push_str("define internal ptr @loi_stream(i32 %idx) {\n");
+            out.push_str("  switch i32 %idx, label %null [");
+            out.push_str("i32 0, label %in i32 1, label %out i32 2, label %err ]\n");
+            out.push_str("in:\n  %s0 = load ptr, ptr @stdin\n  ret ptr %s0\n");
+            out.push_str("out:\n  %s1 = load ptr, ptr @stdout\n  ret ptr %s1\n");
+            out.push_str("err:\n  %s2 = load ptr, ptr @stderr\n  ret ptr %s2\n");
+            out.push_str("null:\n  ret ptr null\n}\n");
+        }
+        // Match the C11 backend's exact-byte stdout/stderr on Windows.
+        if self.target.is_windows() {
+            out.push_str("declare i32 @_setmode(i32, i32)\n");
+            out.push_str("define internal void @loi_init_streams() {\n");
+            out.push_str("  %out = call i32 @_setmode(i32 1, i32 32768)\n");
+            out.push_str("  %err = call i32 @_setmode(i32 2, i32 32768)\n");
+            out.push_str("  ret void\n");
+            out.push_str("}\n");
+        } else {
+            out.push_str("define internal void @loi_init_streams() {\n  ret void\n}\n");
+        }
+        out
+    }
     pub(crate) fn emit_module_declarations(&mut self) -> Result<String, String> {
         let group_provided = |group: &[&str]| {
             group
@@ -251,6 +243,7 @@ impl<'a> Emitter<'a> {
                 .any(|symbol| self.provided_symbols.contains(*symbol))
         };
         let mut declarations = String::new();
+        let mut declared = HashSet::new();
         for decl in self.program.items.iter().filter_map(|item| match item {
             Item::Function(decl) => Some(decl),
             _ => None,
@@ -272,6 +265,9 @@ impl<'a> Emitter<'a> {
             {
                 continue;
             }
+            if !declared.insert(name.clone()) {
+                continue;
+            }
             declarations.push_str(&self.extern_declaration_text(decl)?);
         }
         let is_multi_file = self.is_multi_file;
@@ -288,6 +284,9 @@ impl<'a> Emitter<'a> {
                     continue; // Defined in this unit.
                 }
                 let name = self.function_name(decl);
+                if !declared.insert(name.clone()) {
+                    continue;
+                }
                 let return_ty = self.llvm_type(&self.signature_return(decl))?;
                 let params = decl
                     .params
@@ -327,7 +326,6 @@ impl<'a> Emitter<'a> {
         };
         let mut declarations = self.emit_module_declarations()?;
         let mut body = String::new();
-        let is_multi_file = self.is_multi_file;
         for decl in self.program.items.iter().filter_map(|item| match item {
             Item::Function(decl) => Some(decl),
             _ => None,
@@ -335,12 +333,13 @@ impl<'a> Emitter<'a> {
             if decl.external {
                 continue;
             }
-            if is_multi_file && !self.defined.contains(&decl.name) {
+            if self.is_multi_file && !self.defined.contains(&decl.name) {
                 // Function is defined in another translation unit; skip definition.
                 continue;
             }
             self.emit_function(decl, &mut body)?;
         }
+        body.push_str(&self.emit_async_helpers()?);
         // Comparison helpers are discovered while emitting bodies, so their
         // declarations are appended after that pass but before the bodies in
         // the final module text.

@@ -103,7 +103,7 @@ impl<'a> Emitter<'a> {
             Ty::Opaque(_) => Ok("ptr".to_string()),
             // Raw pointers use LLVM's opaque pointer type; the pointee only
             // matters for indexing and load/store typing.
-            Ty::Ptr(_) => Ok("ptr".to_string()),
+            Ty::Ptr(_) | Ty::Task(_) => Ok("ptr".to_string()),
             // Marks are payload-free tags; C11 emits them as `uint32_t`.
             Ty::Mark(_) => Ok("i32".to_string()),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok(llvm_type_name(name)),
@@ -279,7 +279,9 @@ impl<'a> Emitter<'a> {
             Ty::F32 | Ty::F64 | Ty::FloatLiteral => Ok("0.0".to_string()),
             Ty::Slice(_) => Ok(format!("{{ ptr null, {} 0 }}", self.size_llvm())),
             Ty::Array(_, _) => Ok("zeroinitializer".to_string()),
-            Ty::Callback(_) | Ty::CStr | Ty::Opaque(_) | Ty::Ptr(_) => Ok("null".to_string()),
+            Ty::Callback(_) | Ty::CStr | Ty::Opaque(_) | Ty::Ptr(_) | Ty::Task(_) => {
+                Ok("null".to_string())
+            }
             Ty::Mark(_) => Ok("0".to_string()),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok("zeroinitializer".to_string()),
             Ty::Choice(_) => Ok("zeroinitializer".to_string()),
@@ -303,7 +305,7 @@ impl<'a> Emitter<'a> {
             Ty::I16 | Ty::U16 => (2, 2),
             Ty::I32 | Ty::U32 | Ty::IntLiteral | Ty::F32 | Ty::Mark(_) => (4, 4),
             Ty::I64 | Ty::U64 | Ty::F64 | Ty::FloatLiteral => (8, 8),
-            Ty::Opaque(_) | Ty::CStr | Ty::Callback(_) | Ty::Ptr(_) => {
+            Ty::Opaque(_) | Ty::CStr | Ty::Callback(_) | Ty::Ptr(_) | Ty::Task(_) => {
                 let pointer = (self.target.size_bits() / 8) as i64;
                 (pointer, pointer)
             }

@@ -7,29 +7,81 @@ in [`AGENTS.md`](../AGENTS.md), and the canonical surface lives in
 
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
-| 2026-12-28 | Pausar a evolução do backend LLVM: o C11 é o único backend em evolução até estar completo; depois o LLVM é elevado à paridade. | Active | [details](DECISIONS.md#llvm-paused) |
-| 2026-12-18 | Generic choices: parser and monomorphizer accept `choice Name<T>`; checker and codegen for unit variants and `Name<T>.Variant` are still open. | Active | [details](DECISIONS.md#generic-choices) |
+| 2026-12-28 | Pausar a evolução do backend LLVM: o C11 é o único backend em evolução até estar completo; depois o LLVM é elevado à paridade. | Superseded by [LLVM parity](DECISIONS.md#llvm-parity) | [details](DECISIONS.md#llvm-paused) |
+| 2027-01-01 | Iniciar a paridade do LLVM pelo suporte a `async flow`/`await` (helpers pthread, task e await equivalents ao C11). | Active | [details](DECISIONS.md#llvm-parity) |
+| 2027-01-01 | LLVM parity: payload-free choice variants (construction, `is`, equality, globals and generic choices). | Active | [details](DECISIONS.md#llvm-unit-choices) |
+| 2027-01-01 | LLVM parity: generic choices with payload and callbacks with slices (deep clone of choice payloads, slice callback ABI). | Active | [details](DECISIONS.md#llvm-choice-payload-callbacks) |
+| 2027-01-01 | Async/await: modelo thread + `Task<T>` + `await` (join bloqueante); C11 e LLVM implementados. | Active | [details](DECISIONS.md#async) |
+| 2027-01-01 | Generic choices: parser, monomorphizer, checker and C11 codegen accept `choice Name<T>` with payload and payload-free variants and `Name<T>.Variant` references. | Active | [details](DECISIONS.md#generic-choices) |
 | 2026-12-17 | Raw `ptr<T>` operations need `unsafe`/`protect`; no hidden runtime null, bounds or lifetime checks. | Active | [details](DECISIONS.md#raw-ptr) |
 | 2026-12-26 | Stdlib and bindings use `extern flow` + `ptr<T>`; `stdlib/ffi_wrap.c` is the single remaining manual C wrapper. | Active | [details](DECISIONS.md#zero-shim-ffi) |
 | 2026-12-05 | FASE 7 e FASE 8: `build::model` and `build::runner` drive `loi make`; legacy `BuildPlan` remains supported. | Active | [details](DECISIONS.md#build-model) |
 | 2026-12-28 | Current release and implementation status is the Fase 0 baseline recorded in `AGENTS.md` and `.opencode/skills/testar-sempre/SKILL.md`. | Active | [details](DECISIONS.md#baseline) |
 
 <a id="llvm-paused"></a>
-## Backend direction — C11 first, LLVM paused
+## Backend direction — C11 first, LLVM paused (superseded)
 
-The C11 backend is the active evolution path and semantic oracle. The LLVM
-backend stays in the contract and in its existing tests, but new features are
-not written twice. After C11 is complete, LLVM is brought to parity.
+The C11 backend remains the semantic oracle. This pause decision was
+superseded on 2027-01-01: LLVM parity now proceeds in phases, starting with
+async/await. New C11 work stays first when the backends diverge, and LLVM
+parity catches up in explicit phases.
 
-**Reason:** two backends evolving together force every feature to be rewritten
-twice.
+<a id="async"></a>
+## Async/await — thread + Task<T>
+
+The surface is `async flow` (an effect modifier), calls returning `Task<T>`, and
+`await expr` producing `T`. The chosen model is one thread per call with a
+blocking join. `Task<T>` is move-only and cannot be named in source. First-phase
+restrictions: `<-` non-variadic parameters and a non-void return restricted to
+copyable handles/scalars (`i8`–`u64`, `f32`, `f64`, `bool`, `mark`, `callback`,
+`cstr`, `opaque`, `ptr<T>`); no `extern`, `comptime`, `main`, `protect` or
+`alloc` async flows; no allocation in the caller arena; no `await` inside
+`comptime`. Awaiting frees the result buffer and the task/argument block. C11
+codegen is implemented (`pthread_create`/`pthread_join`), and the LLVM backend
+has matching async/await support (pthread on POSIX targets).
+
+<a id="llvm-parity"></a>
+## LLVM parity — start with async/await
+
+LLVM parity starts with `async flow` and `await`, matching the C11 thread +
+`Task<T>` model. The LLVM backend emits per-flow internal spawn/entry helpers,
+declares `pthread_create`/`pthread_join`, stores the result in a task block and
+frees the task and result on `await`. Windows and wasm32 targets reject async
+until a thread runtime exists for them. Follow-up parity phases added
+payload-free choice variants and then generic choices with payload and callbacks
+with slices; remaining C11 features (user variadics, first-class arrays and
+other recent additions) stay on the LLVM parity roadmap in later phases.
 
 <a id="generic-choices"></a>
-## Generic choices — stage 1
+## Generic choices
 
-The parser, AST, formatter and monomorphizer accept `choice Name<T>` with unit
-variants and explicit `Name<T>.Variant` references. The checker and codegen
-for those forms are the next steps.
+The parser, AST, formatter and monomorphizer accept `choice Name<T>` with
+payload and payload-free variants and explicit `Name<T>.Variant` references.
+The checker and both the C11 and LLVM codegen accept both kinds of variants.
+LLVM builds a payload-free variant with only the tag and a zeroed backing array.
+
+<a id="llvm-unit-choices"></a>
+## LLVM payload-free choice variants
+
+The LLVM backend lowers `Choice.Variant` to `{ i32 tag, [N x iW] zeroinitializer }`
+for locals, calls and globals. `is` compares the tag and equality compares the
+tag plus the active payload, matching the C11 backend. Generic choices are
+monomorphized before lowering, so `Option<i32>.Nil` and `Option<i32>.Some(7)`
+share the same representation.
+
+<a id="llvm-choice-payload-callbacks"></a>
+## LLVM generic choices with payload and callbacks with slices
+
+Generic choices are monomorphized before lowering, so payload variants use the
+same tagged aggregate as payload-free variants for locals, globals, parameters
+and returns. Choices whose variants own slices (generic or not) emit a clone
+helper that switches on the tag and deep-copies the active payload, including
+nested arrays and shapes; `ptr` callback payloads avoid invalid `ptr*` bitcasts
+and compare/read through the opaque pointer representation. Callback signatures
+with slices lower to the opaque C function-pointer ABI: `%LoiSlice` parameters
+and results match the C `LoiSlice` struct on the platform ABI. Runtime parity
+tests cover slice callbacks passed directly, returned from callbacks, stored in
+shapes and stored in choice payloads, against the C11 backend with a C shim.
 
 <a id="raw-ptr"></a>
 ## Raw pointers

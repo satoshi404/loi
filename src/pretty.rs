@@ -512,6 +512,9 @@ impl PrettyPrinter {
         // Keep every effect modifier in the formatted source. Dropping one
         // changes the meaning of the declaration and breaks parse/format/parse.
         let mut modifiers = String::new();
+        if function.async_ {
+            modifiers.push_str("async ");
+        }
         if function.comptime_protect {
             modifiers.push_str("comptime protect ");
         } else if function.comptime {
@@ -1089,10 +1092,8 @@ fn expr_str(expr: &Expr, parent_precedence: u8) -> String {
             let text = quote_block_string(block);
             parenthesize(text, PREC_ATOM, parent_precedence)
         }
-        ExprKind::Unquote(inner) => {
-            let text = format!("unquote({})", expr_str(inner, 0));
-            parenthesize(text, PREC_ATOM, parent_precedence)
-        }
+        ExprKind::Unquote(inner) => parenthesize(format!("unquote({})", expr_str(inner, 0)), PREC_ATOM, parent_precedence),
+        ExprKind::Await(inner) => parenthesize(format!("await {}", expr_str(inner, PREC_UNARY)), PREC_UNARY, parent_precedence),
     }
 }
 

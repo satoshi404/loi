@@ -1,6 +1,6 @@
-// Generic choice syntax (step 1). The parser and formatter accept generic
-// choices, payload-free variants and explicit `Name<T>.Variant` references.
-// Type checking and code generation for unit variants arrive in a later step.
+// Generic choice syntax (step 1). Parser, formatter, checker and C11 code
+// generation accept generic choices, payload-free variants and explicit
+// `Name<T>.Variant` references.
 choice Option<T> {
     Some: T
     Nil

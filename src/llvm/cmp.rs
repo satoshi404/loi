@@ -176,6 +176,52 @@ impl<'a> Emitter<'a> {
         out.push(format!("{result} = sub i32 {greater_i}, {less_i}"));
         Ok(result)
     }
+    pub(crate) fn cmp_choice_payload_values(
+        &self,
+        out: &mut Vec<String>,
+        counter: &mut usize,
+        llvm: &str,
+        left_ptr: &str,
+        right_ptr: &str,
+        payload_ty: &Ty,
+    ) -> Result<(String, String), String> {
+        let payload_llvm = self.llvm_type(payload_ty)?;
+        let left_backing = Self::cmp_fresh(counter, "%cmp.choice.a.payload");
+        let right_backing = Self::cmp_fresh(counter, "%cmp.choice.b.payload");
+        let left_value = Self::cmp_fresh(counter, "%cmp.choice.a.value");
+        let right_value = Self::cmp_fresh(counter, "%cmp.choice.b.value");
+        out.push(format!(
+            "{left_backing} = getelementptr {llvm}, ptr {left_ptr}, i32 0, i32 1"
+        ));
+        out.push(format!(
+            "{right_backing} = getelementptr {llvm}, ptr {right_ptr}, i32 0, i32 1"
+        ));
+        let left_typed = if payload_llvm == "ptr" {
+            left_backing
+        } else {
+            let typed = Self::cmp_fresh(counter, "%cmp.choice.a.typed");
+            out.push(format!(
+                "{typed} = bitcast ptr {left_backing} to {payload_llvm}*"
+            ));
+            typed
+        };
+        let right_typed = if payload_llvm == "ptr" {
+            right_backing
+        } else {
+            let typed = Self::cmp_fresh(counter, "%cmp.choice.b.typed");
+            out.push(format!(
+                "{typed} = bitcast ptr {right_backing} to {payload_llvm}*"
+            ));
+            typed
+        };
+        out.push(format!(
+            "{left_value} = load {payload_llvm}, ptr {left_typed}"
+        ));
+        out.push(format!(
+            "{right_value} = load {payload_llvm}, ptr {right_typed}"
+        ));
+        Ok((left_value, right_value))
+    }
     pub(crate) fn cmp_definition(&self, ty: &Ty, ord: bool, name: &str) -> Result<String, String> {
         let llvm = self.llvm_type(ty)?;
         let result_ty = if ord { "i32" } else { "i1" };
@@ -480,7 +526,7 @@ impl<'a> Emitter<'a> {
             .iter()
             .map(|(index, label)| format!("i32 {index}, label %{label}"))
             .collect();
-        let default_value = if ord { "0" } else { "true" };
+        let default_value = if ord { "0" } else { "false" };
         out.push(format!(
             "switch i32 {left_tag}, label %{default_label} [ {} ]",
             switch_cases.join(" ")
@@ -499,31 +545,14 @@ impl<'a> Emitter<'a> {
                 continue;
             };
             let payload_ty = self.ast_type(payload_ast)?;
-            let payload_llvm = self.llvm_type(&payload_ty)?;
-            let left_backing = Self::cmp_fresh(counter, "%cmp.choice.a.payload");
-            let right_backing = Self::cmp_fresh(counter, "%cmp.choice.b.payload");
-            let left_typed = Self::cmp_fresh(counter, "%cmp.choice.a.typed");
-            let right_typed = Self::cmp_fresh(counter, "%cmp.choice.b.typed");
-            let left_value = Self::cmp_fresh(counter, "%cmp.choice.a.value");
-            let right_value = Self::cmp_fresh(counter, "%cmp.choice.b.value");
-            out.push(format!(
-                "{left_backing} = getelementptr {llvm}, ptr {left_ptr}, i32 0, i32 1"
-            ));
-            out.push(format!(
-                "{right_backing} = getelementptr {llvm}, ptr {right_ptr}, i32 0, i32 1"
-            ));
-            out.push(format!(
-                "{left_typed} = bitcast ptr {left_backing} to {payload_llvm}*"
-            ));
-            out.push(format!(
-                "{right_typed} = bitcast ptr {right_backing} to {payload_llvm}*"
-            ));
-            out.push(format!(
-                "{left_value} = load {payload_llvm}, ptr {left_typed}"
-            ));
-            out.push(format!(
-                "{right_value} = load {payload_llvm}, ptr {right_typed}"
-            ));
+            let (left_value, right_value) = self.cmp_choice_payload_values(
+                out,
+                counter,
+                &llvm,
+                &left_ptr,
+                &right_ptr,
+                &payload_ty,
+            )?;
             let value =
                 self.cmp_value(out, counter, &payload_ty, ord, &left_value, &right_value)?;
             out.push(format!("ret {ret_ty} {value}"));

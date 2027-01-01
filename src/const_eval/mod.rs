@@ -194,23 +194,7 @@ pub fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstErr
             name,
             variant,
             payload,
-        } => {
-            let payload = const_to_expr(*payload, span)?;
-            return Ok(ExprKind::Call {
-                callee: Box::new(Expr::new(
-                    ExprKind::Member {
-                        base: Box::new(Expr::new(ExprKind::Ident(name), span)),
-                        field: variant,
-                    },
-                    span,
-                )),
-                type_args: Vec::new(),
-                args: vec![CallArg {
-                    direction: Direction::In,
-                    value: Expr::new(payload, span),
-                }],
-            });
-        }
+        } => return const_choice_to_expr(name, variant, *payload, span),
         _ => {
             return Err(ConstError::new(
                 span,
@@ -219,6 +203,35 @@ pub fn const_to_expr(value: ConstValue, span: Span) -> Result<ExprKind, ConstErr
         }
     };
     Ok(kind)
+}
+
+fn const_choice_to_expr(
+    name: String,
+    variant: String,
+    payload: ConstValue,
+    span: Span,
+) -> Result<ExprKind, ConstError> {
+    if matches!(&payload, ConstValue::Void) {
+        return Ok(ExprKind::Member {
+            base: Box::new(Expr::new(ExprKind::Ident(name), span)),
+            field: variant,
+        });
+    }
+    let payload = const_to_expr(payload, span)?;
+    Ok(ExprKind::Call {
+        callee: Box::new(Expr::new(
+            ExprKind::Member {
+                base: Box::new(Expr::new(ExprKind::Ident(name), span)),
+                field: variant,
+            },
+            span,
+        )),
+        type_args: Vec::new(),
+        args: vec![CallArg {
+            direction: Direction::In,
+            value: Expr::new(payload, span),
+        }],
+    })
 }
 
 /// Reconstruct a surface `Type` from a compile-time `Ty`. This is only used
@@ -246,7 +259,7 @@ fn const_ty_to_type(ty: &Ty) -> Type {
             const_ty_to_type(element),
             Expr::new(ExprKind::Int(size.to_string()), Span::default()),
         ),
-        Ty::Ptr(_) | Ty::Callback(_) | Ty::Code | Ty::Void | Ty::Never | Ty::Error => {
+        Ty::Ptr(_) | Ty::Task(_) | Ty::Callback(_) | Ty::Code | Ty::Void | Ty::Never | Ty::Error => {
             Type::named("i32")
         }
     }
@@ -519,9 +532,10 @@ impl<'a> ConstEvaluator<'a> {
                     self.instantiate_expr(&mut field.value, env)?;
                 }
             }
-            ExprKind::Unary { operand, .. } | ExprKind::Move(operand) | ExprKind::Copy(operand) => {
-                self.instantiate_expr(operand, env)?
-            }
+            ExprKind::Unary { operand, .. }
+            | ExprKind::Move(operand)
+            | ExprKind::Copy(operand)
+            | ExprKind::Await(operand) => self.instantiate_expr(operand, env)?,
             ExprKind::Binary { left, right, .. } => {
                 self.instantiate_expr(left, env)?;
                 self.instantiate_expr(right, env)?;
@@ -613,6 +627,10 @@ impl<'a> ConstEvaluator<'a> {
             ExprKind::GenericType { .. } => Err(ConstError::new(
                 expr.span,
                 "generic choice variant references are not supported yet",
+            )),
+            ExprKind::Await(_) => Err(ConstError::new(
+                expr.span,
+                "await is not allowed in a comptime expression",
             )),
             ExprKind::Int(text) => Ok(ConstValue::Int(parse_int(text, expr.span)?)),
             ExprKind::Float(text) => {
@@ -781,49 +799,7 @@ impl<'a> ConstEvaluator<'a> {
                 }
             }
             ExprKind::Binary { op, left, right } => {
-                if *op == BinaryOp::Is {
-                    let ExprKind::Member { base, field } = &right.kind else {
-                        return Err(ConstError::new(
-                            right.span,
-                            "'is' expects a choice variant on the right",
-                        ));
-                    };
-                    let ExprKind::Ident(choice) = &base.kind else {
-                        return Err(ConstError::new(
-                            right.span,
-                            "'is' expects a choice variant on the right",
-                        ));
-                    };
-                    let Some(decl) = self.choices.get(choice.as_str()).copied() else {
-                        return Err(ConstError::new(
-                            base.span,
-                            format!("unknown choice '{choice}'"),
-                        ));
-                    };
-                    if !decl.variants.iter().any(|variant| variant.name == *field) {
-                        return Err(ConstError::new(
-                            right.span,
-                            format!("choice '{choice}' has no variant '{field}'"),
-                        ));
-                    }
-                    let value = self.eval_expr_env(left, Some(&Ty::Choice(choice.clone())), env)?;
-                    let active = match value {
-                        ConstValue::Choice { name, variant, .. } if name == *choice => variant,
-                        ConstValue::Choice { name, .. } => {
-                            return Err(ConstError::new(
-                                left.span,
-                                format!("expected a value of choice '{choice}', found '{name}'"),
-                            ));
-                        }
-                        _ => {
-                            return Err(ConstError::new(
-                                left.span,
-                                format!("expected a compile-time value of choice '{choice}'"),
-                            ));
-                        }
-                    };
-                    return Ok(ConstValue::Bool(active == *field));
-                }
+                if *op == BinaryOp::Is { return self.eval_is_comparison(left, right, env); }
                 if *op == BinaryOp::And {
                     let left_value = self.eval_expr_env(left, Some(&Ty::Bool), env)?;
                     let left_value = as_bool_value(left_value, left.span)?;
@@ -866,20 +842,28 @@ impl<'a> ConstEvaluator<'a> {
                             format!("choice '{choice}' has no variant '{field}'"),
                         ));
                     };
+                    let Some(variant_ty) = &variant.ty else {
+                        if !args.is_empty() {
+                            return Err(ConstError::new(
+                                expr.span,
+                                format!(
+                                    "choice variant '{choice}.{field}' takes no value, found {}",
+                                    args.len()
+                                ),
+                            ));
+                        }
+                        return Ok(ConstValue::Choice {
+                            name: choice.clone(),
+                            variant: field.clone(),
+                            payload: Box::new(ConstValue::Void),
+                        });
+                    };
                     if args.len() != 1 {
                         return Err(ConstError::new(
                             expr.span,
                             format!("choice '{choice}.{field}' expects one payload"),
                         ));
                     }
-                    let Some(variant_ty) = &variant.ty else {
-                        return Err(ConstError::new(
-                            expr.span,
-                            format!(
-                                "payload-free choice variant '{choice}.{field}' is not supported yet"
-                            ),
-                        ));
-                    };
                     let payload_ty = self.resolve_type(variant_ty).ok_or_else(|| {
                         ConstError::new(variant_ty.span(), "unknown payload type")
                     })?;
@@ -1006,6 +990,29 @@ impl<'a> ConstEvaluator<'a> {
             }
             ExprKind::Member { base, field } => {
                 if let ExprKind::Ident(name) = &base.kind
+                    && let Some(decl) = self.choices.get(name.as_str()).copied()
+                {
+                    let Some(variant) = decl.variants.iter().find(|v| v.name == *field) else {
+                        return Err(ConstError::new(
+                            expr.span,
+                            format!("choice '{name}' has no variant '{field}'"),
+                        ));
+                    };
+                    if variant.ty.is_some() {
+                        return Err(ConstError::new(
+                            expr.span,
+                            format!(
+                                "choice variant '{name}.{field}' must be constructed with a value: {name}.{field}(value)"
+                            ),
+                        ));
+                    }
+                    return Ok(ConstValue::Choice {
+                        name: name.clone(),
+                        variant: field.clone(),
+                        payload: Box::new(ConstValue::Void),
+                    });
+                }
+                if let ExprKind::Ident(name) = &base.kind
                     && let Some(decl) = self.marks.get(name.as_str()).copied()
                 {
                     if decl.variants.iter().any(|variant| variant.name == *field) {
@@ -1046,6 +1053,12 @@ impl<'a> ConstEvaluator<'a> {
                             return Err(ConstError::new(
                                 expr.span,
                                 format!("choice '{name}' does not hold '{field}' at compile time"),
+                            ));
+                        }
+                        if matches!(*payload, ConstValue::Void) {
+                            return Err(ConstError::new(
+                                expr.span,
+                                format!("choice variant '{name}.{field}' has no payload"),
                             ));
                         }
                         Ok(*payload)
@@ -1146,6 +1159,55 @@ impl<'a> ConstEvaluator<'a> {
                 }
             }
         }
+    }
+
+    fn eval_is_comparison(
+        &mut self,
+        left: &Expr,
+        right: &Expr,
+        env: &mut Env,
+    ) -> Result<ConstValue, ConstError> {
+        let ExprKind::Member { base, field } = &right.kind else {
+            return Err(ConstError::new(
+                right.span,
+                "'is' expects a choice variant on the right",
+            ));
+        };
+        let ExprKind::Ident(choice) = &base.kind else {
+            return Err(ConstError::new(
+                right.span,
+                "'is' expects a choice variant on the right",
+            ));
+        };
+        let Some(decl) = self.choices.get(choice.as_str()).copied() else {
+            return Err(ConstError::new(
+                base.span,
+                format!("unknown choice '{choice}'"),
+            ));
+        };
+        if !decl.variants.iter().any(|variant| variant.name == *field) {
+            return Err(ConstError::new(
+                right.span,
+                format!("choice '{choice}' has no variant '{field}'"),
+            ));
+        }
+        let value = self.eval_expr_env(left, Some(&Ty::Choice(choice.clone())), env)?;
+        let active = match value {
+            ConstValue::Choice { name, variant, .. } if name == *choice => variant,
+            ConstValue::Choice { name, .. } => {
+                return Err(ConstError::new(
+                    left.span,
+                    format!("expected a value of choice '{choice}', found '{name}'"),
+                ));
+            }
+            _ => {
+                return Err(ConstError::new(
+                    left.span,
+                    format!("expected a compile-time value of choice '{choice}'"),
+                ));
+            }
+        };
+        Ok(ConstValue::Bool(active == *field))
     }
 
     fn eval_call(
@@ -2920,7 +2982,7 @@ fn validate_expr(
                 errors,
             );
         }
-        ExprKind::Cast { expr, .. } | ExprKind::Move(expr) | ExprKind::Copy(expr) => validate_expr(
+        ExprKind::Cast { expr, .. } | ExprKind::Move(expr) | ExprKind::Copy(expr) | ExprKind::Await(expr) => validate_expr(
             expr,
             globals,
             choices,
@@ -3130,6 +3192,7 @@ fn check_expr_comptime(
     }
     match &expr.kind {
         ExprKind::GenericType { .. } => {}
+        ExprKind::Await(inner) => check_expr_comptime(inner, evaluator, errors),
         ExprKind::SliceLiteral { elements, .. } => {
             for element in elements {
                 check_expr_comptime(element, evaluator, errors);

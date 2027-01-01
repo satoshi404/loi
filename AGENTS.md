@@ -15,10 +15,9 @@ compilador, o backend C11 de referência e a biblioteca padrão.
 
 ## Direção do backend
 
-- O backend **C11** é o caminho ativo de evolução e o oráculo semântico.
-- A evolução do backend **LLVM está pausada**. Não implemente recurso novo nos
-  dois backends. Primeiro o C11 fica completo; depois o LLVM é elevado à
-  paridade (decisão de 2026-12-28 em `development/DECISIONS.md`).
+- O backend **C11** é o oráculo semântico; recursos novos entram primeiro nele.
+- A **paridade do LLVM** avança em fases explícitas, começando por async/await
+  (decisão de 2027-01-01 em `development/DECISIONS.md`).
 - O LLVM continua no contrato e nos testes existentes; não remova nem quebre o
   que já funciona nele.
 

@@ -226,7 +226,7 @@ pub(crate) fn index_data_path(index: &Expr) -> DataPath {
 pub(crate) fn is_composite(ty: &Ty) -> bool {
     matches!(
         ty,
-        Ty::Named(_) | Ty::Choice(_) | Ty::Slice(_) | Ty::Array(_, _)
+        Ty::Named(_) | Ty::Choice(_) | Ty::Slice(_) | Ty::Array(_, _) | Ty::Task(_)
     )
 }
 
@@ -239,6 +239,7 @@ pub(crate) fn is_composite(ty: &Ty) -> bool {
 pub(crate) fn collect_accesses(expr: &Expr, accesses: &mut Vec<(String, String)>) {
     match &expr.kind {
         ExprKind::GenericType { .. } => {}
+        ExprKind::Await(inner) => collect_accesses(inner, accesses),
         ExprKind::Ident(name) => accesses.push((name.clone(), String::new())),
         ExprKind::Unary { operand, .. } => collect_accesses(operand, accesses),
         ExprKind::Binary { left, right, .. } => {
@@ -319,6 +320,7 @@ pub(crate) fn collect_direct_reads(
 ) {
     match &expr.kind {
         ExprKind::GenericType { .. } => {}
+        ExprKind::Await(inner) => collect_direct_reads(inner, read_params, reads),
         ExprKind::Ident(name) => {
             if let Some(&index) = read_params.get(name) {
                 insert_read_path(&mut reads[index], DataPath::default());

@@ -18,7 +18,9 @@ impl Checker {
                             .map(|&index| info.fields[index].ty.clone())
                     }),
                     Ty::Choice(name) => self.choices.get(name).and_then(|info| {
-                        info.variants.get(field).map(|variant| variant.ty.clone())
+                        info.variants
+                            .get(field)
+                            .and_then(|variant| variant.ty.clone())
                     }),
                     Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Some(Ty::U64),
                     _ => None,
@@ -105,6 +107,10 @@ impl Checker {
     pub(crate) fn scan_expr_ty(&self, expr: &Expr, locals: &HashMap<String, Ty>) -> Ty {
         match &expr.kind {
             ExprKind::GenericType { .. } => Ty::Error,
+            ExprKind::Await(inner) => match self.scan_expr_ty(inner, locals) {
+                Ty::Task(result) => *result,
+                _ => Ty::Error,
+            },
             ExprKind::Int(_) => Ty::IntLiteral,
             ExprKind::Float(_) => Ty::FloatLiteral,
             ExprKind::Bool(_) => Ty::Bool,
@@ -128,7 +134,11 @@ impl Checker {
                 Ty::Choice(name) => self
                     .choices
                     .get(&name)
-                    .and_then(|info| info.variants.get(field).map(|variant| variant.ty.clone()))
+                    .and_then(|info| {
+                        info.variants
+                            .get(field)
+                            .and_then(|variant| variant.ty.clone())
+                    })
                     .unwrap_or(Ty::Error),
                 Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Ty::U64,
                 _ => Ty::Error,
@@ -284,7 +294,16 @@ impl Checker {
             },
             Ty::Choice(name) => match self.choices.get(name) {
                 Some(info) => match info.variants.get(field) {
-                    Some(variant) => variant.ty.clone(),
+                    Some(variant) => match &variant.ty {
+                        Some(ty) => ty.clone(),
+                        None => {
+                            self.error(
+                                span,
+                                format!("choice variant '{name}.{field}' has no payload"),
+                            );
+                            Ty::Error
+                        }
+                    },
                     None => {
                         self.error(span, format!("choice '{name}' has no variant '{field}'"));
                         Ty::Error

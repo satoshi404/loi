@@ -21,9 +21,9 @@ Rust 1.88 or newer, as declared by `rust-version` in `Cargo.toml`.
 - Keywords (the complete set):
 
   ```text
-  alloc  and  as  break  choice  clone  comptime  continue  else  extern
-  false  flow   for  give   guard   if      import  in   is    mark    mut
-  not    opaque open or     protect quote    region sealed shape   splice true
+  alloc  and  as  async  await  break  choice  clone  comptime  continue  else
+  extern false  flow for    give   guard   if      import  in   is    mark
+  mut    not    opaque open  or     protect quote   region sealed shape splice true
   unquote unsafe while with
   ```
 
@@ -57,7 +57,7 @@ Rust 1.88 or newer, as declared by `rust-version` in `Cargo.toml`.
 | `bool` | `true` / `false` |
 | `[T]` | slice: pointer + length, bounds checked |
 | `Name` | a declared `shape`, `mark` or `choice` |
-| `Name<T, ...>` | an instantiation of a generic shape |
+| `Name<T, ...>` | an instantiation of a generic shape, `choice` or `flow` |
 | `Name` | a declared `opaque` foreign handle |
 | `cstr` | NUL-terminated C string handle (FFI only) |
 | `callback` | C function pointer with fixed ABI (FFI only) |
@@ -73,7 +73,7 @@ only as a callback result.
 
 - Slices are written **`[T]`**, never `[]T`.
 - Generic instantiations are written **`Vec<T>`**. There is no type inference:
-  every generic call and literal spells its type arguments.
+  every generic call, literal and choice variant spells its type arguments.
 - Strings are `[u8]` at runtime. A string literal is a `[u8]` value.
 - `cstr` values are constructed from string literals, returned by `extern flow`
   declarations, or produced by an explicit `as cstr` cast from `[u8]`. They can
@@ -146,7 +146,7 @@ if c != Color.Red { ... }
 - A mark may be stored in a flow parameter, a shape field or a `choice` payload.
   It copies like a scalar.
 
-### 3.3 Choices — tagged payloads
+### 3.3 Choices — tagged payloads and generic choices
 
 ```loi
 choice Result { Ok: i32, Err: i64 }
@@ -157,13 +157,14 @@ if r is Result.Ok {
 }
 ```
 
-- `choice Name { Variant: Type, ... }` declares a tagged union. It is Loi's
-  union-like sum type; there is no C-style `union` keyword.
-- Each variant declares exactly one payload type, separated by commas or
-  newlines; the trailing comma is optional. Visibility is `open` or `sealed`
-  (the default).
-- `Name.Variant(value)` constructs a value with exactly one `<-` argument whose
-  type matches the declared payload. A bare `Name.Variant` is not a value.
+- `choice Name { Variant: Type, UnitVariant, ... }` declares a tagged union.
+  It is Loi's union-like sum type; there is no C-style `union` keyword.
+- Each variant declares one payload type (`Variant: Type`) or no payload
+  (`Variant`). Variants are separated by commas or newlines; the trailing comma
+  is optional. Visibility is `open` or `sealed` (the default).
+- `Name.Variant(value)` constructs a payload variant with exactly one `<-`
+  argument whose type matches the declared payload. A payload-free variant is
+  a value written bare as `Name.Variant`; passing a value to it is an error.
 - `value is Name.Variant` tests the active variant and produces `bool`. The
   right operand must be a variant of the same choice.
 - `value.Variant` reads the payload. It is **checked at runtime** against the
@@ -171,12 +172,80 @@ if r is Result.Ok {
   `loi: choice 'Name' does not hold 'Variant' at <line>:<column>`. `is` does not
   statically narrow the type, so the same check applies even inside a matching
   branch. Payload reads are values; assigning to `value.Variant` is rejected.
-- Payload types are restricted to numeric scalars, `bool`, `mark` and
-  slice-free shapes. Slices, shapes containing slices, nested choices, `cstr`
-  and `opaque` handles are rejected because they would make the generated C
-  union unsafe. There are no generic choices.
+  Reading a payload-free variant is an error.
+- Payload types may be numeric scalars, `bool`, `mark`, `callback`, slices,
+  fixed arrays and shapes of those (including shapes containing them). Nested
+  choices, `cstr` and `opaque` handles are rejected. A callback payload stores
+  the function pointer like a shape field; an array payload stores its elements
+  by value:
+
+```loi
+choice Step {
+    Stop
+    Call: callback
+    Bytes: [u8; 4]
+}
+
+s <- Step.Call(callback(handler))
+b <- Step.Bytes([u8; 4: 1, 2, 3, 4])
+```
 - Choice names and mark names share the type namespace with shapes, opaque
   handles, flows and globals; duplicates are compile errors.
+
+Generic choices declare type parameters after the name and accept variants
+with and without payload:
+
+```loi
+choice Option<T> {
+    Some: T
+    Nil
+}
+
+flow show_optional
+    <- v: Option<i32>
+    => i32
+{
+    if v is Option<i32>.Some {
+        => v.Some
+    }
+    => 0
+}
+
+flow get_or<T>
+    <- value: Option<T>
+    <- fallback: T
+    => T
+{
+    if value is Option<T>.Some {
+        => value.Some
+    }
+    => fallback
+}
+
+flow demo
+    => i32
+{
+    v: Option<i32> <- Option<i32>.Some(5)
+    w: Option<i32> <- Option<i32>.Nil
+    if w is Option<i32>.Nil {
+        => get_or<i32>(<- v, <- 1)
+    }
+    => 0
+}
+```
+
+- Type parameters are declared as `choice Name<T, U> { ... }`. They may carry
+  constraints like generic shapes (§5.4), for example `choice Box<T: Clone>`.
+- Every instantiation supplies all type arguments explicitly; there is no
+  inference. `Option` without `<...>` is an error. The type arguments appear
+  in the type, the constructor and the `is` test (`Option<i32>.Some`,
+  `Option<i32>.Nil`).
+- Generic declarations are templates. The compiler monomorphizes each used
+  instantiation before type checking and code generation, so `choice` payloads
+  may use type parameters. The payload restrictions above apply to the
+  concrete instantiation; for example, `Option<[u8]>` and `Option<[u8; 4]>` are
+  accepted, while `Option<cstr>` is rejected.
+- The C11 and LLVM backends support generic choices with and without payload.
 
 ### 3.4 Generic shapes
 
@@ -716,6 +785,50 @@ comptime protect unsafe flow generate_with_unsafe {}
   `protect` and `unsafe` are allowed in its body. Regular `comptime flow`
   bodies remain pure and still reject them. See `AUDIT.md` (BUG-004 fixed).
 
+### 5.5d Async flows
+
+```loi
+async flow compute
+    <- a: i32
+    <- b: i32
+    => i32
+{
+    => a * b + 1
+}
+
+flow main
+    => i32
+{
+    task <- compute(6, 7)   // Task<i32>
+    value <- await task     // i32
+    => value
+}
+```
+
+- `async` is an effect modifier and may be written in any order with the other
+  flow modifiers (`async io flow`, `io async flow`).
+- Calling an `async flow` starts one thread and returns `Task<T>`, where `T` is
+  the declared result type. `await expr` consumes the task, joins the thread
+  and produces `T`. The operand must have type `Task<T>`.
+- `Task<T>` is not nameable in source and is not implicitly copyable. Awaiting
+  a task moves it; a second `await` of the same binding is a use-after-move
+  error. Use `give(task)` to transfer ownership without awaiting.
+- First-phase restrictions, checked per concrete declaration (including
+  generic instantiations): parameters must use `<-` and cannot be variadic;
+  parameter and return types must be copyable handles or scalars (`i8`–`u64`,
+  `f32`, `f64`, `bool`, `mark`, `callback`, `cstr`, `opaque`, `ptr<T>`).
+  Async flows cannot be `extern` or `comptime`, cannot be `main`, cannot use
+  `protect`/`alloc`, and cannot allocate in the caller arena. They cannot
+  return `void` or a composite/slice/array/choice value.
+- `await` is not allowed in a `comptime` expression.
+- The C11 backend emits a `pthread_create` spawn helper for each async flow and
+  a `pthread_join` await helper for each result type, and includes
+  `<pthread.h>` only when the program declares an async flow. Awaiting frees
+  the result buffer and the task/argument block.
+- The LLVM backend emits pthread spawn/join support for async flows and
+  `await`; it uses the same restrictions as C11 and is not available on Windows
+  or wasm32 targets yet.
+
 ### 5.5c Fixed-size arrays
 
 ```loi
@@ -918,6 +1031,7 @@ value as i64
 xs[i]          // bounds checked
 shape.field
 xs.len         // u64
+await task     // Task<T> -> T (moves the task)
 ```
 
 - Integer arithmetic is checked and platform-independent:
@@ -1925,9 +2039,8 @@ shapes are `open` so generated headers can expose them; internal helpers stay
 callers are checked, and foreign callers follow the same contract.
 `stdlib/option.loi` and `stdlib/result.loi` provide the official optional and
 error-carrying values. `Option<T>` is a shape with `present: bool` and a `value: T`
-field; `Result<T, E>` adds `ok: bool` and an `error: E` field. They are shapes,
-not `choice` values: choices are not generic and their payloads may not contain
-slices. The unselected field is zero-initialized and must be read only through
+field; `Result<T, E>` adds `ok: bool` and an `error: E` field. They stay shapes
+for compatibility with their helper flows, which clone `T` for any type. The unselected field is zero-initialized and must be read only through
 `get_or`, `unwrap`, `unwrap_or`, `result_unwrap` or
 `unwrap_err`; the last three abort with a flow-naming message. The
 constructors clone their input, so a `protect` region is required when `T` or
@@ -1997,8 +2110,8 @@ one or more generated headers without duplicate type definitions.
 ### LLVM IR (opt-in)
 
 C11 is the reference implementation, regression oracle and active backend.
-LLVM evolution is paused until C11 is complete. A broad subset is emitted as
-real LLVM textual IR:
+LLVM parity is being restored in phases, starting with `async flow`/`await`.
+A broad subset is emitted as real LLVM textual IR:
 
 ```sh
 loi gen FILE --emit-llvm-ir FILE.ll
@@ -2025,7 +2138,10 @@ pointer to the caller's place, matching C11 even when the callee replaces the
 whole value. Uninitialized typed bindings are lowered to a zero value and may
 be used as `->` targets. Marks are `i32` variant indices; choices are tagged
 `{ i32 tag, [N x iW] payload }` aggregates with checked payload reads, and
-file-scope constants of those types become internal globals. `guard` emits the
+file-scope constants of those types become internal globals. Generic choices
+with payload are monomorphized before lowering, including slice, array, shape
+and callback payloads; `clone` deep-copies the active slice-bearing payload and
+choices compare structurally like C11. `guard` emits the
 same convention-named release calls as C11 with LIFO unwinding. `comptime`
 `quote` / `unquote` / `splice` are expanded before either backend runs. Static
 string literals coerce to `cstr` when passed to an extern flow, and `opaque`
@@ -2033,9 +2149,15 @@ handles lower to C pointers. The backend defines the `stdio`, environment,
 file and TCP externs itself in IR, so those packages build without
 `--c-source`; the C11 shims stay as their parity oracle. Callback values are
 also supported: plain `callback` and `callback(T, ...) => R` lower to opaque C
-function pointers when every parameter and the non-`void` result is an integer,
-float or boolean scalar. `callback(flow)` passes the flow symbol directly,
-exactly like C11; extern flows with callback parameters use the same `ptr` ABI.
+function pointers. Signatures may use scalar parameters and results as well as
+slices (`[T]`), including callbacks that take a slice and callbacks that return
+a slice; `callback(flow)` passes the flow symbol directly, exactly like C11, and
+extern flows with callback parameters use the same `ptr` ABI. Callback values
+can be stored in locals, shape fields, choice payloads and slices.
+Async flows lower to internal spawn/entry helpers that use `pthread_create`
+and `pthread_join`; `await` joins the task, loads its result and frees the task
+and result buffers, matching C11. The LLVM path rejects async on Windows and
+wasm32 targets because pthread is not available there yet.
 
 An explicit `--c-source FILE` is accepted for programs whose extern flows are
 implemented in C; symbols already defined by the LLVM helpers are detected and
@@ -2045,10 +2167,10 @@ different compiler can be selected with `CC`.
 
 Everything outside that subset is rejected with an `LLVM backend does not
 support ...` diagnostic instead of being lowered incorrectly: indirect calls,
-callback slices, nested or non-scalar callback signatures, slices whose element
-is a callback, opaque handle or recursive user type, shapes carrying callbacks,
-unresolved generic flow or shape declarations, non-constant file-scope `Code`
-bindings and intrinsics without an LLVM lowering.
+slices whose element is an opaque handle or recursive user type, shapes with
+callbacks or opaque handles as slice elements, unresolved generic flow or shape
+declarations, non-constant file-scope `Code` bindings and intrinsics without an
+LLVM lowering.
 `build --backend llvm` accepts multiple input files and `--obj-dir` for
 multi-object builds; it still rejects `--emit obj|lib`, `--emit-c`, `--emit-h`,
 `--emit-ir`, `--emit-llvm-ir`, `--arena-size`, `--source-map` and
@@ -2347,7 +2469,9 @@ flow main
   The flow's generated C symbol is passed directly; no thunk or userdata is
   emitted, and `callback` remains a closed intrinsic that cannot be redeclared.
 - The inferred signature must match the callback type at the use site. The
-  plain `callback` type is exactly `callback(i32, i32) => i32`.
+  plain `callback` type is exactly `callback(i32, i32) => i32`. Parameters and
+  the result may be slices (`callback([i32]) => i32`, `callback([i32]) => [i32]`),
+  which use the `LoiSlice` C ABI layout in both backends.
 - Callback values are copyable. They can be stored in locals, `shape` fields
   and slices, and passed back to C, but they cannot be called, compared, used
   in arithmetic or dereferenced from Loi.

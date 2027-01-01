@@ -77,6 +77,7 @@ fn expr_contains_quote(expr: &Expr) -> bool {
         | ExprKind::Move(operand)
         | ExprKind::Copy(operand)
         | ExprKind::Comptime(operand)
+        | ExprKind::Await(operand)
         | ExprKind::Member { base: operand, .. }
         | ExprKind::Unquote(operand) => expr_contains_quote(operand),
         ExprKind::Binary { left, right, .. } => {
@@ -225,6 +226,7 @@ fn validate_block(block: &Block, in_comptime: bool, in_quote: bool, errors: &mut
 fn validate_expr(expr: &Expr, in_comptime: bool, in_quote: bool, errors: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::GenericType { .. } => {}
+        ExprKind::Await(inner) => validate_expr(inner, in_comptime, in_quote, errors),
         ExprKind::Quote(block) => {
             if !in_comptime {
                 errors.push(
@@ -410,6 +412,7 @@ fn expand_stmt(
 fn expand_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, errors: &mut Vec<Diagnostic>) {
     match &mut expr.kind {
         ExprKind::GenericType { .. } => {}
+        ExprKind::Await(inner) => expand_expr(evaluator, inner, errors),
         ExprKind::Quote(block) => *block = expand_block(evaluator, block, errors),
         ExprKind::SliceLiteral { elements, .. } => {
             for element in elements {

@@ -45,6 +45,9 @@ pub enum Ty {
     /// copyable addresses. Creating, dereferencing and offsetting one requires
     /// an `unsafe` block (or `protect`), exactly like `alloc`.
     Ptr(Box<Ty>),
+    /// A running async task whose result has type `T`, produced by calling an
+    /// `async flow` and consumed by `await`.
+    Task(Box<Ty>),
     /// A slice type, written `[T]`.
     Slice(Box<Ty>),
     /// A fixed-size array type, written `[T; N]`.
@@ -319,6 +322,7 @@ impl fmt::Display for Ty {
             }
             Ty::CStr => write!(f, "cstr"),
             Ty::Ptr(inner) => write!(f, "ptr<{inner}>"),
+            Ty::Task(inner) => write!(f, "Task<{inner}>"),
             Ty::Slice(element) => write!(f, "[{element}]"),
             Ty::Array(element, size) => write!(f, "[{element}; {size}]"),
             Ty::Code => write!(f, "Code"),
@@ -406,7 +410,9 @@ fn comparison_caps_inner(
         | Ty::FloatLiteral => ComparisonCaps::BOTH,
         Ty::Opaque(_) => ComparisonCaps::IDENTITY,
         Ty::Ptr(_) => ComparisonCaps::IDENTITY,
-        Ty::Callback(_) | Ty::Void | Ty::Never | Ty::Error | Ty::Code => ComparisonCaps::NONE,
+        Ty::Callback(_) | Ty::Task(_) | Ty::Void | Ty::Never | Ty::Error | Ty::Code => {
+            ComparisonCaps::NONE
+        }
         Ty::Slice(element) => comparison_caps_inner(element, env, visited),
         Ty::Array(element, _) => comparison_caps_inner(element, env, visited),
         Ty::Named(name) => {

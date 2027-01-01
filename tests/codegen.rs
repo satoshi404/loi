@@ -1076,6 +1076,51 @@ int main(void) {
 }
 
 #[test]
+fn payload_free_choice_variants_generate_tags_and_run() {
+    let source = "choice Cor { Nenhum, Vermelho }\n\nchoice Option<T> { Some: T, Nil }\n\nflow pick\n    <- c: Cor\n    => i32\n{\n    if c is Cor.Vermelho {\n        => 1\n    }\n    => 0\n}\n\nflow main\n    => i32\n{\n    a <- Cor.Nenhum\n    b <- Cor.Vermelho\n    if a is Cor.Vermelho { => 2 }\n    if not (b is Cor.Vermelho) { => 3 }\n    if a == b { => 4 }\n    o <- Option<i32>.Nil\n    p <- Option<i32>.Some(7)\n    if o is Option<i32>.Some { => 5 }\n    if p is Option<i32>.Nil { => 6 }\n    if pick(give(a)) != 0 { => 7 }\n    if pick(give(b)) != 1 { => 8 }\n    => 0\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("unsigned char loi_u_payload;"),
+        "a choice with no payloads should not emit an empty union:\n{c}"
+    );
+    compile_and_run("payload-free-choice", &c, "");
+}
+
+#[test]
+fn choice_payloads_with_slices_clone_and_compare() {
+    let source = "shape Holder { bytes: [u8] }\n\nchoice Maybe {\n    Empty\n    Text: [u8]\n    Boxed: Holder\n}\n\nflow main\n    => i32\n{\n    protect {\n        m <- Maybe.Text([u8: 1, 2, 3])\n        if not (m is Maybe.Text) {\n            => 1\n        }\n        n <- clone(m)\n        if n != m {\n            => 2\n        }\n        h <- Holder[ bytes: [u8: 4, 5] ]\n        b <- Maybe.Boxed(give(h))\n        c <- clone(b)\n        if c.Boxed.bytes != b.Boxed.bytes {\n            => 3\n        }\n        total: i32 <- len(n.Text) as i32 + len(c.Boxed.bytes) as i32\n        if total != 5 {\n            => 4\n        }\n        => 0\n    }\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("loi_clone_maybe"),
+        "a choice with slice payloads should emit a clone helper:\n{c}"
+    );
+    compile_and_run("choice-slice-payload", &c, "");
+}
+
+#[test]
+fn choice_payloads_with_callbacks_run() {
+    let source = "extern flow apply_cb\n    <- a: i32\n    <- b: i32\n    <- cb: callback\n    => i32\n\nflow add\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a + b\n}\n\nchoice Handler {\n    Empty\n    Cb: callback\n}\n\nflow main\n    => i32\n{\n    protect {\n        r <- Handler.Cb(callback(add))\n        if not (r is Handler.Cb) {\n            => 1\n        }\n        if apply_cb(2, 3, r.Cb) != 5 {\n            => 2\n        }\n        c <- clone(r)\n        if apply_cb(4, 5, c.Cb) != 9 {\n            => 3\n        }\n        => 0\n    }\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("LoiCallback loi_p_Cb;"),
+        "a callback payload should keep its callback type:\n{c}"
+    );
+    let harness = "int32_t apply_cb(int32_t a, int32_t b, LoiCallback cb) {\n    return cb(a, b);\n}\n";
+    compile_and_run("choice-callback-payload", &c, harness);
+}
+
+#[test]
+fn choice_payloads_with_arrays_clone_and_index() {
+    let source = "choice Data {\n    None\n    Bytes: [u8; 3]\n    Rows: [[u8]; 2]\n}\n\nflow main\n    => i32\n{\n    protect {\n        r <- Data.Bytes([u8; 3: 1, 2, 3])\n        if not (r is Data.Bytes) {\n            => 1\n        }\n        c <- clone(r)\n        if c != r {\n            => 2\n        }\n        if c.Bytes[1] != 2 {\n            => 3\n        }\n        if len(c.Bytes) != 3 {\n            => 4\n        }\n        rows <- Data.Rows([[u8]; 2: [u8: 4, 5], [u8: 6]])\n        d <- clone(rows)\n        if d != rows {\n            => 5\n        }\n        if len(d.Rows[0]) != 2 or d.Rows[1][0] != 6 {\n            => 6\n        }\n        => 0\n    }\n}\n";
+    let c = generated(source);
+    assert!(
+        c.contains("loi_clone_data"),
+        "a choice with array slice payloads should emit a clone helper:\n{c}"
+    );
+    compile_and_run("choice-array-payload", &c, "");
+}
+
+#[test]
 fn compiled_zeroed_lowers_to_zero_values() {
     let source = "shape Pair [\n    left: i32\n    right: i32\n]\n\nflow zero_pair\n    => Pair\n{\n    => zeroed<Pair>()\n}\n\nflow zero_len\n    => u64\n{\n    bytes <- zeroed<[u8]>()\n    => len(bytes)\n}\n";
     let c = generated(source);
@@ -2870,4 +2915,17 @@ fn llvm_unchecked_arithmetic_omits_overflow_checks() {
     let end = unchecked[start..].find("\n}\n").expect("function end") + start;
     let fib = &unchecked[start..end];
     assert!(fib.contains("add i64") || fib.contains("sub i64"));
+}
+
+#[test]
+fn async_flow_spawns_a_thread_and_await_returns_its_result() {
+    let source = "async flow compute\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a * b + 1\n}\n\nasync flow square\n    <- value: i32\n    => i32\n{\n    => value * value\n}\n\nflow main\n    => i32\n{\n    first <- compute(6, 7)\n    second <- square(9)\n    sum <- await first + await second\n    if sum == 124 {\n        => 0\n    }\n    => 1\n}\n";
+    let c = generated(source);
+    assert!(c.contains("#include <pthread.h>"), "pthread include missing:\n{c}");
+    assert!(c.contains("LoiTask"), "task runtime type missing:\n{c}");
+    assert!(c.contains("pthread_create"), "thread spawn missing:\n{c}");
+    assert!(c.contains("pthread_join"), "thread join missing:\n{c}");
+    assert!(c.contains("free(task);"), "task block should be freed on await:\n{c}");
+    assert_strict_c11("async-flow", &c);
+    compile_and_run("async-flow", &c, "");
 }

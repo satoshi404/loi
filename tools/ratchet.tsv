@@ -13,7 +13,7 @@ tests/checker.rs	3040
 tests/cli.rs	3416
 tests/codegen.rs	2873
 tests/ffi_abi.rs	1035
-tests/lib.rs	2684
+tests/lib.rs	2669
 tests/llvm.rs	4129
-tests/lsp.rs	947
+tests/lsp.rs	941
 tests/parser.rs	1743

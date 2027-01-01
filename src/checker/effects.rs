@@ -516,6 +516,7 @@ pub(crate) fn scan_expr_effects(
         | ExprKind::Char(_)
         | ExprKind::String(_) => BTreeSet::new(),
         ExprKind::GenericType { .. } => BTreeSet::new(),
+        ExprKind::Await(inner) => scan_expr_effects(checker, ctx, inner, depth, scan, locals),
         ExprKind::Ident(name) => ctx.sources(name, &scan.views),
         ExprKind::SliceLiteral { elements, .. } => {
             let mut borrowed = BTreeSet::new();

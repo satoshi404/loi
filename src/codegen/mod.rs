@@ -1583,6 +1583,7 @@ impl<'a> Generator<'a> {
         self.emit_strings();
         self.emit_globals();
         self.emit_prototypes();
+        self.emit_async_helpers();
         self.emit_functions();
         let body = std::mem::replace(&mut self.out, saved_out);
         let body_entries = std::mem::take(&mut self.source_map_entries);
@@ -1598,6 +1599,11 @@ impl<'a> Generator<'a> {
             c_string_escape(self.source_file.as_deref().unwrap_or(""))
         ));
         self.out.push_str(PRELUDE);
+        if self.functions.values().any(|decl| decl.async_) {
+            self.out.push_str(
+                "#include <pthread.h>\ntypedef struct LoiTask { pthread_t thread; void *result; } LoiTask;\n\n",
+            );
+        }
         self.out.push_str(SHARED_SLICE_TYPE);
         self.out.push('\n');
         self.emit_callback_typedefs();
@@ -1845,7 +1851,7 @@ impl<'a> Generator<'a> {
                     self.expr_has_side_effect(base) || matches!(self.ty_of(base), Ty::Choice(_))
                 }
             }
-            ExprKind::Index { .. } | ExprKind::Alloc { .. } => true,
+            ExprKind::Index { .. } | ExprKind::Alloc { .. } | ExprKind::Await(_) => true,
             ExprKind::Call { callee, args, .. } => {
                 if args.iter().any(|arg| self.expr_has_side_effect(&arg.value)) {
                     true
@@ -1934,8 +1940,11 @@ impl<'a> Generator<'a> {
         match &expr.kind {
             ExprKind::Ident(_) | ExprKind::Index { .. } => true,
             ExprKind::Member { base, .. } => {
-                !matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name))
-                    && self.is_place(base)
+                !matches!(
+                    &base.kind,
+                    ExprKind::Ident(name)
+                        if self.marks.contains_key(name) || self.choices.contains_key(name)
+                ) && self.is_place(base)
             }
             ExprKind::Call { callee, args, .. } => {
                 matches!(&callee.kind, ExprKind::Ident(name) if name == "deref") && args.len() == 1
@@ -2376,6 +2385,7 @@ impl<'a> Generator<'a> {
             Ty::Named(name) | Ty::Mark(name) | Ty::Choice(name) => self.c_interface(name),
             Ty::Opaque(_) => "void *".to_string(),
             Ty::Ptr(inner) => format!("{} *", self.c_type(inner)),
+            Ty::Task(_) => "LoiTask *".to_string(),
             Ty::Callback(sig) => sig.c_name(),
             Ty::CStr => "const char *".to_string(),
             Ty::Slice(_) => "LoiSlice".to_string(),
@@ -2746,8 +2756,36 @@ impl<'a> Generator<'a> {
                 }
                 body.push_str("    return loi_result;\n");
             }
-            // Choices cannot carry slices (the checker rejects slice payloads),
-            // so a bit copy is complete for every choice type.
+            Ty::Choice(choice) => {
+                let decl = self.choices.get(choice).copied();
+                body.push_str(&format!("    {c_ty} loi_result = loi_src;\n"));
+                if let Some(decl) = decl {
+                    let payloads = decl
+                        .variants
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, variant)| {
+                            variant.ty.as_ref().map(|ty| {
+                                (index, variant.name.clone(), self.resolve_type(ty))
+                            })
+                        })
+                        .filter(|(_, _, payload_ty)| self.ty_contains_slice(payload_ty))
+                        .collect::<Vec<_>>();
+                    if !payloads.is_empty() {
+                        body.push_str("    switch (loi_src.loi_f_tag) {\n");
+                        for (index, variant, payload_ty) in payloads {
+                            let helper = self.clone_helper_name(&payload_ty);
+                            self.ensure_clone_helper(&payload_ty);
+                            let member = self.c_choice_payload(&variant);
+                            body.push_str(&format!(
+                                "    case {index}u: loi_result.loi_u_payload.{member} = {helper}(loi_src.loi_u_payload.{member}, loi_line, loi_column); break;\n"
+                            ));
+                        }
+                        body.push_str("    default: break;\n    }\n");
+                    }
+                }
+                body.push_str("    return loi_result;\n");
+            }
             _ => body.push_str("    return loi_src;\n"),
         }
         body.push_str("}\n\n");
@@ -3090,7 +3128,9 @@ impl<'a> Generator<'a> {
         self.emit_with_span(format!("struct {ty} {{"), decl.span, "choice");
         self.depth += 1;
         self.emit("uint32_t loi_f_tag;");
-        if decl.variants.is_empty() {
+        let has_payload = decl.variants.iter().any(|variant| variant.ty.is_some());
+        if !has_payload {
+            // Unit variants only carry the tag, so no union member exists.
             self.emit("unsigned char loi_u_payload;");
         } else {
             self.emit("union {");
@@ -3404,6 +3444,9 @@ impl<'a> Generator<'a> {
                 let Some(index) = self.choice_variant_index(name, variant) else {
                     return "0".to_string();
                 };
+                if self.choice_variant_ty(name, variant).is_none() {
+                    return format!("{{ {index}u }}");
+                }
                 let payload_code = self.const_value_static_code(payload);
                 format!(
                     "{{ {index}u, {{ .{} = {payload_code} }} }}",
@@ -3480,14 +3523,26 @@ impl<'a> Generator<'a> {
                 let Some(index) = self.choice_variant_index(name, variant) else {
                     return "0".to_string();
                 };
+                let choice_c = self.c_interface(name);
                 let Some(payload_ty) = self.choice_variant_ty(name, variant) else {
-                    return "0".to_string();
+                    return format!("(({choice_c}){{ {index}u }})");
                 };
                 let payload_c = self.c_type(&payload_ty);
                 let payload_code = self.const_value_code(payload);
-                let choice_c = self.c_interface(name);
+                let value_code = if matches!(
+                    payload_ty,
+                    Ty::Named(_)
+                        | Ty::Choice(_)
+                        | Ty::Slice(_)
+                        | Ty::Array(_, _)
+                        | Ty::Callback(_)
+                ) {
+                    payload_code
+                } else {
+                    format!("({payload_c})({payload_code})")
+                };
                 format!(
-                    "(({choice_c}){{ {index}u, {{ .{} = ({payload_c})({payload_code}) }} }})",
+                    "(({choice_c}){{ {index}u, {{ .{} = {value_code} }} }})",
                     self.c_choice_payload(variant)
                 )
             }
@@ -3669,6 +3724,78 @@ impl<'a> Generator<'a> {
                 "function",
             );
         }
+    }
+
+    /// Emit the per-async-flow argument block, thread entry and spawn helper.
+    /// The helper allocates its argument block and result, so a task can be
+    /// awaited after the caller stack frame has moved on.
+    fn emit_async_helpers(&mut self) {
+        let order = self.function_order.clone();
+        for name in &order {
+            let Some(decl) = self.functions.get(name).copied() else {
+                continue;
+            };
+            if !decl.async_ || decl.external {
+                continue;
+            }
+            let base = format!("loi_async_{}", c_symbol(name));
+            let ret_ty = self.function_return_ty(name);
+            let ret_c = self.c_type(&ret_ty);
+            let fn_c = self.c_func(name);
+            let struct_name = format!("{base}_args");
+            let params = decl
+                .params
+                .iter()
+                .map(|param| (param.name.clone(), self.param_ty(param)))
+                .collect::<Vec<_>>();
+            let mut fields = String::new();
+            for (param, ty) in &params {
+                fields.push_str(&format!("    {} {};\n", self.c_type(ty), self.c_local(param)));
+            }
+            self.emit(format!(
+                "typedef struct {struct_name} {{ LoiTask task;\n{fields}}} {struct_name};"
+            ));
+            let call_args = params
+                .iter()
+                .map(|(param, _)| format!("args->{}", self.c_local(param)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.emit(format!(
+                "static void *{base}_entry(void *raw) {{\n    {struct_name} *args = ({struct_name} *)raw;\n    {ret_c} result = {fn_c}({call_args});\n    args->task.result = malloc(sizeof({ret_c}));\n    if (args->task.result != NULL) {{\n        *({ret_c} *)args->task.result = result;\n    }}\n    return NULL;\n}}"
+            ));
+            let param_decl = self.param_list(&decl.params, false);
+            let mut stores = String::new();
+            for (param, _) in &params {
+                let local = self.c_local(param);
+                stores.push_str(&format!("    args->{local} = {local};\n"));
+            }
+            self.emit(format!(
+                "static inline LoiTask *{base}_spawn({param_decl}) {{\n    {struct_name} *args = ({struct_name} *)calloc(1, sizeof(*args));\n    if (args == NULL) {{\n        loi_runtime_fail(\"out of memory\", 0, 0);\n    }}\n{stores}    if (pthread_create(&args->task.thread, NULL, {base}_entry, args) != 0) {{\n        loi_runtime_fail(\"failed to start async flow\", 0, 0);\n    }}\n    return &args->task;\n}}"
+            ));
+        }
+        self.emit("");
+    }
+
+    /// Emit an inline helper that joins a task and copies out its result.
+    fn ensure_await_helper(&mut self, ty: &Ty) -> String {
+        let c_ty = self.c_type(ty);
+        let suffix = c_ty
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() {
+                    ch.to_ascii_lowercase()
+                } else {
+                    '_'
+                }
+            })
+            .collect::<String>();
+        let name = format!("loi_await_{suffix}");
+        if self.clone_helpers_emitted.insert(name.clone()) {
+            self.clone_helpers.push_str(&format!(
+                "static inline {c_ty} {name}(LoiTask *task) {{\n    pthread_join(task->thread, NULL);\n    if (task->result == NULL) {{\n        loi_runtime_fail(\"async task has no result\", 0, 0);\n    }}\n    {c_ty} result = *({c_ty} *)task->result;\n    free(task->result);\n    free(task);\n    return result;\n}}\n"
+            ));
+        }
+        name
     }
 
     fn emit_functions(&mut self) {
@@ -4021,12 +4148,19 @@ impl<'a> Generator<'a> {
                 })
             })
             .unwrap_or(Ty::Error),
-        ExprKind::Ident(name) => self.function_return_ty(name),
+        ExprKind::Ident(name) => {
+            let ty = self.function_return_ty(name);
+            if self.functions.get(name).is_some_and(|decl| decl.async_) {
+                Ty::Task(Box::new(ty))
+            } else {
+                ty
+            }
+        }
         ExprKind::Member { base, field } => {
             if let ExprKind::Ident(choice) = &base.kind
                 && self.choices.contains_key(choice)
             {
-                self.choice_variant_ty(choice, field)
+                self.choice_variant_index(choice, field)
                     .map(|_| Ty::Choice(choice.clone()))
                     .unwrap_or(Ty::Error)
             } else {
@@ -4037,6 +4171,33 @@ impl<'a> Generator<'a> {
         }
     }
 
+
+    fn array_literal_ty(&self, element_type: Option<&Type>, kind: &ArrayLiteralKind) -> Ty {
+        if let Some(Type::Array(array)) = element_type {
+            let element = self.resolve_type(&array.element);
+            let size = self.const_int(&array.size).unwrap_or(0) as u64;
+            return Ty::Array(Box::new(element), size);
+        }
+        let element = match kind {
+            ArrayLiteralKind::Repeated(value, _) => self.ty_of(value).concretize(),
+            ArrayLiteralKind::Explicit(elements) => elements
+                .iter()
+                .map(|e| self.ty_of(e))
+                .reduce(|left, right| {
+                    types::common_numeric(&left, &right)
+                        .filter(|ty| !ty.is_error())
+                        .or_else(|| (left == right).then_some(left))
+                        .unwrap_or(Ty::Error)
+                })
+                .map(|ty| ty.concretize())
+                .unwrap_or(Ty::Error),
+        };
+        let size = match kind {
+            ArrayLiteralKind::Repeated(_, size) => self.const_int(size).unwrap_or(0) as u64,
+            ArrayLiteralKind::Explicit(elements) => elements.len() as u64,
+        };
+        Ty::Array(Box::new(element), size)
+    }
 
     fn ty_of(&self, expr: &Expr) -> Ty {
         match &expr.kind {
@@ -4069,30 +4230,7 @@ impl<'a> Generator<'a> {
                 Ty::Slice(Box::new(element))
             }
             ExprKind::ArrayLiteral { element_type, kind } => {
-                if let Some(Type::Array(array)) = element_type {
-                    let element = self.resolve_type(&array.element);
-                    let size = self.const_int(&array.size).unwrap_or(0) as u64;
-                    return Ty::Array(Box::new(element), size);
-                }
-                let element = match kind {
-                    ArrayLiteralKind::Repeated(value, _) => self.ty_of(value).concretize(),
-                    ArrayLiteralKind::Explicit(elements) => elements
-                        .iter()
-                        .map(|e| self.ty_of(e))
-                        .reduce(|left, right| {
-                            types::common_numeric(&left, &right)
-                                .filter(|ty| !ty.is_error())
-                                .or_else(|| (left == right).then_some(left))
-                                .unwrap_or(Ty::Error)
-                        })
-                        .map(|ty| ty.concretize())
-                        .unwrap_or(Ty::Error),
-                };
-                let size = match kind {
-                    ArrayLiteralKind::Repeated(_, size) => self.const_int(size).unwrap_or(0) as u64,
-                    ArrayLiteralKind::Explicit(elements) => elements.len() as u64,
-                };
-                Ty::Array(Box::new(element), size)
+                self.array_literal_ty(element_type.as_ref(), kind)
             }
             ExprKind::Ident(name) => self
                 .lookup_var(name)
@@ -4112,6 +4250,13 @@ impl<'a> Generator<'a> {
             ExprKind::Move(value) | ExprKind::Copy(value) => self.ty_of(value),
             ExprKind::Member { base, field } => match &base.kind {
                 ExprKind::Ident(name) if self.marks.contains_key(name) => Ty::Mark(name.clone()),
+                ExprKind::Ident(name)
+                    if self.choices.contains_key(name)
+                        && self.choice_variant_index(name, field).is_some()
+                        && self.choice_variant_ty(name, field).is_none() =>
+                {
+                    Ty::Choice(name.clone())
+                }
                 _ => match self.ty_of(base) {
                     Ty::Named(interface) => self.field_ty(&interface, field).unwrap_or(Ty::Error),
                     Ty::Choice(choice) => {
@@ -4126,6 +4271,10 @@ impl<'a> Generator<'a> {
                 _ => Ty::Error,
             },
             ExprKind::Comptime(inner) => self.ty_of(inner),
+            ExprKind::Await(inner) => match self.ty_of(inner) {
+                Ty::Task(result) => *result,
+                _ => Ty::Error,
+            },
             ExprKind::Quote(_) => Ty::Code,
             ExprKind::Unquote(_) => Ty::Error,
         }
@@ -4236,7 +4385,12 @@ impl<'a> Generator<'a> {
         }
 
         let (steps, lowered) = self.order_call_args(args, &params, is_extern);
-        let call = format!("{}({})", self.c_func(name), lowered.join(", "));
+        let callee_name = if decl.is_some_and(|decl| decl.async_) {
+            format!("loi_async_{}_spawn", c_symbol(name))
+        } else {
+            self.c_func(name)
+        };
+        let call = format!("{callee_name}({})", lowered.join(", "));
         Self::with_order(steps, call)
     }
 
@@ -4245,17 +4399,30 @@ impl<'a> Generator<'a> {
         let Some(index) = self.choice_variant_index(choice, variant) else {
             return "/* unknown choice variant */ 0".to_string();
         };
+        let choice_c = self.c_interface(choice);
         let Some(expected) = self.choice_variant_ty(choice, variant) else {
-            return "/* unknown choice variant */ 0".to_string();
+            // A payload-free variant carries only its tag.
+            return format!("(({choice_c}){{ {index}u }})");
         };
         let Some(arg) = args.first() else {
             return "/* missing choice payload */ 0".to_string();
         };
         let value = self.gen_coerced_expr(&arg.value, &expected);
         let payload_c = self.c_type(&expected);
-        let choice_c = self.c_interface(choice);
         let payload_field = self.c_choice_payload(variant);
-        format!("(({choice_c}){{ {index}u, {{ .{payload_field} = ({payload_c})({value}) }} }})")
+        let value_code = if matches!(
+            expected,
+            Ty::Named(_)
+                | Ty::Choice(_)
+                | Ty::Slice(_)
+                | Ty::Array(_, _)
+                | Ty::Callback(_)
+        ) {
+            value
+        } else {
+            format!("({payload_c})({value})")
+        };
+        format!("(({choice_c}){{ {index}u, {{ .{payload_field} = {value_code} }} }})")
     }
 
     /// Generate C for a built-in intrinsic call. Returns `None` for user
@@ -4459,6 +4626,7 @@ fn collect_callback_expr<'a>(expr: &'a Expr, types: &mut Vec<&'a Type>, flows: &
         | ExprKind::Bool(_)
         | ExprKind::Char(_) => {}
         ExprKind::Ident(_) => {}
+        ExprKind::Await(inner) => collect_callback_expr(inner, types, flows),
         ExprKind::SliceLiteral {
             element_type,
             elements,
@@ -4641,6 +4809,7 @@ fn collect_expr_strings(
 ) {
     match &expr.kind {
         ExprKind::GenericType { .. } => {}
+        ExprKind::Await(inner) => collect_expr_strings(inner, indices, order),
         ExprKind::String(text) => {
             if !indices.contains_key(text) {
                 indices.insert(text.clone(), order.len());
@@ -5093,6 +5262,7 @@ fn expr_pure(expr: &Expr, pure: &HashSet<String>) -> bool {
         | ExprKind::Comptime(_)
         | ExprKind::GenericType { .. }
         | ExprKind::Ident(_) => true,
+        ExprKind::Await(_) => false,
         ExprKind::Member { base, .. } => expr_pure(base, pure),
         ExprKind::Unary { operand, .. } => expr_pure(operand, pure),
         ExprKind::Binary { left, right, .. } => expr_pure(left, pure) && expr_pure(right, pure),

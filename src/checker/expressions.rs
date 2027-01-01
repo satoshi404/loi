@@ -170,14 +170,26 @@ let target = self.resolve_type(ty);
                         self.error(expr.span, format!("mark '{name}' has no variant '{field}'"));
                         return Ty::Error;
                     }
-                    if self.choices.contains_key(name) {
-                        self.error(
-                            expr.span,
-                            format!(
-                                "choice variant '{name}.{field}' must be constructed with a value: {name}.{field}(value)"
-                            ),
-                        );
-                        return Ty::Error;
+                    if let Some(info) = self.choices.get(name).cloned() {
+                        return match info.variants.get(field) {
+                            None => {
+                                self.error(
+                                    expr.span,
+                                    format!("choice '{name}' has no variant '{field}'"),
+                                );
+                                Ty::Error
+                            }
+                            Some(variant) if variant.ty.is_none() => Ty::Choice(name.clone()),
+                            Some(_) => {
+                                self.error(
+                                    expr.span,
+                                    format!(
+                                        "choice variant '{name}.{field}' must be constructed with a value: {name}.{field}(value)"
+                                    ),
+                                );
+                                Ty::Error
+                            }
+                        };
                     }
                 }
                 let base_ty = self.check_base_type(base);
@@ -260,6 +272,22 @@ Some(var) => {
         }
     }
 
+    fn check_await_expr(&mut self, inner: &Expr, span: Span) -> Ty {
+        let ty = if crate::checker::paths::is_place(inner) {
+            self.check_move(inner)
+        } else {
+            self.check_expr(inner)
+        };
+        match ty {
+            Ty::Task(result) => *result,
+            Ty::Error => Ty::Error,
+            other => {
+                self.error(span, format!("await expects a Task value, found {other}"));
+                Ty::Error
+            }
+        }
+    }
+
     pub(crate) fn check_expr(&mut self, expr: &Expr) -> Ty {
         // The immediate `fmt::(...)` directive is only legal as the root call
         // of an output argument. Any wrapper expression consumes that slot.
@@ -338,6 +366,7 @@ Some(var) => {
             } => self.check_alloc(target, element_type, count, expr.span),
             ExprKind::Move(value) => self.check_move(value),
             ExprKind::Copy(value) => self.check_copy(value),
+            ExprKind::Await(inner) => self.check_await_expr(inner, expr.span),
             ExprKind::Comptime(inner) => {
                 // A comptime expression evaluates with a temporary protect arena,
                 // so comptime-protect (and comptime-protect-unsafe) flows may be
