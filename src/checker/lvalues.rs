@@ -18,7 +18,9 @@ impl Checker {
                             .map(|&index| info.fields[index].ty.clone())
                     }),
                     Ty::Choice(name) => self.choices.get(name).and_then(|info| {
-                        info.variants.get(field).map(|variant| variant.ty.clone())
+                        info.variants
+                            .get(field)
+                            .and_then(|variant| variant.ty.clone())
                     }),
                     Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Some(Ty::U64),
                     _ => None,
@@ -91,14 +93,20 @@ impl Checker {
                     Ty::Slice(Box::new(Ty::U8))
                 } else if name == "printf" {
                     Ty::Void
+                } else if let Some(Ty::Callback(sig)) = locals.get(name) {
+                    (*sig.result).clone()
+                } else if let Some(signature) = self.functions.get(name) {
+                    signature.return_type.clone()
+                } else if let Some(Ty::Callback(sig)) = self.lookup(name).map(|info| &info.ty) {
+                    (*sig.result).clone()
                 } else {
-                    self.functions
-                        .get(name)
-                        .map(|signature| signature.return_type.clone())
-                        .unwrap_or(Ty::Error)
+                    Ty::Error
                 }
             }
-            _ => Ty::Error,
+            _ => match self.scan_expr_ty(callee, locals) {
+                Ty::Callback(sig) => (*sig.result).clone(),
+                _ => Ty::Error,
+            },
         }
     }
 
@@ -128,7 +136,11 @@ impl Checker {
                 Ty::Choice(name) => self
                     .choices
                     .get(&name)
-                    .and_then(|info| info.variants.get(field).map(|variant| variant.ty.clone()))
+                    .and_then(|info| {
+                        info.variants
+                            .get(field)
+                            .and_then(|variant| variant.ty.clone())
+                    })
                     .unwrap_or(Ty::Error),
                 Ty::Slice(_) | Ty::Array(_, _) if field == "len" => Ty::U64,
                 _ => Ty::Error,
@@ -177,6 +189,23 @@ impl Checker {
             | ExprKind::Alloc { target: inner, .. } => self.scan_expr_ty(inner, locals),
             ExprKind::Quote(_) => Ty::Code,
             ExprKind::Unquote(_) => Ty::Error,
+        }
+    }
+
+    /// Like the free `is_place`, but treats `Mark.Variant` and
+    /// `Choice.Variant` qualifiers as values, not places rooted at a variable.
+    pub(crate) fn is_value_place(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Member { base, .. } => {
+                if let ExprKind::Ident(name) = &base.kind
+                    && (self.marks.contains_key(name) || self.choices.contains_key(name))
+                {
+                    return false;
+                }
+                self.is_value_place(base)
+            }
+            ExprKind::Index { base, .. } => self.is_value_place(base),
+            _ => is_place(expr),
         }
     }
 
@@ -284,7 +313,16 @@ impl Checker {
             },
             Ty::Choice(name) => match self.choices.get(name) {
                 Some(info) => match info.variants.get(field) {
-                    Some(variant) => variant.ty.clone(),
+                    Some(variant) => match &variant.ty {
+                        Some(ty) => ty.clone(),
+                        None => {
+                            self.error(
+                                span,
+                                format!("choice variant '{name}.{field}' has no payload"),
+                            );
+                            Ty::Error
+                        }
+                    },
                     None => {
                         self.error(span, format!("choice '{name}' has no variant '{field}'"));
                         Ty::Error

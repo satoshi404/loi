@@ -623,7 +623,7 @@ impl Checker {
                         let index = *info.field_index.get(field)?;
                         info.fields[index].ty.clone()
                     }
-                    Ty::Choice(name) => self.choices.get(name)?.variants.get(field)?.ty.clone(),
+                    Ty::Choice(name) => self.choices.get(name)?.variants.get(field)?.ty.clone()?,
                     _ => return None,
                 },
                 PathSegment::Index(_) | PathSegment::UnknownTail => match current {
@@ -636,7 +636,7 @@ impl Checker {
     }
 
     pub(crate) fn reject_implicit_copy(&mut self, value: &Expr, value_ty: &Ty) {
-        if is_place(value) && is_composite(value_ty) {
+        if self.is_value_place(value) && is_composite(value_ty) {
             self.error(
                 value.span,
                 format!("cannot copy {value_ty} implicitly; use give(...) or clone(...)"),

@@ -1970,6 +1970,36 @@ fn generic_choices_are_monomorphized_before_checking() {
 }
 
 #[test]
+fn payload_free_choice_variants_are_values() {
+    assert_clean(
+        "choice Cor { Vermelho, Azul }\n\nflow main\n    => i32\n{\n    mut c: Cor <- Cor.Vermelho\n    if c is Cor.Vermelho {\n        c = Cor.Azul\n    }\n    if c == Cor.Azul {\n        => 0\n    }\n    => 1\n}\n",
+    );
+    assert_clean(
+        "choice Option<T> { Some: T, None }\n\nflow unwrap_or<T>\n    <- value: Option<T>\n    <- fallback: T\n    => T\n{\n    if value is Option<T>.Some {\n        => value.Some\n    }\n    => fallback\n}\n\nflow main\n    => i32\n{\n    empty: Option<i32> <- Option<i32>.None\n    full <- Option<i32>.Some(7)\n    if empty is Option<i32>.None and full is Option<i32>.Some {\n        => unwrap_or<i32>(full, 0)\n    }\n    => 0\n}\n",
+    );
+}
+
+#[test]
+fn payload_free_choice_variant_misuse_is_rejected() {
+    assert_message(
+        "choice R { None }\nflow main {\n    r <- R.None()\n}\n",
+        "choice variant 'R.None' has no payload; write 'R.None' as a value",
+    );
+    assert_message(
+        "choice R { None }\nflow main {\n    r <- R.None\n    print_int(r.None)\n}\n",
+        "choice variant 'R.None' has no payload",
+    );
+    assert_message(
+        "choice R { None }\nflow main {\n    r <- R.Missing\n}\n",
+        "choice 'R' has no variant 'Missing'",
+    );
+    assert_message(
+        "choice R { None, None: i32 }\n",
+        "duplicate variant 'None' in choice 'R'",
+    );
+}
+
+#[test]
 fn generic_instantiation_requires_explicit_type_arguments() {
     assert_message(
         "shape Vec<T> [\n    data: [T]\n]\n\nG: Vec <- Vec[]\n",

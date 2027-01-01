@@ -79,45 +79,36 @@ impl Checker {
             let Some(mut info) = self.choices.get(&decl.name).cloned() else {
                 continue;
             };
-            // TODO(generics): stage 1 only parses and monomorphizes generic
-            // choices; the checker still rejects them and unit variants.
-            // Report explicitly until then so the declaration cannot be
-            // treated as a concrete choice by mistake.
+            // Generic choices are monomorphized before checking, so a
+            // remaining template is an internal mistake; reject it instead of
+            // treating it as a concrete choice.
             if !decl.type_params.is_empty() {
                 self.error(
                     decl.span,
                     format!(
-                        "generic choice '{}' is not supported yet; monomorphization is not implemented",
+                        "generic choice '{}' was not monomorphized",
                         decl.name
                     ),
                 );
             }
             for variant in &decl.variants {
-                let Some(variant_ty) = &variant.ty else {
-                    self.error(
-                        variant.span,
-                        format!(
-                            "payload-free choice variant '{}.{}' is not supported yet",
-                            decl.name, variant.name
-                        ),
-                    );
-                    let ty = Ty::Error;
-                    if !info.variants.contains_key(&variant.name) {
-                        info.variants
-                            .insert(variant.name.clone(), ChoiceVariantInfo { ty });
+                let ty = match &variant.ty {
+                    Some(variant_ty) => {
+                        let ty = self.resolve_type(variant_ty);
+                        if !ty.is_error() && !self.valid_choice_payload(&ty) {
+                            self.error(
+                                variant_ty.span(),
+                                format!(
+                                    "choice '{}' variant '{}' cannot hold {ty}; payloads must be scalars, marks or slice-free shapes",
+                                    decl.name, variant.name
+                                ),
+                            );
+                        }
+                        Some(ty)
                     }
-                    continue;
+                    // A variant without `: Type` carries only its tag.
+                    None => None,
                 };
-                let ty = self.resolve_type(variant_ty);
-                if !ty.is_error() && !self.valid_choice_payload(&ty) {
-                    self.error(
-                        variant_ty.span(),
-                        format!(
-                            "choice '{}' variant '{}' cannot hold {ty}; payloads must be scalars, marks or slice-free shapes",
-                            decl.name, variant.name
-                        ),
-                    );
-                }
                 if info.variants.contains_key(&variant.name) {
                     self.error(
                         variant.span,

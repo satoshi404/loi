@@ -876,7 +876,7 @@ impl<'a> ConstEvaluator<'a> {
                         return Err(ConstError::new(
                             expr.span,
                             format!(
-                                "payload-free choice variant '{choice}.{field}' is not supported yet"
+                                "choice variant '{choice}.{field}' has no payload; write '{choice}.{field}' as a value"
                             ),
                         ));
                     };
@@ -1019,6 +1019,32 @@ impl<'a> ConstEvaluator<'a> {
                         format!("mark '{name}' has no variant '{field}'"),
                     ));
                 }
+                // A payload-free choice variant is a value, not a field read.
+                if let ExprKind::Ident(name) = &base.kind
+                    && let Some(decl) = self.choices.get(name.as_str()).copied()
+                {
+                    let Some(variant) =
+                        decl.variants.iter().find(|variant| variant.name == *field)
+                    else {
+                        return Err(ConstError::new(
+                            expr.span,
+                            format!("choice '{name}' has no variant '{field}'"),
+                        ));
+                    };
+                    if variant.ty.is_some() {
+                        return Err(ConstError::new(
+                            expr.span,
+                            format!(
+                                "choice variant '{name}.{field}' must be constructed with a value: {name}.{field}(value)"
+                            ),
+                        ));
+                    }
+                    return Ok(ConstValue::Choice {
+                        name: name.clone(),
+                        variant: field.clone(),
+                        payload: Box::new(ConstValue::Void),
+                    });
+                }
                 let base_value = self.eval_expr_env(base, None, env)?;
                 match base_value {
                     ConstValue::Slice { values, .. } if field == "len" => {
@@ -1046,6 +1072,12 @@ impl<'a> ConstEvaluator<'a> {
                             return Err(ConstError::new(
                                 expr.span,
                                 format!("choice '{name}' does not hold '{field}' at compile time"),
+                            ));
+                        }
+                        if matches!(*payload, ConstValue::Void) {
+                            return Err(ConstError::new(
+                                expr.span,
+                                format!("choice variant '{name}.{field}' has no payload"),
                             ));
                         }
                         Ok(*payload)

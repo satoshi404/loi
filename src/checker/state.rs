@@ -76,7 +76,7 @@ impl ComparisonEnv for Checker {
         self.choices.get(name).map(|decl| {
             decl.variants
                 .values()
-                .map(|variant| variant.ty.clone())
+                .filter_map(|variant| variant.ty.clone())
                 .collect()
         })
     }

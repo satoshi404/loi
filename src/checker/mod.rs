@@ -79,7 +79,8 @@ pub(crate) struct ChoiceInfo {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChoiceVariantInfo {
-    ty: Ty,
+    /// `None` for a payload-free unit variant such as `Option.None`.
+    ty: Option<Ty>,
 }
 
 #[derive(Debug, Clone)]

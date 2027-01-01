@@ -347,9 +347,10 @@ active development. Current version: `2.1.0`.
 - **Backends.** C11 is the reference backend and the active evolution path. LLVM
   evolution is paused until C11 is complete. The draft x86-64 assembly backend is
   disabled (`--emit-asm`).
-- **Generic choices.** Stage 1 exists in the parser and monomorphizer
-  (`choice Name<T>`, unit variants, explicit `Name<T>.Variant`); the checker and
-  codegen still reject `GenericType` references and payload-free variants.
+- **Generic choices.** `choice Name<T>` works in the parser, monomorphizer,
+  checker and C11 backend: payload and payload-free variants, explicit
+  `Name<T>.Variant` references, construction, `is` and payload reads. LLVM
+  parity is paused with the rest of the LLVM backend.
 - **Choice payloads.** Payloads must be scalars, marks or slice-free shapes.
 - **FFI and stdlib.** The standard library uses `extern flow` to call libc.
   `stdlib/ffi_wrap.c` is the single remaining manual C wrapper; modules that need

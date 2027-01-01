@@ -82,8 +82,10 @@ only as a callback result.
   convert with `as [u8]` (see §6 casts).
 - `callback` values are constructed only with `callback(flow)` (section 15.6).
   The signature is inferred from the target flow and must match the declared
-  callback type at each use. They are copyable and may be stored in locals,
-  shapes and slices, but Loi cannot call, index or dereference them.
+  callback type at each use.   They are copyable and may be stored in locals, shapes and slices. A
+  callback value can be called from Loi (`f(x)`, `h.op(x)`, `ops[i](x)`) with
+  `<-` arguments that match its signature; it cannot be indexed or
+  dereferenced as a pointer.
 
 ---
 
@@ -150,20 +152,29 @@ if c != Color.Red { ... }
 
 ```loi
 choice Result { Ok: i32, Err: i64 }
+choice Option<T> { Some: T, None }
 
 r <- Result.Ok(42)
 if r is Result.Ok {
     print_int(r.Ok)
 }
+empty: Option<i32> <- Option<i32>.None
 ```
 
 - `choice Name { Variant: Type, ... }` declares a tagged union. It is Loi's
   union-like sum type; there is no C-style `union` keyword.
-- Each variant declares exactly one payload type, separated by commas or
-  newlines; the trailing comma is optional. Visibility is `open` or `sealed`
+- Each variant declares at most one payload type, separated by commas or
+  newlines; the trailing comma is optional. A variant without `: Type` is
+  payload-free and carries only its tag. Visibility is `open` or `sealed`
   (the default).
-- `Name.Variant(value)` constructs a value with exactly one `<-` argument whose
-  type matches the declared payload. A bare `Name.Variant` is not a value.
+- `Name.Variant(value)` constructs a payload variant with exactly one `<-`
+  argument whose type matches the declared payload. `Name.Variant` without a
+  payload is a value of the choice and is not callable. A bare name of a payload
+  variant is not a value.
+- `choice Name<T, ...> { ... }` declares a generic choice. Every use supplies
+  explicit type arguments (`Option<i32>.Some(1)`, `Option<i32>.None`,
+  `is Option<i32>.Some`); instantiations are monomorphized before checking and
+  code generation, like generic shapes.
 - `value is Name.Variant` tests the active variant and produces `bool`. The
   right operand must be a variant of the same choice.
 - `value.Variant` reads the payload. It is **checked at runtime** against the
@@ -171,10 +182,11 @@ if r is Result.Ok {
   `loi: choice 'Name' does not hold 'Variant' at <line>:<column>`. `is` does not
   statically narrow the type, so the same check applies even inside a matching
   branch. Payload reads are values; assigning to `value.Variant` is rejected.
+  Reading a payload-free variant is a compile error.
 - Payload types are restricted to numeric scalars, `bool`, `mark` and
   slice-free shapes. Slices, shapes containing slices, nested choices, `cstr`
   and `opaque` handles are rejected because they would make the generated C
-  union unsafe. There are no generic choices.
+  union unsafe.
 - Choice names and mark names share the type namespace with shapes, opaque
   handles, flows and globals; duplicates are compile errors.
 
@@ -1926,7 +1938,7 @@ callers are checked, and foreign callers follow the same contract.
 `stdlib/option.loi` and `stdlib/result.loi` provide the official optional and
 error-carrying values. `Option<T>` is a shape with `present: bool` and a `value: T`
 field; `Result<T, E>` adds `ok: bool` and an `error: E` field. They are shapes,
-not `choice` values: choices are not generic and their payloads may not contain
+not `choice` values: choice payloads may not contain
 slices. The unselected field is zero-initialized and must be read only through
 `get_or`, `unwrap`, `unwrap_or`, `result_unwrap` or
 `unwrap_err`; the last three abort with a flow-naming message. The
@@ -2349,8 +2361,9 @@ flow main
 - The inferred signature must match the callback type at the use site. The
   plain `callback` type is exactly `callback(i32, i32) => i32`.
 - Callback values are copyable. They can be stored in locals, `shape` fields
-  and slices, and passed back to C, but they cannot be called, compared, used
-  in arithmetic or dereferenced from Loi.
+  and slices, passed back to C, and called from Loi with `<-` arguments that
+  match the declared signature (`f(x)`, `h.op(x)`, `ops[i](x)`). They cannot be
+  compared, used in arithmetic or dereferenced from Loi.
 - A `callback` parameter must use `<-`; C owns the call, so the value is
   input-only. An `extern flow` cannot return `callback`; ordinary Loi flows may
   return callback values.

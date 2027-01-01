@@ -84,8 +84,45 @@ impl Checker {
         Ty::Callback(callback_sig)
     }
 
+    /// Check a call through a callback value. Callback parameters are
+    /// input-only, so every argument must use `<-` and match the declared
+    /// signature.
+    pub(crate) fn check_callback_call_args(
+        &mut self,
+        sig: &CallbackSig,
+        args: &[CallArg],
+        span: Span,
+    ) -> Ty {
+        if args.len() != sig.params.len() {
+            self.error(
+                span,
+                format!(
+                    "callback expects {} argument(s), found {}",
+                    sig.params.len(),
+                    args.len()
+                ),
+            );
+            for arg in args {
+                self.check_unmatched_arg(arg);
+            }
+            return (*sig.result).clone();
+        }
+        for (index, (arg, ty)) in args.iter().zip(sig.params.iter()).enumerate() {
+            let param = ParamSig {
+                name: format!("arg{index}"),
+                direction: Direction::In,
+                ty: ty.clone(),
+                variadic: false,
+                c_pass: None,
+            };
+            self.check_call_arg(arg, &param, false, "<callback>", index);
+        }
+        (*sig.result).clone()
+    }
+
     /// Check `Name.Variant(value)`, the constructor of a `choice`. Exactly one
     /// `<-` argument is required and its type must match the variant payload.
+    /// A payload-free variant is a value (`Name.Variant`), not a call.
     pub(crate) fn check_choice_constructor(
         &mut self,
         choice_name: &str,
@@ -105,6 +142,19 @@ impl Checker {
                 self.check_unmatched_arg(arg);
             }
             return Ty::Error;
+        };
+
+        let Some(payload_ty) = variant.ty.clone() else {
+            self.error(
+                span,
+                format!(
+                    "choice variant '{choice_name}.{variant_name}' has no payload; write '{choice_name}.{variant_name}' as a value"
+                ),
+            );
+            for arg in args {
+                self.check_unmatched_arg(arg);
+            }
+            return Ty::Choice(choice_name.to_string());
         };
 
         if args.len() != 1 {
@@ -129,16 +179,15 @@ impl Checker {
             );
         }
         let actual = self.check_expr(&arg.value);
-        if !self.assignable_expr(&variant.ty, &actual, &arg.value) {
+        if !self.assignable_expr(&payload_ty, &actual, &arg.value) {
             self.error(
                 arg.value.span,
                 format!(
-                    "argument of '{choice_name}.{variant_name}' has type {actual}, expected {}",
-                    variant.ty
+                    "argument of '{choice_name}.{variant_name}' has type {actual}, expected {payload_ty}"
                 ),
             );
         }
-        self.check_literal_range(&arg.value, &variant.ty);
+        self.check_literal_range(&arg.value, &payload_ty);
         Ty::Choice(choice_name.to_string())
     }
 }

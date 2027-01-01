@@ -481,6 +481,10 @@ fn validate_c_symbols(program: &Program) -> Result<(), CodegenError> {
                     false,
                 )?;
                 for variant in &decl.variants {
+                    // Payload-free variants have no getter symbol.
+                    if variant.ty.is_none() {
+                        continue;
+                    }
                     claim(
                         &mut seen,
                         format!("loi_get_{}_{}", c_symbol(&decl.name), variant.name),
@@ -1776,7 +1780,7 @@ impl<'a> Generator<'a> {
             | ExprKind::String(_)
             | ExprKind::Comptime(_) => true,
             ExprKind::Member { base, .. } => {
-                matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name))
+                matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name) || self.choices.contains_key(name))
             }
             _ => false,
         }
@@ -1839,7 +1843,7 @@ impl<'a> Generator<'a> {
             | ExprKind::GenericType { .. }
             | ExprKind::Comptime(_) => false,
             ExprKind::Member { base, .. } => {
-                if matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name)) {
+                if matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name) || self.choices.contains_key(name)) {
                     false
                 } else {
                     self.expr_has_side_effect(base) || matches!(self.ty_of(base), Ty::Choice(_))
@@ -1934,7 +1938,7 @@ impl<'a> Generator<'a> {
         match &expr.kind {
             ExprKind::Ident(_) | ExprKind::Index { .. } => true,
             ExprKind::Member { base, .. } => {
-                !matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name))
+                !matches!(&base.kind, ExprKind::Ident(name) if self.marks.contains_key(name) || self.choices.contains_key(name))
                     && self.is_place(base)
             }
             ExprKind::Call { callee, args, .. } => {
@@ -2603,6 +2607,18 @@ impl<'a> Generator<'a> {
             })
     }
 
+    /// Declaration index and payload type of a choice variant. `Some((i, None))`
+    /// is a payload-free unit variant; `None` means the variant does not exist.
+    fn choice_variant_entry(&self, choice: &str, variant: &str) -> Option<(usize, Option<Ty>)> {
+        let decl = self.choices.get(choice)?;
+        let index = decl.variants.iter().position(|v| v.name == variant)?;
+        let ty = decl.variants[index]
+            .ty
+            .as_ref()
+            .map(|ty| self.resolve_type(ty));
+        Some((index, ty))
+    }
+
     /// Whether a clone of `ty` must duplicate arena storage. Mirrors the
     /// checker's slice containment using codegen's resolved type information.
     fn ty_contains_slice(&self, ty: &Ty) -> bool {
@@ -3090,7 +3106,9 @@ impl<'a> Generator<'a> {
         self.emit_with_span(format!("struct {ty} {{"), decl.span, "choice");
         self.depth += 1;
         self.emit("uint32_t loi_f_tag;");
-        if decl.variants.is_empty() {
+        // C11 has no empty union. When every variant is payload-free (or there
+        // are none), keep a dummy byte so the struct layout stays valid.
+        if decl.variants.iter().all(|variant| variant.ty.is_none()) {
             self.emit("unsigned char loi_u_payload;");
         } else {
             self.emit("union {");
@@ -3401,8 +3419,11 @@ impl<'a> Generator<'a> {
                 variant,
                 payload,
             } => {
-                let Some(index) = self.choice_variant_index(name, variant) else {
+                let Some((index, payload_ty)) = self.choice_variant_entry(name, variant) else {
                     return "0".to_string();
+                };
+                let Some(_) = payload_ty else {
+                    return format!("{{ .loi_f_tag = {index}u }}");
                 };
                 let payload_code = self.const_value_static_code(payload);
                 format!(
@@ -3477,15 +3498,15 @@ impl<'a> Generator<'a> {
                 variant,
                 payload,
             } => {
-                let Some(index) = self.choice_variant_index(name, variant) else {
+                let Some((index, payload_ty)) = self.choice_variant_entry(name, variant) else {
                     return "0".to_string();
                 };
-                let Some(payload_ty) = self.choice_variant_ty(name, variant) else {
-                    return "0".to_string();
+                let choice_c = self.c_interface(name);
+                let Some(payload_ty) = payload_ty else {
+                    return format!("(({choice_c}){{ .loi_f_tag = {index}u }})");
                 };
                 let payload_c = self.c_type(&payload_ty);
                 let payload_code = self.const_value_code(payload);
-                let choice_c = self.c_interface(name);
                 format!(
                     "(({choice_c}){{ {index}u, {{ .{} = ({payload_c})({payload_code}) }} }})",
                     self.c_choice_payload(variant)
@@ -4021,19 +4042,35 @@ impl<'a> Generator<'a> {
                 })
             })
             .unwrap_or(Ty::Error),
-        ExprKind::Ident(name) => self.function_return_ty(name),
+        ExprKind::Ident(name) => {
+            if !self.functions.contains_key(name)
+                && let Some(Ty::Callback(sig)) = self
+                    .lookup_var(name)
+                    .map(|info| info.ty.clone())
+                    .or_else(|| self.global_ty(name))
+            {
+                (*sig.result).clone()
+            } else {
+                self.function_return_ty(name)
+            }
+        }
         ExprKind::Member { base, field } => {
             if let ExprKind::Ident(choice) = &base.kind
                 && self.choices.contains_key(choice)
             {
-                self.choice_variant_ty(choice, field)
+                self.choice_variant_entry(choice, field)
                     .map(|_| Ty::Choice(choice.clone()))
                     .unwrap_or(Ty::Error)
+            } else if let Ty::Callback(sig) = self.ty_of(callee) {
+                (*sig.result).clone()
             } else {
                 Ty::Error
             }
         }
-        _ => Ty::Error,
+        _ => match self.ty_of(callee) {
+            Ty::Callback(sig) => (*sig.result).clone(),
+            _ => Ty::Error,
+        },
         }
     }
 
@@ -4112,6 +4149,13 @@ impl<'a> Generator<'a> {
             ExprKind::Move(value) | ExprKind::Copy(value) => self.ty_of(value),
             ExprKind::Member { base, field } => match &base.kind {
                 ExprKind::Ident(name) if self.marks.contains_key(name) => Ty::Mark(name.clone()),
+                // `Choice.Variant` is a value only for payload-free variants.
+                ExprKind::Ident(name) if self.choices.contains_key(name) => {
+                    match self.choice_variant_entry(name, field) {
+                        Some((_, None)) => Ty::Choice(name.clone()),
+                        _ => Ty::Error,
+                    }
+                }
                 _ => match self.ty_of(base) {
                     Ty::Named(interface) => self.field_ty(&interface, field).unwrap_or(Ty::Error),
                     Ty::Choice(choice) => {
@@ -4163,6 +4207,54 @@ impl<'a> Generator<'a> {
         self.gen_value(expr, Some(expected))
     }
 
+    /// The C callback signature when `callee` is a callback value rather
+    /// than a declared flow or intrinsic.
+    fn callback_callee_sig(&self, callee: &Expr) -> Option<CallbackSig> {
+        match &callee.kind {
+            ExprKind::Ident(name) => {
+                if self.functions.contains_key(name) {
+                    return None;
+                }
+                let ty = self
+                    .lookup_var(name)
+                    .map(|info| info.ty.clone())
+                    .or_else(|| self.global_ty(name))?;
+                match ty {
+                    Ty::Callback(sig) => Some(sig),
+                    _ => None,
+                }
+            }
+            _ => match self.ty_of(callee) {
+                Ty::Callback(sig) => Some(sig),
+                _ => None,
+            },
+        }
+    }
+
+    /// Emit an indirect call through a callback value. Callback parameters are
+    /// input-only, so every argument is lowered as a `<-` value.
+    fn gen_callback_call(
+        &mut self,
+        callee: &Expr,
+        sig: &CallbackSig,
+        args: &[CallArg],
+    ) -> String {
+        let callback_ty = Ty::Callback(sig.clone());
+        let snapshot = self.expr_has_side_effect(callee)
+            || args.iter().any(|arg| self.expr_has_side_effect(&arg.value));
+        let (mut steps, target) = self.ordered_expr(callee, Some(&callback_ty), snapshot);
+        let params = sig
+            .params
+            .iter()
+            .map(|ty| (Direction::In, ty.clone(), None))
+            .collect::<Vec<_>>();
+        let (arg_steps, lowered) =
+            self.order_call_args_with_snapshot(args, &params, snapshot, false);
+        steps.extend(arg_steps);
+        let call = format!("({target})({})", lowered.join(", "));
+        Self::with_order(steps, call)
+    }
+
     fn gen_call(&mut self, callee: &Expr, type_args: &[Type], args: &[CallArg]) -> String {
         // `Name.Variant(value)` is a constructor, not a flow call.
         if let ExprKind::Member { base, field } = &callee.kind
@@ -4170,6 +4262,10 @@ impl<'a> Generator<'a> {
             && self.choices.contains_key(choice)
         {
             return self.choice_constructor_code(choice, field, args);
+        }
+
+        if let Some(sig) = self.callback_callee_sig(callee) {
+            return self.gen_callback_call(callee, &sig, args);
         }
 
         let ExprKind::Ident(name) = &callee.kind else {
@@ -4242,18 +4338,20 @@ impl<'a> Generator<'a> {
 
     /// Emit `Name.Variant(value)` as a tagged C compound literal.
     fn choice_constructor_code(&mut self, choice: &str, variant: &str, args: &[CallArg]) -> String {
-        let Some(index) = self.choice_variant_index(choice, variant) else {
+        let Some((index, payload_ty)) = self.choice_variant_entry(choice, variant) else {
             return "/* unknown choice variant */ 0".to_string();
         };
-        let Some(expected) = self.choice_variant_ty(choice, variant) else {
-            return "/* unknown choice variant */ 0".to_string();
+        let choice_c = self.c_interface(choice);
+        let Some(expected) = payload_ty else {
+            // Payload-free variants are values; this path is only reached if
+            // an invalid call slipped past the checker.
+            return format!("(({choice_c}){{ .loi_f_tag = {index}u }})");
         };
         let Some(arg) = args.first() else {
             return "/* missing choice payload */ 0".to_string();
         };
         let value = self.gen_coerced_expr(&arg.value, &expected);
         let payload_c = self.c_type(&expected);
-        let choice_c = self.c_interface(choice);
         let payload_field = self.c_choice_payload(variant);
         format!("(({choice_c}){{ {index}u, {{ .{payload_field} = ({payload_c})({value}) }} }})")
     }

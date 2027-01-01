@@ -158,32 +158,69 @@ let target = self.resolve_type(ty);
                 target
     }
 
+    /// Resolve `Choice.Variant` as a value reference. Returns `None` when the
+    /// name is not a choice; payload variants are only valid as constructors
+    /// (`Choice.Variant(value)`) or `is` operands, and payload-free variants
+    /// are values.
+    fn check_choice_variant_reference(
+        &mut self,
+        name: &str,
+        field: &str,
+        span: Span,
+    ) -> Option<Ty> {
+        let variant = self.choices.get(name)?.variants.get(field).cloned();
+        Some(match variant {
+            Some(variant) if variant.ty.is_none() => Ty::Choice(name.to_string()),
+            Some(_) => {
+                self.error(
+                    span,
+                    format!(
+                        "choice variant '{name}.{field}' must be constructed with a value: {name}.{field}(value)"
+                    ),
+                );
+                Ty::Error
+            }
+            None => {
+                self.error(span, format!("choice '{name}' has no variant '{field}'"));
+                Ty::Error
+            }
+        })
+    }
+
     pub(crate) fn check_member_expr(&mut self, base: &Expr, field: &str, expr: &Expr) -> Ty {
-// `Name.Variant` is a variant reference, not a field access.
-                // Marks use it as a value; choice variants are only valid as
-                // constructors (`Name.Variant(value)`) or `is` operands.
-                if let ExprKind::Ident(name) = &base.kind {
-                    if let Some(info) = self.marks.get(name) {
-                        if info.variants.contains_key(field) {
-                            return Ty::Mark(name.clone());
-                        }
-                        self.error(expr.span, format!("mark '{name}' has no variant '{field}'"));
-                        return Ty::Error;
-                    }
-                    if self.choices.contains_key(name) {
-                        self.error(
-                            expr.span,
-                            format!(
-                                "choice variant '{name}.{field}' must be constructed with a value: {name}.{field}(value)"
-                            ),
-                        );
-                        return Ty::Error;
-                    }
+        // `Name.Variant` is a variant reference, not a field access.
+        // Marks use it as a value; choice variants are only valid as
+        // constructors (`Name.Variant(value)`), payload-free values or `is`
+        // operands.
+        if let ExprKind::Ident(name) = &base.kind {
+            if let Some(info) = self.marks.get(name) {
+                if info.variants.contains_key(field) {
+                    return Ty::Mark(name.clone());
                 }
-                let base_ty = self.check_base_type(base);
-                let ty = self.member_type(&base_ty, field, expr.span);
-                self.check_place_state(expr, expr.span);
-                ty
+                self.error(expr.span, format!("mark '{name}' has no variant '{field}'"));
+                return Ty::Error;
+            }
+            if let Some(ty) = self.check_choice_variant_reference(name, field, expr.span) {
+                return ty;
+            }
+        }
+        // A generic choice reference that reached the checker without being
+        // rewritten still names a concrete instantiation when that choice
+        // already exists.
+        if let ExprKind::GenericType { name, type_args } = &base.kind {
+            let concrete = crate::monomorphize::instantiation_name(name, type_args);
+            if self.choices.contains_key(&concrete) {
+                if let Some(ty) =
+                    self.check_choice_variant_reference(&concrete, field, expr.span)
+                {
+                    return ty;
+                }
+            }
+        }
+        let base_ty = self.check_base_type(base);
+        let ty = self.member_type(&base_ty, field, expr.span);
+        self.check_place_state(expr, expr.span);
+        ty
     }
 
     pub(crate) fn check_index_expr(&mut self, base: &Expr, index: &Expr, expr: &Expr) -> Ty {
@@ -267,14 +304,21 @@ Some(var) => {
             self.fmt_direct_arg = false;
         }
         match &expr.kind {
-            ExprKind::GenericType { .. } => {
-                // TODO(generics): resolve `Name<T>.Variant` once the checker
-                // accepts instantiated generic choices and unit variants.
-                self.error(
-                    expr.span,
-                    "generic choice variant references are not supported yet",
-                );
-                Ty::Error
+            ExprKind::GenericType { name, type_args } => {
+                // The monomorphizer rewrites `Name<T>.Variant` to the concrete
+                // choice name. If one survives, accept it only when that
+                // instantiation exists; otherwise the program was not
+                // monomorphized.
+                let concrete = crate::monomorphize::instantiation_name(name, type_args);
+                if self.choices.contains_key(&concrete) {
+                    Ty::Choice(concrete)
+                } else {
+                    self.error(
+                        expr.span,
+                        format!("generic choice '{name}' was not monomorphized"),
+                    );
+                    Ty::Error
+                }
             }
             ExprKind::Int(_) => Ty::IntLiteral,
             ExprKind::Float(_) => Ty::FloatLiteral,

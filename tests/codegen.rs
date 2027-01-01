@@ -1076,6 +1076,20 @@ int main(void) {
 }
 
 #[test]
+fn compiled_payload_free_choice_variants_run() {
+    let source = "choice Color { Red, Blue }\n\nchoice Option<T> { Some: T, None }\n\nflow use\n    => i32\n{\n    a <- Color.Red\n    b <- Color.Blue\n    empty <- Option<i32>.None\n    full <- Option<i32>.Some(41)\n    if a is Color.Red {\n        if b is Color.Blue {\n            if a != b {\n                if empty is Option<i32>.None {\n                    if full is Option<i32>.Some {\n                        if full.Some == 41 {\n                            => 0\n                        }\n                    }\n                }\n            }\n        }\n    }\n    => 1\n}\n";
+    let c = generated(source);
+    assert_strict_c11("unit-choice", &c);
+    let harness = r#"
+int main(void) {
+    if (loi_fn_use() != 0) return 1;
+    return 0;
+}
+"#;
+    compile_and_run("unit-choice", &c, harness);
+}
+
+#[test]
 fn compiled_zeroed_lowers_to_zero_values() {
     let source = "shape Pair [\n    left: i32\n    right: i32\n]\n\nflow zero_pair\n    => Pair\n{\n    => zeroed<Pair>()\n}\n\nflow zero_len\n    => u64\n{\n    bytes <- zeroed<[u8]>()\n    => len(bytes)\n}\n";
     let c = generated(source);

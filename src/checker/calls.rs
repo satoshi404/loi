@@ -309,7 +309,13 @@ if name == "len" {
         }
 
         let ExprKind::Ident(name) = &callee.kind else {
-            self.error(callee.span, "only named functions can be called");
+            let ty = self.check_expr(callee);
+            if let Ty::Callback(sig) = ty {
+                return self.check_callback_call_args(&sig, args, span);
+            }
+            if !ty.is_error() {
+                self.error(callee.span, "only named functions can be called");
+            }
             for arg in args {
                 self.check_unmatched_arg(arg);
             }
@@ -351,6 +357,18 @@ if name == "len" {
         // library function is needed. The name is reserved (`SINTAXE.md`).
         if let Some(result) = self.check_special_call(name, callee, type_args, args, span, direct_fmt) {
             return result;
+        }
+
+        // A local or global of callback type is a callable value: the callee
+        // is the variable, not a flow name.
+        if self
+            .lookup(name)
+            .is_some_and(|var| matches!(var.ty, Ty::Callback(_)))
+        {
+            let ty = self.check_ident_expr(name, callee);
+            if let Ty::Callback(sig) = ty {
+                return self.check_callback_call_args(&sig, args, span);
+            }
         }
 
         self.check_ordinary_call(name, args, span, callee)
@@ -433,7 +451,7 @@ if name == "len" {
 match name {
             "addr_of" => {
                 let value = &args[0].value;
-                if !is_place(value) {
+                if !self.is_value_place(value) {
                     self.error(value.span, "addr_of expects a place expression");
                 }
                 let ty = self.check_expr(value).concretize();
@@ -694,7 +712,11 @@ match name {
                     Some(info) => info
                         .variants
                         .values()
-                        .any(|variant| self.type_contains_pointer_inner(&variant.ty, visited)),
+                        .any(|variant| {
+                            variant.ty.as_ref().is_some_and(|ty| {
+                                self.type_contains_pointer_inner(ty, visited)
+                            })
+                        }),
                     None => false,
                 }
             }

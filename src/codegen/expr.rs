@@ -409,11 +409,32 @@ impl<'a> Generator<'a> {
         Self::with_order(steps, code)
     }
 
+    /// Concrete choice name for a variant-reference base. The monomorphizer
+    /// normally rewrites `Name<T>.Variant` to an identifier; this also accepts
+    /// an unrewritten instantiated base.
+    fn choice_base_name(&self, base: &Expr) -> Option<String> {
+        match &base.kind {
+            ExprKind::Ident(name) if self.choices.contains_key(name) => Some(name.clone()),
+            ExprKind::GenericType { name, type_args } => {
+                let concrete = crate::monomorphize::instantiation_name(name, type_args);
+                self.choices.contains_key(&concrete).then_some(concrete)
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn gen_member_expr(&mut self, expr: &Expr, base: &Expr, field: &str) -> String {
         if let ExprKind::Ident(name) = &base.kind
             && self.marks.contains_key(name)
         {
             return self.c_mark_variant(name, field);
+        }
+        // `Choice.Variant` without a payload constructs the value directly.
+        if let Some(name) = self.choice_base_name(base)
+            && let Some((index, None)) = self.choice_variant_entry(&name, field)
+        {
+            let choice_c = self.c_interface(&name);
+            return format!("(({choice_c}){{ .loi_f_tag = {index}u }})");
         }
         let base_ty = self.ty_of(base);
         if field == "len" && matches!(base_ty, Ty::Slice(_)) {
@@ -532,10 +553,8 @@ impl<'a> Generator<'a> {
 
 pub(crate) fn gen_expr(builder: &mut IrBuilder, expr: &Expr) -> Result<Reg, CodegenError> {
     match &expr.kind {
-        ExprKind::GenericType { .. } => Err(CodegenError::new(
-            // TODO(generics): lower `Name<T>.Variant` and unit variants once
-            // the checker accepts them.
-            "generic choice variant references are not supported yet".to_string(),
+        ExprKind::GenericType { name, .. } => Err(CodegenError::new(
+            format!("generic choice '{name}' was not monomorphized"),
         )),
         ExprKind::Int(text) => {
             let digits = text.replace('_', "");

@@ -400,7 +400,10 @@ pub(crate) fn scan_call_expr_effects(
     scan: &mut FunctionScan,
     locals: &mut HashMap<String, Ty>,
 ) -> BTreeSet<ViewSource> {
-    let callee_name = if let ExprKind::Ident(name) = &callee.kind {
+    let callee_name = if let ExprKind::Ident(name) = &callee.kind
+        && !locals.contains_key(name)
+        && checker.lookup(name).is_none()
+    {
         Some(name.clone())
     } else {
         scan_expr_effects(checker, ctx, callee, depth, scan, locals);

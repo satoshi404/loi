@@ -393,18 +393,10 @@ impl Checker {
         callee: &str,
         param_index: usize,
     ) -> Ty {
-        // `Name.Variant` is a value (a mark variant or a choice constructor
-        // name), not an lvalue rooted at the type name. The checker's free
-        // `is_place` cannot see the mark table, so filter it here instead of
-        // misreporting "unknown variable 'Name'". The C11 backend applies the
-        // equivalent guard in `codegen.rs::is_place`.
-        if let ExprKind::Member { base, .. } = &value.kind
-            && let ExprKind::Ident(name) = &base.kind
-            && (self.marks.contains_key(name) || self.choices.contains_key(name))
-        {
-            return self.check_expr(value);
-        }
-        let info = if is_place(value) {
+        // `Name.Variant` is a value (a mark variant or a choice unit
+        // variant), not an lvalue rooted at the type name; `is_value_place`
+        // filters those qualifiers out.
+        let info = if self.is_value_place(value) {
             Some(self.lvalue_info(value))
         } else {
             None
@@ -599,7 +591,7 @@ impl Checker {
     }
 
     pub(crate) fn check_move(&mut self, value: &Expr) -> Ty {
-        if !is_place(value) {
+        if !self.is_value_place(value) {
             self.error(value.span, "move requires a variable, field or element");
             return Ty::Error;
         }

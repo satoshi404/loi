@@ -595,7 +595,7 @@ impl Checker {
                     }
                 }
                 if is_composite(&actual)
-                    && is_place(value)
+                    && self.is_value_place(value)
                     && let (Some(root), Some(path)) = (place_root(value), place_path(value))
                 {
                     let from_in = self

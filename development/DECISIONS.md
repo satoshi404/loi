@@ -8,11 +8,22 @@ in [`AGENTS.md`](../AGENTS.md), and the canonical surface lives in
 | Date | Decision | Status | Details |
 |------|----------|--------|---------|
 | 2026-12-28 | Pausar a evolução do backend LLVM: o C11 é o único backend em evolução até estar completo; depois o LLVM é elevado à paridade. | Active | [details](DECISIONS.md#llvm-paused) |
-| 2026-12-18 | Generic choices: parser and monomorphizer accept `choice Name<T>`; checker and codegen for unit variants and `Name<T>.Variant` are still open. | Active | [details](DECISIONS.md#generic-choices) |
+| 2027-01-01 | Payload-free choice variants are values (`Name.Variant`); generic choices with unit variants are checked and lowered by the C11 backend. | Active | [details](DECISIONS.md#unit-choice-variants) |
+| 2026-12-18 | Generic choices: parser and monomorphizer accept `choice Name<T>`; checker and codegen for unit variants and `Name<T>.Variant` are still open. | Superseded by [unit choice variants](DECISIONS.md#unit-choice-variants) | [details](DECISIONS.md#generic-choices) |
 | 2026-12-17 | Raw `ptr<T>` operations need `unsafe`/`protect`; no hidden runtime null, bounds or lifetime checks. | Active | [details](DECISIONS.md#raw-ptr) |
 | 2026-12-26 | Stdlib and bindings use `extern flow` + `ptr<T>`; `stdlib/ffi_wrap.c` is the single remaining manual C wrapper. | Active | [details](DECISIONS.md#zero-shim-ffi) |
 | 2026-12-05 | FASE 7 e FASE 8: `build::model` and `build::runner` drive `loi make`; legacy `BuildPlan` remains supported. | Active | [details](DECISIONS.md#build-model) |
 | 2026-12-28 | Current release and implementation status is the Fase 0 baseline recorded in `AGENTS.md` and `.opencode/skills/testar-sempre/SKILL.md`. | Active | [details](DECISIONS.md#baseline) |
+
+<a id="unit-choice-variants"></a>
+## Payload-free choice variants
+
+A choice variant without `: Type` carries only its tag. It is written
+`Name.Variant` as a value (not a call), tested with `is`, and cannot be read as
+a payload. Generic choices are monomorphized before checking, so
+`choice Option<T> { Some: T, None }` works with explicit type arguments. The
+LLVM backend reports these variants as unsupported until it reaches C11
+parity.
 
 <a id="llvm-paused"></a>
 ## Backend direction — C11 first, LLVM paused
@@ -27,9 +38,10 @@ twice.
 <a id="generic-choices"></a>
 ## Generic choices — stage 1
 
-The parser, AST, formatter and monomorphizer accept `choice Name<T>` with unit
-variants and explicit `Name<T>.Variant` references. The checker and codegen
-for those forms are the next steps.
+The parser, AST, formatter, monomorphizer, checker and C11 backend accept
+`choice Name<T>` with payload and payload-free variants and explicit
+`Name<T>.Variant` references. The LLVM backend follows only when LLVM parity
+resumes (`#llvm-paused`).
 
 <a id="raw-ptr"></a>
 ## Raw pointers

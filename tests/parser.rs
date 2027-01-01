@@ -577,6 +577,28 @@ fn if_header_does_not_swallow_the_block_as_a_literal() {
 }
 
 #[test]
+fn block_starting_with_typed_binding_is_not_a_shape_literal() {
+    let program = parse_source(
+        "flow f\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    if a != b {\n        x: i32 <- 3\n        => x\n    }\n    => 0\n}\n",
+    );
+    let flow = function(&program, "f");
+    let StmtKind::If { then_block, .. } = &flow.body.statements[0].kind else {
+        panic!("expected if statement");
+    };
+    assert!(matches!(then_block.statements[0].kind, StmtKind::Let { .. }));
+
+    // A real shape literal that starts with `field: value` still parses.
+    let program = parse_source(
+        "shape P { x: i32 }\nflow f\n    => i32\n{\n    p <- P { x: 1 }\n    => p.x\n}\n",
+    );
+    let flow = function(&program, "f");
+    let StmtKind::Let { value: Some(value), .. } = &flow.body.statements[0].kind else {
+        panic!("expected let with a shape literal");
+    };
+    assert!(matches!(kind(value), ExprKind::InterfaceLiteral { name, .. } if name == "P"));
+}
+
+#[test]
 fn parses_while_let_and_else_if() {
     let program = parse_source(
         "flow f {\n\

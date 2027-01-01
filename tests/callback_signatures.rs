@@ -311,6 +311,122 @@ fn typed_callbacks_header_exposes_every_typedef() {
 }
 
 #[test]
+fn callback_values_can_be_called_from_loi() {
+    let source = r#"
+flow inc
+    <- value: i32
+    => i32
+{
+    => value + 1
+}
+
+flow add
+    <- a: i32
+    <- b: i32
+    => i32
+{
+    => a + b
+}
+
+flow show
+    <- value: i32
+{
+    print_int(value)
+}
+
+shape Step {
+    op: callback(i32) => i32
+}
+
+open flow main
+    => i32
+{
+    f <- callback(inc)
+    g <- callback(add)
+    notify <- callback(show)
+    mut total: i32 <- f(41)
+    total = total + g(1, 2)
+    s <- Step { op: callback(inc) }
+    total = total + s.op(1)
+    notify(7)
+    => total
+}
+"#;
+    assert_clean(source);
+    let tokens = tokenize(source, "<test>").expect("source should lex");
+    let program = parse(tokens).expect("source should parse");
+    let c = generate_c(&program, None).expect("source should generate C");
+    let dir = std::env::temp_dir()
+        .join("opencode")
+        .join(format!("loi-callback-calls-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("test directory should be creatable");
+    let generated_path = dir.join("generated.c");
+    let binary = dir.join("program");
+    std::fs::write(&generated_path, &c).expect("generated C should be writable");
+    let output = std::process::Command::new("cc")
+        .arg("-std=c11")
+        .arg("-Wall")
+        .arg("-Wextra")
+        .arg(&generated_path)
+        .arg("-lm")
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("cc should run");
+    assert!(
+        output.status.success(),
+        "callback call program should compile: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let run = std::process::Command::new(&binary)
+        .output()
+        .expect("program should run");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(run.status.code(), Some(47));
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "7");
+}
+
+#[test]
+fn callback_call_rejects_wrong_argument_type_and_direction() {
+    assert_message(
+        r#"flow inc
+    <- value: i32
+    => i32
+{
+    => value + 1
+}
+
+flow main
+    => i32
+{
+    f <- callback(inc)
+    => f(true)
+}
+"#,
+        "argument 'arg0' has type bool, expected i32",
+    );
+    assert_message(
+        r#"flow inc
+    <- value: i32
+    => i32
+{
+    => value + 1
+}
+
+flow main
+    => i32
+{
+    f <- callback(inc)
+    mut out: i32 <- 0
+    => f(-> out)
+}
+"#,
+        "argument 'arg0' expects direction '<-', found '->'",
+    );
+}
+
+#[test]
 fn typed_callbacks_are_copyable_but_not_comparable() {
     assert_message(
         r#"flow add

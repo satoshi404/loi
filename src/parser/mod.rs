@@ -2202,7 +2202,8 @@ impl Parser {
     ///
     /// A field initializer `ident:` at depth 1 is a strong signal. Empty `{}`
     /// is treated as a shape literal only for uppercase/type-like names to avoid
-    /// eating `if cond {}` blocks.
+    /// eating `if cond {}` blocks. A block that starts with a typed binding
+    /// (`x: T <- ...`) is not a shape literal; see `binding_after_colon`.
     fn brace_looks_like_shape_literal(&self, name: &str) -> bool {
         if !self.at(TokenKind::LBrace) {
             return false;
@@ -2242,10 +2243,41 @@ impl Parser {
                     while matches!(self.tokens.get(j).map(|t| t.kind), Some(TokenKind::Newline)) {
                         j += 1;
                     }
-                    return matches!(self.tokens.get(j).map(|t| t.kind), Some(TokenKind::Colon));
+                    if !matches!(self.tokens.get(j).map(|t| t.kind), Some(TokenKind::Colon)) {
+                        return false;
+                    }
+                    return !self.binding_after_colon(j + 1);
                 }
                 _ if depth == 1 && saw_open => return false,
                 TokenKind::Eof => return false,
+                _ => {}
+            }
+            index += 1;
+        }
+        false
+    }
+
+    /// Whether the tokens after a `name: Type` prefix end in a binding arrow
+    /// (`<-`) before the field or line ends. A typed binding starts with the
+    /// same `ident:` shape as a shape-literal field, but the arrow separates
+    /// them. Angle brackets stay at depth 0 because generic type arguments are
+    /// not delimited here.
+    fn binding_after_colon(&self, start: usize) -> bool {
+        let mut depth = 0usize;
+        let mut index = start;
+        while let Some(token) = self.tokens.get(index) {
+            match token.kind {
+                TokenKind::LBracket | TokenKind::LBrace | TokenKind::LParen => depth += 1,
+                TokenKind::RBracket | TokenKind::RBrace | TokenKind::RParen => {
+                    if depth == 0 {
+                        return false;
+                    }
+                    depth -= 1;
+                }
+                TokenKind::ArrowIn if depth == 0 => return true,
+                TokenKind::Newline | TokenKind::Comma | TokenKind::Eof if depth == 0 => {
+                    return false;
+                }
                 _ => {}
             }
             index += 1;
