@@ -187,9 +187,10 @@ open flow main
 }
 ```
 
-A `choice` payload must be a scalar, a `mark` or a slice-free shape; slices are
-rejected because the C union would not be safe, and reading the wrong payload traps
-at runtime. Rules: [§3](SINTAXE.md#3-declared-data-types).
+A `choice` payload may be a scalar, a `mark`, a `callback`, a slice, a fixed
+array or a shape of those; nested choices, `cstr` and opaque handles are
+rejected, and reading the wrong payload traps at runtime. Rules:
+[§3](SINTAXE.md#3-declared-data-types).
 
 #### Borrowed views
 
@@ -292,13 +293,13 @@ Browser demos ship as WebAssembly builds: [`website/web/sound_synth.html`](websi
 | `--backend` | Output | Notes |
 |---|---|---|
 | `c` (default) | C11 | Reference backend, active evolution path and semantic oracle; compiled with `$CC` or `cc`. |
-| `llvm` | LLVM IR | Compiled by `clang` (or `$CC`) with `-x ir`. Evolution is paused until C11 is complete; existing tests stay green. Multi-file builds work for executables but reject `--emit-c`, `--emit-h`, `--emit-ir`, `--emit-llvm-ir`, `--arena-size`, `--source-map` and `--auto-c-source`. |
+| `llvm` | LLVM IR | Compiled by `clang` (or `$CC`) with `-x ir`. LLVM parity advances in explicit phases; existing tests stay green. Multi-file builds work for executables but reject `--emit-c`, `--emit-h`, `--emit-ir`, `--emit-llvm-ir`, `--arena-size`, `--source-map` and `--auto-c-source`. |
 | `tcc` | C11 | Compiles the C11 output with `tcc`; falls back to the C path with a warning when `tcc` is missing. |
 | `auto` | — | Times the available backends, picks the fastest and caches the choice per source, profile and toolchain in `.loi/backend-cache`. |
 
-The C11 backend is the only backend under active development. `--emit-asm` is
-disabled: the x86-64 assembly backend is an unfinished draft and the CLI rejects
-the flag.
+C11 remains the semantic oracle while LLVM parity advances in explicit phases.
+`--emit-asm` is disabled: the x86-64 assembly backend is an unfinished draft
+and the CLI rejects the flag.
 
 ## Performance
 
@@ -344,14 +345,17 @@ better; `str_map` is the one benchmark where Loi wins.
 Loi runs the programs in `examples/` and its own standard library, and is still under
 active development. Current version: `2.1.0`.
 
-- **Backends.** C11 is the reference backend and the active evolution path. LLVM
-  evolution is paused until C11 is complete. The draft x86-64 assembly backend is
-  disabled (`--emit-asm`).
-- **Generic choices.** `choice Name<T>` works in the parser, monomorphizer,
-  checker and C11 backend: payload and payload-free variants, explicit
-  `Name<T>.Variant` references, construction, `is` and payload reads. LLVM
-  parity is paused with the rest of the LLVM backend.
-- **Choice payloads.** Payloads must be scalars, marks or slice-free shapes.
+- **Backends.** C11 is the reference backend and the semantic oracle. LLVM
+  parity advances in explicit phases; async/await, payload-free and payload
+  choice variants, generic choices, callbacks with slices, user variadics and
+  first-class fixed arrays are implemented in both backends. The draft x86-64
+  assembly backend is disabled (`--emit-asm`).
+- **Generic choices.** Parser, monomorphizer, checker and both C11 and LLVM
+  codegen accept `choice Name<T>`, payload-free and payload variants and
+  explicit `Name<T>.Variant` references.
+- **Choice payloads.** Payloads may be scalars, marks, callbacks, slices, fixed
+  arrays and shapes of those (including shapes containing them); nested choices,
+  `cstr` and opaque handles are rejected.
 - **FFI and stdlib.** The standard library uses `extern flow` to call libc.
   `stdlib/ffi_wrap.c` is the single remaining manual C wrapper; modules that need
   it require `--c-source stdlib/ffi_wrap.c`. Some `examples/` that use vendor
@@ -361,10 +365,11 @@ active development. Current version: `2.1.0`.
   (`build::model`, `build::runner`, `build::graph`, `build::cache`, `build::exec`,
   `build::config`); `loi make` uses it and the legacy `BuildPlan` stays supported.
 - **Threads and concurrency.** `stdlib/concurrency.loi` provides threads and
-  mutexes over `ffi_wrap.c`; language-level async is still absent.
-- **Fixed-size arrays and slices.** Values and slices work in the C11 backend;
-  callbacks with slices and first-class arrays remain open in parts of the
-  toolchain.
+  mutexes over `ffi_wrap.c`; language-level async/await is implemented in both
+  C11 and LLVM.
+- **Fixed-size arrays and slices.** Fixed arrays and slices are first-class in
+  both backends, including callback signatures with slices and shape slice
+  elements with array or callback fields.
 - **Feedbacks and known defects.** The Fase 0 baseline records 23 failing test
   suites and `cargo fmt --check` failing in `src/imports.rs`. These are
   pre-existing and are tracked for the reconstruction work.

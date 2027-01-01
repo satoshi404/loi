@@ -159,6 +159,7 @@ fn optimize_stmt(evaluator: &mut ConstEvaluator<'_>, stmt: &mut Stmt, return_ty:
 fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: Option<&Ty>) {
     match &mut expr.kind {
         ExprKind::GenericType { .. } => {}
+        ExprKind::Await(inner) => optimize_expr(evaluator, inner, None),
         ExprKind::Unary { op, operand } => {
             let operand_expected = match op {
                 UnaryOp::Neg | UnaryOp::BitNot => expected.cloned(),
@@ -179,20 +180,12 @@ fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: 
             let (left_expected, right_expected) = binary_operand_expected(*op, expected);
             optimize_expr(evaluator, left, left_expected.as_ref());
             optimize_expr(evaluator, right, right_expected.as_ref());
-            if let Ok(value) = evaluator.eval_expr(expr, expected) {
-                if let Ok(kind) = const_eval::const_to_expr(value, expr.span) {
-                    expr.kind = kind;
-                }
-            }
+            fold_expr(evaluator, expr, expected);
         }
         ExprKind::Cast { expr: inner, ty } => {
             let target = evaluator.resolve_type(ty);
             optimize_expr(evaluator, inner, target.as_ref());
-            if let Ok(value) = evaluator.eval_expr(expr, expected) {
-                if let Ok(kind) = const_eval::const_to_expr(value, expr.span) {
-                    expr.kind = kind;
-                }
-            }
+            fold_expr(evaluator, expr, expected);
         }
         ExprKind::Call { callee, args, .. } => {
             optimize_expr(evaluator, callee, None);
@@ -213,11 +206,7 @@ fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: 
                     .and_then(|ty| ty.as_ref());
                 optimize_expr(evaluator, &mut arg.value, arg_expected);
             }
-            if let Ok(value) = evaluator.eval_expr(expr, expected) {
-                if let Ok(kind) = const_eval::const_to_expr(value, expr.span) {
-                    expr.kind = kind;
-                }
-            }
+            fold_expr(evaluator, expr, expected);
         }
         ExprKind::SliceLiteral {
             element_type,
@@ -233,22 +222,14 @@ fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: 
             for element_expr in elements {
                 optimize_expr(evaluator, element_expr, element.as_ref());
             }
-            if let Ok(value) = evaluator.eval_expr(expr, expected) {
-                if let Ok(kind) = const_eval::const_to_expr(value, expr.span) {
-                    expr.kind = kind;
-                }
-            }
+            fold_expr(evaluator, expr, expected);
         }
         ExprKind::InterfaceLiteral { fields, .. } => {
             // Field types are not resolved here; leave them to the evaluator.
             for field in fields {
                 optimize_expr(evaluator, &mut field.value, None);
             }
-            if let Ok(value) = evaluator.eval_expr(expr, expected) {
-                if let Ok(kind) = const_eval::const_to_expr(value, expr.span) {
-                    expr.kind = kind;
-                }
-            }
+            fold_expr(evaluator, expr, expected);
         }
         ExprKind::Alloc { target, count, .. } => {
             optimize_expr(evaluator, target, None);
@@ -256,19 +237,11 @@ fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: 
         }
         ExprKind::Move(inner) | ExprKind::Copy(inner) | ExprKind::Comptime(inner) => {
             optimize_expr(evaluator, inner, expected);
-            if let Ok(value) = evaluator.eval_expr(expr, expected) {
-                if let Ok(kind) = const_eval::const_to_expr(value, expr.span) {
-                    expr.kind = kind;
-                }
-            }
+            fold_expr(evaluator, expr, expected);
         }
         ExprKind::Unquote(inner) => {
             optimize_expr(evaluator, inner, None);
-            if let Ok(value) = evaluator.eval_expr(expr, expected) {
-                if let Ok(kind) = const_eval::const_to_expr(value, expr.span) {
-                    expr.kind = kind;
-                }
-            }
+            fold_expr(evaluator, expr, expected);
         }
         ExprKind::Member { base, .. } => {
             optimize_expr(evaluator, base, None);
@@ -297,6 +270,14 @@ fn optimize_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: 
         | ExprKind::Char(_)
         | ExprKind::String(_)
         | ExprKind::Ident(_) => {}
+    }
+}
+
+fn fold_expr(evaluator: &mut ConstEvaluator<'_>, expr: &mut Expr, expected: Option<&Ty>) {
+    if let Ok(value) = evaluator.eval_expr(expr, expected)
+        && let Ok(kind) = const_eval::const_to_expr(value, expr.span)
+    {
+        expr.kind = kind;
     }
 }
 

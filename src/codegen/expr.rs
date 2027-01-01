@@ -543,6 +543,16 @@ impl<'a> Generator<'a> {
                 Some(value) => self.const_value_code(&value),
                 None => self.gen_expr(inner),
             },
+            ExprKind::Await(inner) => {
+                let task_ty = self.ty_of(inner);
+                let Ty::Task(result) = task_ty else {
+                    return "/* await of non-task */ 0".to_string();
+                };
+                let helper = self.ensure_await_helper(&result);
+                let (steps, value) = self.ordered_expr(inner, None, false);
+                let code = format!("{helper}({value})");
+                Self::with_order(steps, code)
+            }
             ExprKind::Quote(_) | ExprKind::Unquote(_) => {
                 unreachable!("quote/unquote must be expanded before codegen")
             }
@@ -624,6 +634,9 @@ pub(crate) fn gen_expr(builder: &mut IrBuilder, expr: &Expr) -> Result<Reg, Code
         ExprKind::Member { base, field: _ } => gen_ir_member(builder, base),
         ExprKind::Index { base, index } => gen_ir_index(builder, base, index),
         ExprKind::Comptime(inner) => gen_expr(builder, inner),
+        ExprKind::Await(_) => Err(CodegenError::new(
+            "async/await is not supported by the draft IR backend".to_string(),
+        )),
         ExprKind::ArrayLiteral { kind, .. } => gen_ir_array_literal(builder, kind),
         ExprKind::Quote(_) | ExprKind::Unquote(_) => Err(CodegenError::new(
             "quote/unquote must be expanded before IR generation".to_string(),

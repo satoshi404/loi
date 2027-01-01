@@ -176,9 +176,7 @@ impl<'a> Emitter<'a> {
             .ok_or_else(|| format!("LLVM backend: choice '{choice}' has no variant '{variant}'"))?;
         let layout = self.choice_layout(choice)?;
         let Some(payload_ast) = &entry.ty else {
-            return Err(format!(
-                "LLVM backend: payload-free choice variant '{choice}.{variant}' is not supported yet"
-            ));
+            return self.choice_unit_value(choice, entry.index);
         };
         let payload_ty = self.ast_type(payload_ast)?;
         let payload_word = match (&**payload, &payload_ty) {

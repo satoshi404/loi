@@ -47,6 +47,20 @@ impl Checker {
                     None => false,
                 }
             }
+            Ty::Choice(name) => {
+                if !visited.insert(name.clone()) {
+                    return false;
+                }
+                match self.choices.get(name) {
+                    Some(info) => info.variants.values().any(|variant| {
+                        variant
+                            .ty
+                            .as_ref()
+                            .is_some_and(|ty| self.type_contains_slice_inner(ty, visited))
+                    }),
+                    None => false,
+                }
+            }
             _ => false,
         }
     }

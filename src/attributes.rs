@@ -495,39 +495,7 @@ pub fn validate(attrs: &[Attribute], target: AttrTarget) -> Vec<AttrIssue> {
                     "'@export_name' expects exactly one string",
                 )),
             },
-            "calling_convention" => match single_string(attr) {
-                Some(name) => {
-                    match Cc::parse(&name) {
-                        None => issues.push(AttrIssue::with_help(
-                            attr.span,
-                            format!("unknown calling convention \"{name}\""),
-                            "valid conventions: \"C\", \"system\", \"stdcall\"",
-                        )),
-                        Some(Cc::Stdcall) => {
-                            // stdcall is a Win32 x86 API convention. On x86_64
-                            // Windows the ABI is identical to the default C
-                            // convention, so we accept it as a no-op to make Win32
-                            // bindings portable. On real 32-bit x86 Windows targets
-                            // it is meaningful. Other targets reject it.
-                            let t = active_cfg().target.clone();
-                            let supported = matches!(t.arch.as_str(), "x86" | "i686" | "i386")
-                                || (t.os == "windows" && t.arch == "x86_64");
-                            if !supported {
-                                issues.push(AttrIssue::with_help(
-                                    attr.span,
-                                    format!("'@calling_convention(\"stdcall\")' is not supported on target '{}'", if t.triple.is_empty() { t.arch.clone() } else { t.triple.clone() }),
-                                    "use \"C\" or \"system\"; stdcall is only valid on Windows x86/x86_64 targets",
-                                ));
-                            }
-                        }
-                        Some(_) => {}
-                    }
-                }
-                None => issues.push(AttrIssue::new(
-                    attr.span,
-                    "'@calling_convention' expects exactly one string",
-                )),
-            },
+            "calling_convention" => validate_calling_convention(attr, &mut issues),
             "entry" => {
                 let kind = attr.positional().and_then(|value| match value {
                     AttributeValue::String(text) | AttributeValue::Identifier(text) => {
@@ -572,6 +540,39 @@ pub fn validate(attrs: &[Attribute], target: AttrTarget) -> Vec<AttrIssue> {
     }
 
     issues
+}
+
+fn validate_calling_convention(attr: &Attribute, issues: &mut Vec<AttrIssue>) {
+    let Some(name) = single_string(attr) else {
+        issues.push(AttrIssue::new(
+            attr.span,
+            "'@calling_convention' expects exactly one string",
+        ));
+        return;
+    };
+    match Cc::parse(&name) {
+        None => issues.push(AttrIssue::with_help(
+            attr.span,
+            format!("unknown calling convention \"{name}\""),
+            "valid conventions: \"C\", \"system\", \"stdcall\"",
+        )),
+        Some(Cc::Stdcall) => {
+            // stdcall is a Win32 x86 API convention. On x86_64 Windows the ABI
+            // is identical to the default C convention, so we accept it as a
+            // no-op to make Win32 bindings portable. Other targets reject it.
+            let t = active_cfg().target.clone();
+            let supported = matches!(t.arch.as_str(), "x86" | "i686" | "i386")
+                || (t.os == "windows" && t.arch == "x86_64");
+            if !supported {
+                issues.push(AttrIssue::with_help(
+                    attr.span,
+                    format!("'@calling_convention(\"stdcall\")' is not supported on target '{}'", if t.triple.is_empty() { t.arch.clone() } else { t.triple.clone() }),
+                    "use \"C\" or \"system\"; stdcall is only valid on Windows x86/x86_64 targets",
+                ));
+            }
+        }
+        Some(_) => {}
+    }
 }
 
 fn no_args(attr: &Attribute, issues: &mut Vec<AttrIssue>) {
@@ -945,6 +946,7 @@ impl UsageScan<'_> {
     fn expr(&mut self, expr: &Expr) {
         match &expr.kind {
             ExprKind::GenericType { .. } => {}
+            ExprKind::Await(inner) => self.expr(inner),
             ExprKind::Call { callee, args, .. } => {
                 self.check_call(callee, expr.span);
                 self.expr(callee);

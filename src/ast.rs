@@ -480,24 +480,9 @@ fn expr_eq_ignoring_spans(left: &Expr, right: &Expr) -> bool {
             },
         ) => expr_eq_ignoring_spans(left_expr, right_expr) && left_ty == right_ty,
         (
-            ExprKind::Call {
-                callee: left_callee,
-                type_args: left_types,
-                args: left_args,
-            },
-            ExprKind::Call {
-                callee: right_callee,
-                type_args: right_types,
-                args: right_args,
-            },
-        ) => {
-            left_types == right_types
-                && left_args.len() == right_args.len()
-                && expr_eq_ignoring_spans(left_callee, right_callee)
-                && left_args.iter().zip(right_args.iter()).all(|(a, b)| {
-                    a.direction == b.direction && expr_eq_ignoring_spans(&a.value, &b.value)
-                })
-        }
+            ExprKind::Call { callee: lc, type_args: lt, args: la },
+            ExprKind::Call { callee: rc, type_args: rt, args: ra },
+        ) => call_eq_ignoring_spans(lc, lt, la, rc, rt, ra),
         (
             ExprKind::Member {
                 base: left_base,
@@ -518,6 +503,7 @@ fn expr_eq_ignoring_spans(left: &Expr, right: &Expr) -> bool {
                 type_args: right_args,
             },
         ) => left_name == right_name && left_args == right_args,
+        (ExprKind::Await(left), ExprKind::Await(right)) => expr_eq_ignoring_spans(left, right),
         (
             ExprKind::Index {
                 base: left_base,
@@ -536,6 +522,23 @@ fn expr_eq_ignoring_spans(left: &Expr, right: &Expr) -> bool {
         }
         _ => false,
     }
+}
+
+fn call_eq_ignoring_spans(
+    lc: &Expr,
+    lt: &[Type],
+    la: &[CallArg],
+    rc: &Expr,
+    rt: &[Type],
+    ra: &[CallArg],
+) -> bool {
+    lt == rt
+        && la.len() == ra.len()
+        && expr_eq_ignoring_spans(lc, rc)
+        && la
+            .iter()
+            .zip(ra.iter())
+            .all(|(a, b)| a.direction == b.direction && expr_eq_ignoring_spans(&a.value, &b.value))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -657,6 +660,9 @@ pub struct FunctionDecl {
     pub protect: bool,
     /// True for `unsafe flow`: requires explicit unsafe block at call site.
     pub unsafe_: bool,
+    /// True for `async flow`: calls return `Task<T>` and run on a thread.
+    #[serde(default)]
+    pub async_: bool,
     /// True for `alloc flow`: allocates memory (legacy, implied by protect).
     pub allocates: bool,
     pub params: Vec<Param>,
@@ -942,6 +948,8 @@ pub enum ExprKind {
     Quote(Block),
     /// `unquote(expr)`: splice a comptime value into an enclosing `quote`.
     Unquote(Box<Expr>),
+    /// `await expr`: wait for a `Task<T>` and produce its result `T`.
+    Await(Box<Expr>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

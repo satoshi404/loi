@@ -1,7 +1,7 @@
 //! Concurrency primitives backed by `stdlib/ffi_wrap.c`.
 //!
-//! TODO(concurrency): language-level async is not implemented; this module
-//! only wraps threads and mutexes.
+//! Language-level `async flow` and `await` are built into the language; this
+//! module adds explicit thread and mutex wrappers.
 //!
 //! Provides thread spawning and mutex-based synchronization. Threads run a
 //! Loi flow of type `fn(i32) => i32`, taking an integer argument and

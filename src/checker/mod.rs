@@ -14,6 +14,7 @@
 //! analysis, including taint propagation through consumed `inout` arguments.
 
 mod api;
+mod async_signatures;
 mod attributes;
 mod call_checks;
 mod literals;
@@ -79,7 +80,7 @@ pub(crate) struct ChoiceInfo {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ChoiceVariantInfo {
-    /// `None` for a payload-free unit variant such as `Option.None`.
+    /// Payload type; `None` for a payload-free variant such as `Nil`.
     ty: Option<Ty>,
 }
 
@@ -100,6 +101,7 @@ pub(crate) struct FunctionSig {
     span: Span,
     params: Vec<ParamSig>,
     return_type: Ty,
+    async_: bool,
     external: bool,
     io: bool,
     allocates: bool,

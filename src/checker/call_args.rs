@@ -144,15 +144,19 @@ impl Checker {
             return Ty::Error;
         };
 
-        let Some(payload_ty) = variant.ty.clone() else {
-            self.error(
-                span,
-                format!(
-                    "choice variant '{choice_name}.{variant_name}' has no payload; write '{choice_name}.{variant_name}' as a value"
-                ),
-            );
-            for arg in args {
-                self.check_unmatched_arg(arg);
+        let Some(expected) = variant.ty.clone() else {
+            if !args.is_empty() {
+                self.error(
+                    span,
+                    format!(
+                        "choice variant '{choice_name}.{variant_name}' takes no value, found {}",
+                        args.len()
+                    ),
+                );
+                for arg in args {
+                    self.check_unmatched_arg(arg);
+                }
+            }
             }
             return Ty::Choice(choice_name.to_string());
         };
@@ -179,15 +183,15 @@ impl Checker {
             );
         }
         let actual = self.check_expr(&arg.value);
-        if !self.assignable_expr(&payload_ty, &actual, &arg.value) {
+        if !self.assignable_expr(&expected, &actual, &arg.value) {
             self.error(
                 arg.value.span,
                 format!(
-                    "argument of '{choice_name}.{variant_name}' has type {actual}, expected {payload_ty}"
+                    "argument of '{choice_name}.{variant_name}' has type {actual}, expected {expected}"
                 ),
             );
         }
-        self.check_literal_range(&arg.value, &payload_ty);
+        self.check_literal_range(&arg.value, &expected);
         Ty::Choice(choice_name.to_string())
     }
 }

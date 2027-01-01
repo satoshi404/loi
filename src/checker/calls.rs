@@ -85,7 +85,11 @@ let variadic_index = signature.params.iter().position(|param| param.variadic);
         self.propagate_call_regions(name, args, &fixed_signature, &out_targets);
         self.propagate_call_views(name, args, &out_targets);
 
-        signature.return_type.clone()
+        if signature.async_ {
+            Ty::Task(Box::new(signature.return_type.clone()))
+        } else {
+            signature.return_type.clone()
+        }
     }
 
     pub(crate) fn check_ordinary_call(
@@ -510,47 +514,51 @@ match name {
                 }
                 Ty::Bool
             }
-            "ptr_null" => {
-                if type_args.len() != 1 {
-                    self.error(
-                        span,
-                        format!(
-                            "ptr_null expects 1 type argument, found {}",
-                            type_args.len()
-                        ),
-                    );
-                    return Ty::Error;
-                }
-                let inner = self.resolve_type(&type_args[0]);
-                self.check_pointer_target(&inner, type_args[0].span());
-                Ty::Ptr(Box::new(inner))
-            }
-            "ptr_cast" => {
-                // ptr_cast<T>(p): reinterpret a raw pointer as ptr<T>. This is an
-                // unsafe memory operation (the resulting pointer can be misused).
-                if type_args.len() != 1 {
-                    self.error(
-                        span,
-                        format!(
-                            "ptr_cast expects 1 type argument, found {}",
-                            type_args.len()
-                        ),
-                    );
-                    return Ty::Error;
-                }
-                let source = self.check_expr(&args[0].value);
-                if !matches!(source, Ty::Ptr(_) | Ty::Error) {
-                    self.error(
-                        args[0].value.span,
-                        format!("ptr_cast expects a pointer, found {source}"),
-                    );
-                }
-                let inner = self.resolve_type(&type_args[0]);
-                self.check_pointer_target(&inner, type_args[0].span());
-                Ty::Ptr(Box::new(inner))
-            }
+            "ptr_null" => self.check_ptr_null_call(type_args, span),
+            "ptr_cast" => self.check_ptr_cast_call(type_args, args, span),
             _ => unreachable!("checked by the caller"),
         }
+    }
+
+    fn check_ptr_null_call(&mut self, type_args: &[Type], span: Span) -> Ty {
+        if type_args.len() != 1 {
+            self.error(
+                span,
+                format!(
+                    "ptr_null expects 1 type argument, found {}",
+                    type_args.len()
+                ),
+            );
+            return Ty::Error;
+        }
+        let inner = self.resolve_type(&type_args[0]);
+        self.check_pointer_target(&inner, type_args[0].span());
+        Ty::Ptr(Box::new(inner))
+    }
+
+    fn check_ptr_cast_call(&mut self, type_args: &[Type], args: &[CallArg], span: Span) -> Ty {
+        // ptr_cast<T>(p): reinterpret a raw pointer as ptr<T>. This is an
+        // unsafe memory operation (the resulting pointer can be misused).
+        if type_args.len() != 1 {
+            self.error(
+                span,
+                format!(
+                    "ptr_cast expects 1 type argument, found {}",
+                    type_args.len()
+                ),
+            );
+            return Ty::Error;
+        }
+        let source = self.check_expr(&args[0].value);
+        if !matches!(source, Ty::Ptr(_) | Ty::Error) {
+            self.error(
+                args[0].value.span,
+                format!("ptr_cast expects a pointer, found {source}"),
+            );
+        }
+        let inner = self.resolve_type(&type_args[0]);
+        self.check_pointer_target(&inner, type_args[0].span());
+        Ty::Ptr(Box::new(inner))
     }
 
     /// `sizeof<T>()` / `alignof<T>()` return the C layout size/alignment as u64.
@@ -712,11 +720,8 @@ match name {
                     Some(info) => info
                         .variants
                         .values()
-                        .any(|variant| {
-                            variant.ty.as_ref().is_some_and(|ty| {
-                                self.type_contains_pointer_inner(ty, visited)
-                            })
-                        }),
+.filter_map(|variant| variant.ty.as_ref())
+                        .any(|ty| self.type_contains_pointer_inner(ty, visited)),
                     None => false,
                 }
             }

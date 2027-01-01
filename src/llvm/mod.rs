@@ -3,12 +3,13 @@
 //! This is deliberately separate from `ir.rs`, whose textual output is an
 //! early draft and not valid LLVM IR. The emitter works from the checked,
 //! monomorphized AST and produces textual IR with opaque pointers so it can be
-//! compiled directly by `clang -x ir`. C11 is the active backend and reference;
-//! LLVM evolution is paused until C11 is complete.
+//! compiled directly by `clang -x ir`. C11 is the reference backend and
+//! semantic oracle; LLVM parity advances in explicit phases.
 //!
-//! TODO(backend): after C11 is complete, bring LLVM to parity (generic choices,
-//! user variadics, callbacks with slices and first-class arrays). Unsupported
-//! features are rejected with a diagnostic, never lowered incorrectly.
+//! User variadics and first-class fixed arrays are implemented in both
+//! backends, including shape slice elements with array and callback fields.
+//! TODO(backend): review the remaining C11 parity edges. Unsupported features
+//! are rejected with a diagnostic, never lowered incorrectly.
 //!
 //! Slices use the C ABI layout `{ ptr, size_t }` (`void* data`, `size_t len`) and
 //! the same runtime contract as the C11 backend: a bump arena whose offset is
@@ -36,6 +37,7 @@ mod utils;
 mod expr_helpers;
 mod cmp;
 mod abi;
+mod async_helpers;
 mod clone;
 mod type_helpers;
 mod globals;

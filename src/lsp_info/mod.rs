@@ -625,6 +625,8 @@ fn document_symbol_json(tokens: &[Token]) -> String {
 fn semantic_token_type(kind: TokenKind, tokens: &[Token], index: usize) -> Option<u32> {
     match kind {
         TokenKind::Flow
+        | TokenKind::Async
+        | TokenKind::Await
         | TokenKind::Shape
         | TokenKind::Mark
         | TokenKind::Choice

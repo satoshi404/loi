@@ -344,6 +344,7 @@ impl Resolver<'_> {
                 let resolved = self.name(name, expr.span);
                 *name = resolved;
             }
+            ExprKind::Await(inner) => self.expr(inner),
             ExprKind::GenericType { name, type_args } => {
                 for ty in type_args {
                     self.ty(ty);

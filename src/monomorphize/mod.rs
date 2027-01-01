@@ -393,6 +393,7 @@ impl<'a> Monomorphizer<'a> {
             | ExprKind::Char(_)
             | ExprKind::String(_)
             | ExprKind::Ident(_) => {}
+            ExprKind::Await(inner) => self.rewrite_expr(inner, mapping),
             ExprKind::SliceLiteral {
                 element_type,
                 elements,
@@ -509,10 +510,9 @@ impl<'a> Monomorphizer<'a> {
                 self.rewrite_expr(count, mapping);
             }
             ExprKind::Move(value) | ExprKind::Copy(value) | ExprKind::Comptime(value) => {
-                self.rewrite_expr(value, mapping);
+                self.rewrite_expr(value, mapping)
             }
             ExprKind::Member { base, .. } => self.rewrite_expr(base, mapping),
-            // `GenericType` is handled before the match above.
             ExprKind::GenericType { .. } => {}
             ExprKind::Index { base, index } => {
                 self.rewrite_expr(base, mapping);

@@ -61,6 +61,7 @@ struct EffectModifiers {
     allocates: bool,
     protect: bool,
     unsafe_: bool,
+    async_: bool,
 }
 
 impl Parser {
@@ -250,6 +251,7 @@ impl Parser {
 
     fn has_effect_modifier(&self) -> bool {
         self.at(TokenKind::Comptime)
+            || self.at(TokenKind::Async)
             || self.at(TokenKind::Pure)
             || self.at(TokenKind::Io)
             || self.at(TokenKind::Alloc)
@@ -269,6 +271,7 @@ impl Parser {
             let token = self.current().clone();
             match token.kind {
                 TokenKind::Comptime => self.mark_comptime(&token, &mut modifiers)?,
+                TokenKind::Async => self.mark_effect(&token, &mut modifiers.async_, "async")?,
                 TokenKind::Pure => self.mark_effect(&token, &mut modifiers.pure, "pure")?,
                 TokenKind::Io => self.mark_effect(&token, &mut modifiers.io, "io")?,
                 TokenKind::Alloc => self.mark_effect(&token, &mut modifiers.allocates, "alloc")?,
@@ -288,6 +291,8 @@ impl Parser {
                 Some("protect")
             } else if modifiers.unsafe_ {
                 Some("unsafe")
+            } else if modifiers.async_ {
+                Some("async")
             } else {
                 None
             };
@@ -365,6 +370,7 @@ impl Parser {
         decl.allocates = modifiers.allocates;
         decl.protect = modifiers.protect;
         decl.unsafe_ = modifiers.unsafe_;
+        decl.async_ = modifiers.async_;
     }
 
     fn parse_declaration_item(
@@ -793,6 +799,7 @@ impl Parser {
             io: false,
             protect: false,
             unsafe_: false,
+            async_: false,
             allocates: false,
             params,
             return_type,
@@ -842,6 +849,7 @@ impl Parser {
             io: false,
             protect: false,
             unsafe_: false,
+            async_: false,
             allocates: false,
             params,
             return_type,
@@ -1944,7 +1952,14 @@ impl Parser {
             expr.span = this.through_last(span);
             expr
         };
-        if self.at(TokenKind::Minus) {
+        if self.at(TokenKind::Await) {
+            let span = self.span_here();
+            self.advance();
+            let operand = self.parse_unary()?;
+            let mut expr = Expr::new(ExprKind::Await(Box::new(operand)), span);
+            expr.span = self.through_last(span);
+            Ok(expr)
+        } else if self.at(TokenKind::Minus) {
             let span = self.span_here();
             self.advance();
             let operand = self.parse_unary()?;

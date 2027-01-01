@@ -66,6 +66,12 @@ impl<'a> Emitter<'a> {
         }
     }
     pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.uses_async() && (self.target.is_windows() || self.target.is_wasm32()) {
+            return Err(
+                "LLVM backend: async/await requires pthread and is not supported on this target yet"
+                    .to_string(),
+            );
+        }
         for item in &self.program.items {
             match item {
                 Item::Import(_) => {}
@@ -160,9 +166,9 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
-    /// Callback values use the opaque-pointer ABI, but their signature must be
-    /// expressible with LLVM scalar types. Composites, slices, `cstr` and nested
-    /// callbacks still need an agreed C/LLVM ABI and stay on the C11 path.
+    /// Callback values use the opaque-pointer ABI, and their signature must be
+    /// expressible with an LLVM type. Slices use the C `LoiSlice` layout;
+    /// composite and nested callback values follow the same ABI as their flows.
     pub(crate) fn validate_callback_signature(&self, sig: &CallbackSig) -> Result<(), String> {
         for ty in &sig.params {
             if ty == &Ty::Void || !self.is_llvm_callback_type(ty) {
@@ -260,11 +266,9 @@ impl<'a> Emitter<'a> {
         self.validate_callback_signature(&sig)?;
         Ok((decl, sig))
     }
-    /// Slice elements need a fixed byte size and must be copied bit-for-bit.
-    /// Scalars and shapes made only of scalars satisfy both: their LLVM struct
-    /// layout matches C11 and `clone` is just a value copy. Nested slices and
-    /// shapes with owned fields still need an agreed deep-copy ABI, so they
-    /// stay on the C11 path.
+    /// Slice elements need a fixed byte size and a value-copy or clone helper.
+    /// Scalars, callbacks, slices, arrays, choices and shapes with clone
+    /// support satisfy both; layouts mirror C11.
     pub(crate) fn validate_slice_element(&self, element: &Type) -> Result<(), String> {
         match element {
             Type::Never(_) => Err("LLVM backend does not support never slice elements".to_string()),
@@ -292,10 +296,10 @@ impl<'a> Emitter<'a> {
             }
         }
     }
-    /// Shapes with fixed-layout scalar, choice, nested-shape or slice fields can
-    /// be stored in an LLVM slice. Slices are deep-copied by the generated clone
-    /// helper; callbacks, opaque handles and recursive shapes stay on the C11
-    /// path because they have no agreed value-copy ABI.
+    /// Shapes with fixed-layout scalar, slice, array, callback, cstr, choice or
+    /// nested-shape fields can be stored in an LLVM slice. Slices are deep-copied
+    /// by the generated clone helper; arrays and pointers are copied by value
+    /// with the same layout as C11. Recursive shapes stay on the C11 path.
     pub(crate) fn validate_copy_shape(&self, name: &str, seen: &mut Vec<String>) -> Result<(), String> {
         if seen.iter().any(|entry| entry == name) {
             return Err(format!(
@@ -310,7 +314,9 @@ impl<'a> Emitter<'a> {
             .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
         for (field, field_type) in fields {
             let ty = self.ast_type(&field_type)?;
-            if Self::is_scalar_llvm_type(&ty) || matches!(ty, Ty::Slice(_)) {
+            if Self::is_scalar_llvm_type(&ty)
+                || matches!(ty, Ty::Slice(_) | Ty::Array(_, _) | Ty::Callback(_) | Ty::CStr)
+            {
                 continue;
             }
             if let Ty::Named(nested) = &ty
@@ -430,13 +436,13 @@ impl<'a> Emitter<'a> {
     pub(crate) fn choice_constructor<'expr>(
         &self,
         expr: &'expr Expr,
-    ) -> Option<(&'expr str, &'expr str, &'expr Expr)> {
+    ) -> Option<(&'expr str, &'expr str, Option<&'expr Expr>)> {
         let ExprKind::Call { callee, args, .. } = &expr.kind else {
             return None;
         };
-        let [arg] = args.as_slice() else {
+        if args.len() > 1 {
             return None;
-        };
+        }
         let ExprKind::Member { base, field } = &callee.kind else {
             return None;
         };
@@ -445,7 +451,7 @@ impl<'a> Emitter<'a> {
         };
         let info = self.choices.get(name)?;
         if info.variants.iter().any(|variant| variant.name == *field) {
-            Some((name, field, &arg.value))
+            Some((name, field, args.first().map(|arg| &arg.value)))
         } else {
             None
         }
@@ -473,8 +479,8 @@ impl<'a> Emitter<'a> {
             | ExprKind::Int(_)
             | ExprKind::Float(_)
             | ExprKind::Bool(_)
-            | ExprKind::Char(_) => {}
-            ExprKind::Ident(_) => {}
+            | ExprKind::Char(_)
+            | ExprKind::Ident(_) => {}
             ExprKind::Unary { operand, .. } => self.validate_expr(operand)?,
             ExprKind::Binary { left, right, .. } => {
                 self.validate_expr(left)?;
@@ -509,7 +515,7 @@ impl<'a> Emitter<'a> {
                     self.validate_type(&type_args[0])?;
                 }
                 if let Some((_, _, value)) = self.choice_constructor(expr) {
-                    self.validate_expr(value)?;
+                    if let Some(value) = value { self.validate_expr(value)?; }
                     return Ok(());
                 }
                 let ExprKind::Ident(name) = &callee.kind else {
@@ -529,7 +535,7 @@ impl<'a> Emitter<'a> {
                     self.validate_expr(&arg.value)?;
                 }
             }
-            ExprKind::Move(inner) | ExprKind::Copy(inner) => self.validate_expr(inner)?,
+            ExprKind::Move(inner) | ExprKind::Copy(inner) | ExprKind::Await(inner) => self.validate_expr(inner)?,
             ExprKind::SliceLiteral {
                 element_type,
                 elements,

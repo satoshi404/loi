@@ -2451,17 +2451,24 @@ fn choice_payload_reads_are_checked_but_not_statically_narrowed() {
 fn choice_payload_types_are_restricted() {
     assert_clean("shape Point [ x: i32, y: i32 ]\nchoice R [ P: Point ]\n");
 
-    assert_message(
-        "choice R [ Bytes: [u8] ]\n",
-        "choice 'R' variant 'Bytes' cannot hold [u8]",
-    );
+    assert_clean("choice R [ Bytes: [u8] ]\n");
+    assert_clean("shape WithSlice [ data: [u8] ]\nchoice R [ P: WithSlice ]\n");
+    assert_clean("choice R [ Cb: callback ]\n");
+    assert_clean("flow add <- a: i32 <- b: i32 => i32 { => a + b }\nchoice R [ Cb: callback(i32) => i32, Cbs: [callback] ]\n");
+    assert_clean("choice R [ Arr: [u8; 4], Rows: [[u8]; 2] ]\n");
+    assert_clean("shape WithArray [ data: [u8; 4] ]\nchoice R [ P: WithArray ]\n");
+    assert_clean("choice Option<T> { Some: T, Nil }\nflow main { o: Option<[u8; 4]> <- Option<[u8; 4]>.Some([u8; 4: 1, 2, 3, 4]) }\n");
     assert_message(
         "choice R [ Nested: S ]\nchoice S [ Yes: bool ]\n",
         "choice 'R' variant 'Nested' cannot hold S",
     );
     assert_message(
-        "shape WithSlice [ data: [u8] ]\nchoice R [ P: WithSlice ]\n",
-        "cannot hold WithSlice",
+        "choice R [ Arr: [S; 2] ]\nchoice S [ Yes: bool ]\n",
+        "choice 'R' variant 'Arr' cannot hold [S; 2]",
+    );
+    assert_message(
+        "choice R [ Text: cstr ]\n",
+        "choice 'R' variant 'Text' cannot hold cstr",
     );
 }
 
@@ -3059,6 +3066,61 @@ fn ownership_audit_fixed_arrays_follow_composite_rules() {
     assert_message(
         "flow bad <- xs: [i32; 2] => [i32; 2] {\n    => xs\n}\n",
         "cannot return a value borrowed from '<-' parameter 'xs'",
+    );
+}
+
+const ASYNC_SOURCE: &str = "async flow compute\n    <- a: i32\n    <- b: i32\n    => i32\n{\n    => a * b + 1\n}\n\nflow main\n    => i32\n{\n    task <- compute(6, 7)\n    value <- await task\n    => value\n}\n";
+
+#[test]
+fn async_flow_and_await_type_check() {
+    assert_clean(ASYNC_SOURCE);
+}
+
+#[test]
+fn async_flow_restrictions_are_reported() {
+    assert_message(
+        "async flow bad\n    => void\n{\n}\n",
+        "must return a scalar",
+    );
+    assert_message(
+        "async flow bad\n    -> out: i32\n    => i32\n{\n    out = 1\n    => out\n}\n",
+        "async flow parameters must use '<-' and cannot be variadic",
+    );
+    assert_message(
+        "async flow bad\n    <- xs: [i32]\n    => i32\n{\n    => len(xs)\n}\n",
+        "async flow parameter 'xs' has unsupported type [i32]",
+    );
+    assert_message(
+        "async flow bad\n    => i32\n{\n    => 1\n}\n\nflow main\n    => i32\n{\n    value <- await 1\n    => value\n}\n",
+        "await expects a Task value, found integer literal",
+    );
+    assert_message(
+        "comptime async flow bad\n    => i32\n{\n    => 1\n}\n",
+        "comptime flow cannot be declared async",
+    );
+    assert_message(
+        "async flow main\n    => i32\n{\n    => 0\n}\n",
+        "flow 'main' cannot be declared async",
+    );
+    assert_message(
+        "async protect flow bad\n    => i32\n{\n    => 1\n}\n",
+        "async flow cannot use 'protect' or 'alloc'",
+    );
+    assert_message(
+        "async alloc flow bad\n    => i32\n{\n    => 1\n}\n",
+        "async flow cannot use 'protect' or 'alloc'",
+    );
+}
+
+#[test]
+fn tasks_are_move_only_and_awaited_once() {
+    assert_message(
+        "async flow compute\n    <- a: i32\n    => i32\n{\n    => a\n}\n\nflow main\n    => i32\n{\n    task <- compute(1)\n    alias <- task\n    => await alias\n}\n",
+        "cannot copy a Task; await it once instead",
+    );
+    assert_message(
+        "async flow compute\n    <- a: i32\n    => i32\n{\n    => a\n}\n\nflow main\n    => i32\n{\n    task <- compute(1)\n    first <- await task\n    second <- await task\n    => first + second\n}\n",
+        "use of moved value 'task'",
     );
 }
 

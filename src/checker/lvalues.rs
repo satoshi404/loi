@@ -113,6 +113,10 @@ impl Checker {
     pub(crate) fn scan_expr_ty(&self, expr: &Expr, locals: &HashMap<String, Ty>) -> Ty {
         match &expr.kind {
             ExprKind::GenericType { .. } => Ty::Error,
+            ExprKind::Await(inner) => match self.scan_expr_ty(inner, locals) {
+                Ty::Task(result) => *result,
+                _ => Ty::Error,
+            },
             ExprKind::Int(_) => Ty::IntLiteral,
             ExprKind::Float(_) => Ty::FloatLiteral,
             ExprKind::Bool(_) => Ty::Bool,

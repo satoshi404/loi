@@ -5,6 +5,7 @@ impl<'a> Emitter<'a> {
             ExprKind::GenericType { .. } => {
                 Err("generic choice variant references are not supported yet".to_string())
             }
+            ExprKind::Await(inner) => self.gen_await(inner, expr),
             ExprKind::Int(text) => self.gen_int(text, expected),
             ExprKind::Float(text) => self.gen_float(text, expected),
             ExprKind::Bool(value) => Ok(if *value { "true" } else { "false" }.to_string()),
@@ -254,9 +255,16 @@ impl<'a> Emitter<'a> {
     {
         return Ok(index.to_string());
     }
-    if self.choice_variant_reference(expr).is_some() {
+    if let Some((choice, variant, index)) = self.choice_variant_reference(expr) {
+        let info = self
+            .choices
+            .get(choice)
+            .ok_or_else(|| format!("LLVM backend could not resolve choice '{choice}'"))?;
+        if info.variants[index].ty.is_none() {
+            return self.choice_unit_value(choice, index);
+        }
         return Err(format!(
-            "LLVM backend: choice variant '{field}' is only valid in an 'is' test"
+            "LLVM backend: choice variant '{variant}' is only valid in an 'is' test"
         ));
     }
     let base_ty = self.infer(base, None)?.concretize();
@@ -586,6 +594,14 @@ impl<'a> Emitter<'a> {
             values.push(format!("%LoiSlice {slice}"));
         }
         let rendered = values.join(", ");
+        if decl.async_ {
+            let result = self.fresh("%task");
+            let helper = Self::async_helper_base(name);
+            self.current.line(format!(
+                "{result} = call ptr @{helper}_spawn({rendered})"
+            ));
+            return Ok(result);
+        }
         let result = self.fresh("%call");
         let ret = self.declared_return(decl);
         if ret == Ty::Void || ret == Ty::Never {

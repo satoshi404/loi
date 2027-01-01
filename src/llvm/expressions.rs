@@ -110,13 +110,23 @@ impl<'a> Emitter<'a> {
             .line(format!("{result} = icmp eq i32 {tag}, {index}"));
         Ok(result)
     }
+    /// Build a payload-free variant: only the tag, zeroed backing array.
+    pub(crate) fn choice_unit_value(&self, choice: &str, index: usize) -> Result<String, String> {
+        let choice_ty = Ty::Choice(choice.to_string());
+        let llvm = self.llvm_type(&choice_ty)?;
+        let layout = self.choice_layout(choice)?;
+        Ok(format!(
+            "{{ i32 {index}, {} zeroinitializer }}",
+            layout.backing
+        ))
+    }
     /// Construct `Choice.Variant(value)` by storing the payload into the
     /// integer backing array, mirroring the C11 compound literal union store.
     pub(crate) fn gen_choice_constructor(
         &mut self,
         choice: &str,
         variant: &str,
-        value: &Expr,
+        value: Option<&Expr>,
     ) -> Result<String, String> {
         let (index, payload_ty) = {
             let info = self
@@ -131,11 +141,19 @@ impl<'a> Emitter<'a> {
                     format!("LLVM backend: choice '{choice}' has no variant '{variant}'")
                 })?;
             let Some(payload) = &entry.ty else {
-                return Err(format!(
-                    "LLVM backend: payload-free choice variant '{choice}.{variant}' is not supported yet"
-                ));
+                if value.is_some() {
+                    return Err(format!(
+                        "LLVM backend: choice variant '{choice}.{variant}' takes no value"
+                    ));
+                }
+                return self.choice_unit_value(choice, entry.index);
             };
             (entry.index, self.ast_type(payload)?)
+        };
+        let Some(value) = value else {
+            return Err(format!(
+                "LLVM backend: choice variant '{choice}.{variant}' expects a payload"
+            ));
         };
         let inferred = self.infer(value, Some(&payload_ty))?;
         let code = self.gen_expr(value, Some(&payload_ty))?;
@@ -147,10 +165,15 @@ impl<'a> Emitter<'a> {
         let temporary = self.fresh("%choice.payload");
         self.current
             .line(format!("{temporary} = alloca {}", layout.backing));
-        let pointer = self.fresh("%choice.payload.ptr");
-        self.current.line(format!(
-            "{pointer} = bitcast ptr {temporary} to {payload_llvm}*"
-        ));
+        let pointer = if payload_llvm == "ptr" {
+            temporary.clone()
+        } else {
+            let pointer = self.fresh("%choice.payload.ptr");
+            self.current.line(format!(
+                "{pointer} = bitcast ptr {temporary} to {payload_llvm}*"
+            ));
+            pointer
+        };
         self.current
             .line(format!("store {payload_llvm} {code}, ptr {pointer}"));
         let bits = self.fresh("%choice.bits");
@@ -224,10 +247,15 @@ impl<'a> Emitter<'a> {
             "{backing_pointer} = getelementptr {llvm}, ptr {temporary}, i32 0, i32 1"
         ));
         let payload_llvm = self.llvm_type(&payload_ty)?;
-        let typed_pointer = self.fresh("%choice.payload.typed");
-        self.current.line(format!(
-            "{typed_pointer} = bitcast ptr {backing_pointer} to {payload_llvm}*"
-        ));
+        let typed_pointer = if payload_llvm == "ptr" {
+            backing_pointer
+        } else {
+            let typed_pointer = self.fresh("%choice.payload.typed");
+            self.current.line(format!(
+                "{typed_pointer} = bitcast ptr {backing_pointer} to {payload_llvm}*"
+            ));
+            typed_pointer
+        };
         let result = self.fresh("%choice.payload");
         self.current.line(format!(
             "{result} = load {payload_llvm}, ptr {typed_pointer}"

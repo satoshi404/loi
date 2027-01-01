@@ -38,6 +38,21 @@ impl<'a> Emitter<'a> {
                 seen.pop();
                 found
             }
+            Ty::Choice(name) if self.choices.contains_key(name) && !seen.contains(name) => {
+                seen.push(name.clone());
+                let found = self.choices.get(name).is_some_and(|info| {
+                    info.variants.iter().any(|variant| {
+                        variant.ty.as_ref().is_some_and(|payload| {
+                            self.ty_contains_slice_seen(
+                                &self.ast_type(payload).unwrap_or(Ty::Error),
+                                seen,
+                            )
+                        })
+                    })
+                });
+                seen.pop();
+                found
+            }
             _ => false,
         }
     }
@@ -60,6 +75,18 @@ impl<'a> Emitter<'a> {
                     }
                 }
             }
+            Ty::Choice(name) => {
+                if let Some(info) = self.choices.get(name) {
+                    for variant in &info.variants {
+                        if let Some(payload) = &variant.ty {
+                            self.collect_clone_types(
+                                &self.ast_type(payload).unwrap_or(Ty::Error),
+                                out,
+                            );
+                        }
+                    }
+                }
+            }
             _ => {}
         }
     }
@@ -70,6 +97,10 @@ impl<'a> Emitter<'a> {
                 "%LoiSlice %src, i64 %line, i64 %column".to_string(),
             )),
             Ty::Named(name) if self.shapes.contains_key(name) => Ok((
+                llvm_type_name(name),
+                "ptr %src, i64 %line, i64 %column".to_string(),
+            )),
+            Ty::Choice(name) if self.choices.contains_key(name) => Ok((
                 llvm_type_name(name),
                 "ptr %src, i64 %line, i64 %column".to_string(),
             )),
@@ -103,6 +134,141 @@ impl<'a> Emitter<'a> {
             self.clone_definitions.push_str(&definition);
             self.clone_definitions.push('\n');
         }
+        Ok(())
+    }
+    pub(crate) fn clone_named_definition(
+        &self,
+        name: &str,
+        lines: &mut Vec<String>,
+    ) -> Result<(), String> {
+                let llvm = llvm_type_name(name);
+                let fields = self
+                    .shapes
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
+                lines.push(format!("%result = alloca {llvm}"));
+                for (index, (_, field_type)) in fields.iter().enumerate() {
+                    let field = self.ast_type(field_type)?;
+                    let field_llvm = self.llvm_type(&field)?;
+                    lines.push(format!(
+                        "%src.field.{index} = getelementptr {llvm}, ptr %src, i32 0, i32 {index}"
+                    ));
+                    lines.push(format!(
+                        "%dst.field.{index} = getelementptr {llvm}, ptr %result, i32 0, i32 {index}"
+                    ));
+                    if self.ty_contains_slice(&field) {
+                        let helper = self.clone_helper_name(&field);
+                        let argument = if matches!(field, Ty::Slice(_)) {
+                            lines.push(format!(
+                                "%value.{index} = load {field_llvm}, ptr %src.field.{index}"
+                            ));
+                            format!("{field_llvm} %value.{index}")
+                        } else {
+                            format!("ptr %src.field.{index}")
+                        };
+                        lines.push(format!(
+                            "%cloned.{index} = call {field_llvm} @{helper}({argument}, i64 %line, i64 %column)"
+                        ));
+                        lines.push(format!(
+                            "store {field_llvm} %cloned.{index}, ptr %dst.field.{index}"
+                        ));
+                    } else {
+                        lines.push(format!(
+                            "%value.{index} = load {field_llvm}, ptr %src.field.{index}"
+                        ));
+                        lines.push(format!(
+                            "store {field_llvm} %value.{index}, ptr %dst.field.{index}"
+                        ));
+                    }
+                }
+                lines.push(format!("%done = load {llvm}, ptr %result"));
+                lines.push(format!("ret {llvm} %done"));
+        Ok(())
+    }
+    pub(crate) fn clone_choice_definition(
+        &self,
+        choice: &str,
+        lines: &mut Vec<String>,
+    ) -> Result<(), String> {
+        let llvm = llvm_type_name(choice);
+        let info = self
+            .choices
+            .get(choice)
+            .ok_or_else(|| format!("LLVM backend could not resolve choice '{choice}'"))?;
+        let mut cases = Vec::new();
+        for variant in &info.variants {
+            let Some(payload) = &variant.ty else {
+                continue;
+            };
+            let payload_ty = self.ast_type(payload)?;
+            if self.ty_contains_slice(&payload_ty) {
+                cases.push((
+                    variant.index,
+                    format!("choice.case{}", variant.index),
+                    payload_ty,
+                ));
+            }
+        }
+        lines.push(format!("%result = alloca {llvm}"));
+        lines.push(format!("%initial = load {llvm}, ptr %src"));
+        lines.push(format!("store {llvm} %initial, ptr %result"));
+        lines.push(format!(
+            "%tag.ptr = getelementptr {llvm}, ptr %src, i32 0, i32 0"
+        ));
+        lines.push("%tag = load i32, ptr %tag.ptr".to_string());
+        let switch_cases = cases
+            .iter()
+            .map(|(index, label, _)| format!("i32 {index}, label %{label}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        lines.push(format!(
+            "switch i32 %tag, label %done [ {switch_cases} ]"
+        ));
+        for (_, label, payload_ty) in cases {
+            let payload_llvm = self.llvm_type(&payload_ty)?;
+            let helper = self.clone_helper_name(&payload_ty);
+            lines.push(format!("{label}:"));
+            lines.push(format!(
+                "%{label}.src = getelementptr {llvm}, ptr %src, i32 0, i32 1"
+            ));
+            lines.push(format!(
+                "%{label}.dst = getelementptr {llvm}, ptr %result, i32 0, i32 1"
+            ));
+            let (src_typed, dst_typed) = if payload_llvm == "ptr" {
+                (format!("%{label}.src"), format!("%{label}.dst"))
+            } else {
+                lines.push(format!(
+                    "%{label}.src.typed = bitcast ptr %{label}.src to {payload_llvm}*"
+                ));
+                lines.push(format!(
+                    "%{label}.dst.typed = bitcast ptr %{label}.dst to {payload_llvm}*"
+                ));
+                (
+                    format!("%{label}.src.typed"),
+                    format!("%{label}.dst.typed"),
+                )
+            };
+            if matches!(payload_ty, Ty::Slice(_)) {
+                lines.push(format!(
+                    "%{label}.value = load {payload_llvm}, ptr {src_typed}"
+                ));
+                lines.push(format!(
+                    "%{label}.cloned = call {payload_llvm} @{helper}({payload_llvm} %{label}.value, i64 %line, i64 %column)"
+                ));
+            } else {
+                lines.push(format!(
+                    "%{label}.cloned = call {payload_llvm} @{helper}(ptr {src_typed}, i64 %line, i64 %column)"
+                ));
+            }
+            lines.push(format!(
+                "store {payload_llvm} %{label}.cloned, ptr {dst_typed}"
+            ));
+            lines.push("br label %done".to_string());
+        }
+        lines.push("done:".to_string());
+        lines.push(format!("%done.value = load {llvm}, ptr %result"));
+        lines.push(format!("ret {llvm} %done.value"));
         Ok(())
     }
     pub(crate) fn clone_definition(&self, ty: &Ty, name: &str) -> Result<String, String> {
@@ -199,51 +365,8 @@ impl<'a> Emitter<'a> {
                 lines.push(format!("%done = load {llvm}, ptr %result"));
                 lines.push(format!("ret {llvm} %done"));
             }
-            Ty::Named(name) => {
-                let llvm = self.llvm_type(ty)?;
-                let fields = self
-                    .shapes
-                    .get(name)
-                    .cloned()
-                    .ok_or_else(|| format!("LLVM backend could not resolve shape '{name}'"))?;
-                lines.push(format!("%result = alloca {llvm}"));
-                for (index, (_, field_type)) in fields.iter().enumerate() {
-                    let field = self.ast_type(field_type)?;
-                    let field_llvm = self.llvm_type(&field)?;
-                    lines.push(format!(
-                        "%src.field.{index} = getelementptr {llvm}, ptr %src, i32 0, i32 {index}"
-                    ));
-                    lines.push(format!(
-                        "%dst.field.{index} = getelementptr {llvm}, ptr %result, i32 0, i32 {index}"
-                    ));
-                    if self.ty_contains_slice(&field) {
-                        let helper = self.clone_helper_name(&field);
-                        let argument = if matches!(field, Ty::Slice(_)) {
-                            lines.push(format!(
-                                "%value.{index} = load {field_llvm}, ptr %src.field.{index}"
-                            ));
-                            format!("{field_llvm} %value.{index}")
-                        } else {
-                            format!("ptr %src.field.{index}")
-                        };
-                        lines.push(format!(
-                            "%cloned.{index} = call {field_llvm} @{helper}({argument}, i64 %line, i64 %column)"
-                        ));
-                        lines.push(format!(
-                            "store {field_llvm} %cloned.{index}, ptr %dst.field.{index}"
-                        ));
-                    } else {
-                        lines.push(format!(
-                            "%value.{index} = load {field_llvm}, ptr %src.field.{index}"
-                        ));
-                        lines.push(format!(
-                            "store {field_llvm} %value.{index}, ptr %dst.field.{index}"
-                        ));
-                    }
-                }
-                lines.push(format!("%done = load {llvm}, ptr %result"));
-                lines.push(format!("ret {llvm} %done"));
-            }
+            Ty::Named(name) => self.clone_named_definition(name, &mut lines)?,
+            Ty::Choice(choice) => self.clone_choice_definition(choice, &mut lines)?,
             other => {
                 return Err(format!(
                     "LLVM backend cannot build a clone helper for '{other}'"

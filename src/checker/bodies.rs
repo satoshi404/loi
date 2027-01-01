@@ -52,6 +52,12 @@ impl Checker {
                 .get(&decl.name)
                 .map(|summary| summary.allocations || summary.unguarded_allocations)
                 .unwrap_or(false);
+        if decl.async_ && function_allocates {
+            self.error(
+                decl.span,
+                "async flow cannot allocate because the caller arena is not thread-safe yet",
+            );
+        }
         if function_allocates {
             self.unsafe_depth += 1;
         }

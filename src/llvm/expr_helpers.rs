@@ -295,11 +295,55 @@ impl<'a> Emitter<'a> {
             _ => self.infer(expr, expected).map(|ty| ty.concretize()),
         }
     }
+    fn infer_member(&self, base: &Expr, field: &str, expr: &Expr) -> Result<Ty, String> {
+        if let ExprKind::Ident(name) = &base.kind
+            && let Some(variants) = self.marks.get(name)
+            && variants.iter().any(|(variant, _)| variant == field)
+        {
+            return Ok(Ty::Mark(name.clone()));
+        }
+        if let Some((name, _, _)) = self.choice_variant_reference(expr) {
+            return Ok(Ty::Choice(name.to_string()));
+        }
+        let base_ty = self.infer(base, None)?.concretize();
+        if field == "len" && matches!(base_ty, Ty::Slice(_) | Ty::Array(_, _)) {
+            return Ok(Ty::U64);
+        }
+        if let Ty::Choice(choice) = &base_ty {
+            let info = self
+                .choices
+                .get(choice)
+                .ok_or_else(|| format!("LLVM backend could not resolve choice '{choice}'"))?;
+            let entry = info
+                .variants
+                .iter()
+                .find(|variant| variant.name == *field)
+                .ok_or_else(|| {
+                    format!("LLVM backend: choice '{choice}' has no variant '{field}'")
+                })?;
+            let Some(payload) = &entry.ty else {
+                return Err(format!(
+                    "LLVM backend: choice variant '{choice}.{field}' has no payload"
+                ));
+            };
+            return self.ast_type(payload);
+        }
+        let Ty::Named(name) = base_ty else {
+            return Err("LLVM backend does not support field access".to_string());
+        };
+        Ok(self.shape_field(&name, field)?.1)
+    }
     pub(crate) fn infer(&self, expr: &Expr, expected: Option<&Ty>) -> Result<Ty, String> {
         match &expr.kind {
             ExprKind::GenericType { .. } => {
                 Err("generic choice variant references are not supported yet".to_string())
             }
+            ExprKind::Await(inner) => match self.infer(inner, None)? {
+                Ty::Task(result) => Ok(*result),
+                other => Err(format!(
+                    "LLVM backend: await expects a Task, found '{other}'"
+                )),
+            },
             ExprKind::Int(_) => Ok(expected
                 .filter(|ty| ty.is_numeric())
                 .cloned()
@@ -449,7 +493,14 @@ impl<'a> Emitter<'a> {
                 } else {
                     self.functions
                         .get(name)
-                        .map(|decl| self.declared_return(decl))
+                        .map(|decl| {
+                            let result = self.declared_return(decl);
+                            if decl.async_ {
+                                Ty::Task(Box::new(result))
+                            } else {
+                                result
+                            }
+                        })
                         .ok_or_else(|| format!("LLVM backend could not resolve function '{name}'"))
                 }
             }
@@ -474,43 +525,7 @@ impl<'a> Emitter<'a> {
                 Ok(Ty::Named(name.clone()))
             }
             ExprKind::Alloc { .. } => Ok(Ty::Void),
-            ExprKind::Member { base, field } => {
-                if let ExprKind::Ident(name) = &base.kind
-                    && let Some(variants) = self.marks.get(name)
-                    && variants.iter().any(|(variant, _)| variant == field)
-                {
-                    return Ok(Ty::Mark(name.clone()));
-                }
-                if let Some((name, _, _)) = self.choice_variant_reference(expr) {
-                    return Ok(Ty::Choice(name.to_string()));
-                }
-                let base_ty = self.infer(base, None)?.concretize();
-                if field == "len" && matches!(base_ty, Ty::Slice(_) | Ty::Array(_, _)) {
-                    return Ok(Ty::U64);
-                }
-                if let Ty::Choice(choice) = &base_ty {
-                    let info = self.choices.get(choice).ok_or_else(|| {
-                        format!("LLVM backend could not resolve choice '{choice}'")
-                    })?;
-                    let entry = info
-                        .variants
-                        .iter()
-                        .find(|variant| variant.name == *field)
-                        .ok_or_else(|| {
-                            format!("LLVM backend: choice '{choice}' has no variant '{field}'")
-                        })?;
-                    let Some(payload) = &entry.ty else {
-                        return Err(format!(
-                            "LLVM backend: choice variant '{choice}.{field}' has no payload"
-                        ));
-                    };
-                    return self.ast_type(payload);
-                }
-                let Ty::Named(name) = base_ty else {
-                    return Err("LLVM backend does not support field access".to_string());
-                };
-                Ok(self.shape_field(&name, field)?.1)
-            }
+            ExprKind::Member { base, field } => self.infer_member(base, field, expr),
             ExprKind::Index { base, .. } => match self.infer(base, None)? {
                 Ty::Slice(element) | Ty::Array(element, _) => Ok(*element),
                 _ => Err("LLVM backend: indexing requires a slice or array".to_string()),

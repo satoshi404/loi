@@ -231,6 +231,7 @@ fn collect_expr_uses(expr: &Expr, out: &mut HashSet<String>) {
         ExprKind::Ident(name) => {
             out.insert(name.clone());
         }
+        ExprKind::Await(inner) => collect_expr_uses(inner, out),
         ExprKind::SliceLiteral { elements, .. } => {
             for element in elements {
                 collect_expr_uses(element, out);

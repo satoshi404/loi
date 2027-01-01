@@ -85,10 +85,7 @@ impl Checker {
             if !decl.type_params.is_empty() {
                 self.error(
                     decl.span,
-                    format!(
-                        "generic choice '{}' was not monomorphized",
-                        decl.name
-                    ),
+                    format!("generic choice '{}' was not monomorphized", decl.name),
                 );
             }
             for variant in &decl.variants {
@@ -99,7 +96,7 @@ impl Checker {
                             self.error(
                                 variant_ty.span(),
                                 format!(
-                                    "choice '{}' variant '{}' cannot hold {ty}; payloads must be scalars, marks or slice-free shapes",
+                                    "choice '{}' variant '{}' cannot hold {ty}; payloads may be scalars, marks, callbacks, slices, arrays or shapes of those, but not nested choices",
                                     decl.name, variant.name
                                 ),
                             );
@@ -118,18 +115,24 @@ impl Checker {
                         ),
                     );
                 } else {
-                    info.variants
-                        .insert(variant.name.clone(), ChoiceVariantInfo { ty });
+                    info.variants.insert(
+                        variant.name.clone(),
+                        ChoiceVariantInfo { ty: Some(ty) },
+                    );
                 }
             }
             self.choices.insert(decl.name.clone(), info);
         }
     }
 
-    /// Whether `ty` may be stored in a choice payload. Slices and nested
-    /// choices would add ownership and layout complexity to the C union, so
-    /// they are rejected until a dedicated design exists.
+    /// Whether `ty` may be stored in a choice payload. Slices, callbacks,
+    /// arrays and shapes containing them are allowed; nested choices are
+    /// rejected until their layout and ownership rules exist.
     pub(crate) fn valid_choice_payload(&self, ty: &Ty) -> bool {
+        self.valid_choice_payload_inner(ty, &mut HashSet::new())
+    }
+
+    fn valid_choice_payload_inner(&self, ty: &Ty, visited: &mut HashSet<String>) -> bool {
         match ty {
             Ty::I8
             | Ty::I16
@@ -142,8 +145,24 @@ impl Checker {
             | Ty::F32
             | Ty::F64
             | Ty::Bool
-            | Ty::Mark(_) => true,
-            Ty::Named(name) => self.interfaces.contains_key(name) && !self.type_contains_slice(ty),
+            | Ty::Mark(_)
+            | Ty::Callback(_) => true,
+            Ty::Slice(element) | Ty::Array(element, _) => {
+                self.valid_choice_payload_inner(element, visited)
+            }
+            Ty::Named(name) => {
+                let Some(info) = self.interfaces.get(name) else {
+                    return false;
+                };
+                if !visited.insert(name.clone()) {
+                    return true;
+                }
+                let valid = info.fields.iter().all(|field| {
+                    self.valid_choice_payload_inner(&field.ty, visited)
+                });
+                visited.remove(name);
+                valid
+            }
             _ => false,
         }
     }
@@ -304,79 +323,6 @@ impl Checker {
             variadic: param.variadic,
             c_pass: param.c_pass.clone(),
         })
-    }
-
-    pub(crate) fn resolve_functions(&mut self, program: &Program) {
-        for item in &program.items {
-            let Item::Function(decl) = item else {
-                continue;
-            };
-            if !self.is_canonical_function(&decl.name, decl.span) {
-                continue;
-            }
-
-            let mut params = Vec::new();
-            let mut seen = HashSet::new();
-            let variadic_count = decl.params.iter().filter(|param| param.variadic).count();
-            let variadic_index = decl.params.iter().position(|param| param.variadic);
-            if variadic_count > 1 {
-                self.error(
-                    decl.span,
-                    format!(
-                        "function '{}' has more than one variadic parameter",
-                        decl.name
-                    ),
-                );
-            }
-            if let Some(index) = variadic_index
-                && index + 1 != decl.params.len()
-            {
-                self.error(
-                    decl.params[index].span,
-                    format!(
-                        "variadic parameter '{}' must be the last parameter",
-                        decl.params[index].name
-                    ),
-                );
-            }
-            for param in &decl.params {
-                if let Some(sig) = self.resolve_one_param(decl, param, &mut seen) {
-                    params.push(sig);
-                }
-            }
-
-            let return_type = match &decl.return_type {
-                Some(ty) => self.resolve_type(ty),
-                None => Ty::Void,
-            };
-            if decl.external && matches!(return_type, Ty::Callback(_)) {
-                self.error(
-                    decl.return_type
-                        .as_ref()
-                        .map(|ty| ty.span())
-                        .unwrap_or(decl.span),
-                    format!(
-                        "extern flow '{}' cannot return callback; callbacks are input-only",
-                        decl.name
-                    ),
-                );
-            }
-
-            self.functions.insert(
-                decl.name.clone(),
-                FunctionSig {
-                    span: decl.span,
-                    params,
-                    return_type,
-                    external: decl.external,
-                    io: decl.io,
-                    allocates: decl.allocates,
-                    protect: decl.protect,
-                    unsafe_: decl.unsafe_,
-                    comptime_protect: decl.comptime_protect,
-                },
-            );
-        }
     }
 
     /// Validate `with { ... }` attributes on a declaration.
