@@ -51,7 +51,8 @@ copyable handles/scalars (`i8`–`u64`, `f32`, `f64`, `bool`, `mark`, `callback`
 `alloc` async flows; no allocation in the caller arena; no `await` inside
 `comptime`. Awaiting frees the result buffer and the task/argument block. C11
 codegen is implemented (`pthread_create`/`pthread_join`), and the LLVM backend
-has matching async/await support (pthread on POSIX targets).
+has matching async/await support (pthread on POSIX targets and MinGW winpthreads
+on Windows; wasm32 still rejects async).
 
 <a id="llvm-parity"></a>
 ## LLVM parity — start with async/await
@@ -59,12 +60,14 @@ has matching async/await support (pthread on POSIX targets).
 LLVM parity starts with `async flow` and `await`, matching the C11 thread +
 `Task<T>` model. The LLVM backend emits per-flow internal spawn/entry helpers,
 declares `pthread_create`/`pthread_join`, stores the result in a task block and
-frees the task and result on `await`. Windows and wasm32 targets reject async
-until a thread runtime exists for them. Follow-up parity phases added
-payload-free choice variants, generic choices with payload, callbacks with
-slices, shape slice elements with fixed-array or callback fields, user variadics
-and first-class fixed arrays. Remaining C11 edges stay on the LLVM parity
-roadmap in later phases.
+frees the task and result on `await`. Windows builds use the MinGW pthread
+runtime; wasm32 targets still reject async until a thread runtime exists for
+them. Slice and callback parameters cross the platform C ABI (Microsoft x64
+passes `%LoiSlice` records by reference and uses internal C-ABI thunks for
+slice callbacks). Follow-up parity phases added payload-free choice variants,
+generic choices with payload, callbacks with slices, shape slice elements with
+fixed-array or callback fields, user variadics and first-class fixed arrays.
+Remaining C11 edges stay on the LLVM parity roadmap in later phases.
 
 <a id="generic-choices"></a>
 ## Generic choices

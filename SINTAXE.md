@@ -2161,13 +2161,16 @@ file and TCP externs itself in IR, so those packages build without
 also supported: plain `callback` and `callback(T, ...) => R` lower to opaque C
 function pointers. Signatures may use scalar parameters and results as well as
 slices (`[T]`), including callbacks that take a slice and callbacks that return
-a slice; `callback(flow)` passes the flow symbol directly, exactly like C11, and
-extern flows with callback parameters use the same `ptr` ABI. Callback values
+a slice; `callback(flow)` passes the flow symbol directly on System V targets,
+and on Windows x64 uses an internal C-ABI thunk when slices cross the callback
+boundary. Extern flows with slice or callback parameters use the platform C ABI
+(the `%LoiSlice` record is passed by reference on Windows x64). Callback values
 can be stored in locals, shape fields, choice payloads and slices.
 Async flows lower to internal spawn/entry helpers that use `pthread_create`
 and `pthread_join`; `await` joins the task, loads its result and frees the task
-and result buffers, matching C11. The LLVM path rejects async on Windows and
-wasm32 targets because pthread is not available there yet.
+and result buffers, matching C11. The LLVM path uses the MinGW pthread runtime
+on Windows and rejects async on wasm32 targets because pthread is not available
+there yet.
 
 An explicit `--c-source FILE` is accepted for programs whose extern flows are
 implemented in C; symbols already defined by the LLVM helpers are detected and
