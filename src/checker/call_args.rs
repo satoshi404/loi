@@ -157,7 +157,6 @@ impl Checker {
                     self.check_unmatched_arg(arg);
                 }
             }
-            }
             return Ty::Choice(choice_name.to_string());
         };
 

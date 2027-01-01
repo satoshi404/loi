@@ -115,10 +115,8 @@ impl Checker {
                         ),
                     );
                 } else {
-                    info.variants.insert(
-                        variant.name.clone(),
-                        ChoiceVariantInfo { ty: Some(ty) },
-                    );
+                    info.variants
+                        .insert(variant.name.clone(), ChoiceVariantInfo { ty });
                 }
             }
             self.choices.insert(decl.name.clone(), info);

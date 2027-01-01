@@ -4197,7 +4197,6 @@ impl<'a> Generator<'a> {
                     ty
                 }
             }
-            }
         }
         ExprKind::Member { base, field } => {
             if let ExprKind::Ident(choice) = &base.kind

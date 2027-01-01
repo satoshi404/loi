@@ -189,38 +189,13 @@ let target = self.resolve_type(ty);
 
     pub(crate) fn check_member_expr(&mut self, base: &Expr, field: &str, expr: &Expr) -> Ty {
         // `Name.Variant` is a variant reference, not a field access.
-        // Marks use it as a value; choice variants are valid as payload-free
-        // values, constructors or `is` operands.
+        // Marks use it as a value; choice variants are only valid as
+        // constructors (`Name.Variant(value)`), payload-free values or `is`
+        // operands.
         if let ExprKind::Ident(name) = &base.kind {
             if let Some(info) = self.marks.get(name) {
                 if info.variants.contains_key(field) {
                     return Ty::Mark(name.clone());
-                }
-                self.error(expr.span, format!("mark '{name}' has no variant '{field}'"));
-                return Ty::Error;
-            }
-            if let Some(info) = self.choices.get(name).cloned() {
-                return match info.variants.get(field) {
-                    None => {
-                        self.error(
-                            expr.span,
-                            format!("choice '{name}' has no variant '{field}'"),
-                        );
-                        Ty::Error
-                    }
-                    Some(variant) if variant.ty.is_none() => Ty::Choice(name.clone()),
-                    Some(_) => {
-                        self.error(
-                            expr.span,
-                            format!(
-                                "choice variant '{name}.{field}' must be constructed with a value: {name}.{field}(value)"
-                            ),
-                        );
-                        Ty::Error
-                    }
-                };
-            }
-        }
                 }
                 self.error(expr.span, format!("mark '{name}' has no variant '{field}'"));
                 return Ty::Error;
